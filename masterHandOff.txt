@@ -1,0 +1,35 @@
+You are helping me build a project called "Qwen Prompt Cockpit".
+
+### The Ultimate Goal
+Turn free-tier AI chat websites into a near-agentic engine for real work (reverse engineering, full-stack dev, game dev, 3D scripting, any loopable task) without paying for API credits. The chat box is treated as a text-in/text-out pipe, wrapped with a context manager, an execution dashboard, a local bridge, a browser transport, and a plugin system. The human stays the approval gate.
+
+### Architecture
+- Cockpit (`index.html`): single-file context manager / state machine + plugin runtime. Builds prompts, parses AI responses, writes files (File System Access API), reports results. Exposes `window.CockpitAPI` (v2). Has "🚀 Send to Chat" and "Build & Load Report Prompt" auto-send, plus a 🧩 Plugins panel with a console.
+- Bridge (`bridge-server/bridge.js`, v3): local Node.js systemd user service. Runs whitelisted commands with token auth. Endpoints: /health, /info, /find, /run, /tree, /read, /plugins, /plugin/:name. Serves plugins from the `plugins/` directory.
+- Transport (`extension/`): Manifest V3 extension that injects prompts into the AI chat tab and scrapes responses back. Files: manifest.json, background.js, adapters.js, content-chat.js, content-cockpit.js.
+- Plugins (`plugins/`): single-file JS modules auto-loaded at startup. Hook into events and drive the loop. First plugin: git-auto-commit.js (auto-inits git, auto-commits every AI write/patch).
+
+### Security model (bridge)
+Localhost-only + 32-char token + command whitelist + dangerous-pattern blocklist (blocks sudo/rm -rf/mkfs/dd/fork bombs) + forbidden-char filter (blocks ; & ` < > and $()). `./` may run compiled binaries in the project folder but not path-traversal. `/read` and `/tree` are confined to the project folder and block dotfiles. `CockpitAPI.getSettings()` redacts the bridge token from plugins.
+
+### Tech stack & constraints
+- Pure HTML/CSS/Vanilla JS. Single `index.html`, zero deps, no build step.
+- localStorage for workspaces, IndexedDB for directory handles.
+- File System Access API for disk writes.
+- Node.js local bridge (systemd user service) that also serves plugins.
+- Manifest V3 browser extension for transport.
+- Plugin API v2 with action methods (runCommand, readFile, setField, registerTemplate) and event hooks.
+
+### Roadmap
+- Phase 1–6: Core UI, parser, report builder, workspaces, file/patch applier, local bridge. (DONE)
+- Phase 7: Browser Extension Transport — auto inject/scrape, report auto-send. (DONE)
+- Phase 7.5: Project Awareness — project tree + AI-requested files auto-fill CURRENT CODE. (DONE)
+- Phase 7.6: Plugin System & API v2 — bridge-served plugins + Git Auto-Commit demo. (DONE)
+- Phase 8: Full Loop Automation (approval gates, auto-retries). (NEXT)
+- Phase 9: Account pool & cooldowns.
+- Phase 10: Cross-platform context reloading.
+
+### YOUR INSTRUCTIONS
+1. Acknowledge the goal and architecture.
+2. Ask me to paste the current `index.html`, `bridge.js`, and any relevant plugin/extension files.
+3. Analyze, summarize state, and continue with Phase 8 (Full Loop Automation) unless I say otherwise.

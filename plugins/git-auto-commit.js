@@ -1,0 +1,67 @@
+(function() {
+  const ID = 'git-auto-commit';
+  
+  CockpitAPI.registerPlugin({
+    id: ID,
+    name: 'Git Auto-Commit',
+    version: '1.0.0',
+    onLoad: async (api) => {
+      api.log(ID, 'Loaded. Watching for file writes & patches...');
+      
+      let isGitRepo = null;
+      let lastCommitTime = 0;
+      
+      async function ensureGitAndCommit(reason) {
+        const cwd = api.getField('projectPath');
+        if (!cwd) {
+          api.log(ID, 'No project path set. Skipping.');
+          return;
+        }
+        
+        // Debounce: don't commit more than once every 3 seconds
+        const now = Date.now();
+        if (now - lastCommitTime < 3000) return;
+        lastCommitTime = now;
+
+        if (isGitRepo === null) {
+          api.log(ID, 'Checking git status...');
+          const res = await api.runCommand('git status', { silent: true, cwd });
+          if (res.code !== 0 && (res.stderr || '').includes('not a git repository')) {
+            api.log(ID, 'Not a git repo. Initializing...');
+            await api.runCommand('git init', { silent: true, cwd });
+            await api.runCommand('git config user.name "Qwen Cockpit Agent"', { silent: true, cwd });
+            await api.runCommand('git config user.email "agent@cockpit.local"', { silent: true, cwd });
+            isGitRepo = true;
+          } else if (res.code === 0) {
+            isGitRepo = true;
+          } else {
+            api.log(ID, `Git check failed: ${res.error || res.stderr}`);
+            isGitRepo = false;
+            return;
+          }
+        }
+        
+        if (!isGitRepo) return;
+        
+        const task = api.getField('task') || 'agent update';
+        const msg = `agent: ${reason} - ${task.slice(0, 50)}`.replace(/"/g, '\\"');
+        
+        await api.runCommand('git add -A', { silent: true, cwd });
+        const commitRes = await api.runCommand(`git commit -m "${msg}"`, { silent: true, cwd });
+        
+        if (commitRes.code === 0) {
+          api.log(ID, `✅ Committed: ${msg}`);
+          api.toast('Git: Auto-committed');
+        } else if ((commitRes.stdout || '').includes('nothing to commit') || (commitRes.stderr || '').includes('nothing to commit')) {
+          // Silent fail for nothing to commit
+        } else {
+          api.log(ID, `Commit failed: ${commitRes.stderr || commitRes.error}`);
+        }
+      }
+      
+      // Hook into the core events
+      api.on('fileWritten', (data) => ensureGitAndCommit(`write ${data.path}`));
+      api.on('patchApplied', (data) => ensureGitAndCommit(`patch ${data.path}`));
+    }
+  });
+})();

@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "Qwen Cockpit Transport",
+  "version": "1.2",
+  "description": "Bridges the Qwen Prompt Cockpit to AI web interfaces.",
+  "permissions": ["tabs"],
+  "host_permissions": [
+    "*://*.qwen.ai/*",
+    "*://*.qwenlm.ai/*",
+    "*://*.claude.ai/*",
+    "*://*.chatgpt.com/*",
+    "file:///*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["*://*.qwen.ai/*", "*://*.qwenlm.ai/*", "*://*.claude.ai/*", "*://*.chatgpt.com/*"],
+      "js": ["adapters.js", "content-chat.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["file:///*", "http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["content-cockpit.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
