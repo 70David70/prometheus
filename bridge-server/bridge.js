@@ -240,8 +240,33 @@ const server = http.createServer(function (req, res) {
   if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
 
   // --- MOVED UP: Define url, sent, and json FIRST ---
-  const url = new URL(req.url, 'http://127.0.0.1');
+    const url = new URL(req.url, 'http://127.0.0.1');
   let sent = false;
+
+  // --- STATIC FILE SERVER (Prometheus UI) ---
+  const MIME_TYPES = {
+    '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript',
+    '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml'
+  };
+  const FORGE_DIR = path.join(__dirname, '..', 'forge');
+
+  if (req.method === 'GET') {
+    let safePath = decodeURIComponent(url.pathname);
+    safePath = path.normalize(safePath).replace(/^(\.\.[\/\\])+/, '');
+    if (safePath === '/' || safePath === '') safePath = '/index.html';
+    
+    const filePath = path.join(FORGE_DIR, safePath);
+    
+    // Security: ensure we don't escape the forge folder
+    if (filePath.startsWith(FORGE_DIR) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      const ext = path.extname(filePath).toLowerCase();
+      if (sent) return; sent = true;
+      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'text/plain' });
+      fs.createReadStream(filePath).pipe(res);
+      return;
+    }
+  }
+  // ------------------------------------------
 
   function json(status, obj) {
     if (sent) return;

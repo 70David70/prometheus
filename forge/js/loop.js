@@ -1,0 +1,283 @@
+// forge/js/loop.js
+// Phase 8 loop runner: state machine, approval gate, action execution,
+// automatic reporting, retry logic, and circuit breaker.
+
+import { $, toast, sleep, setTransport, updateLoopStatus } from './dom.js';
+import { scheduleSave } from './state.js';
+import { buildPrompt } from './prompts.js';
+import { ensureProjectDir, writeFileByPath, applyPatch } from './filesystem.js';
+
+export const loopState = {
+  enabled: false,
+  autoParse: true,
+  autoExecute: true,
+  requireApproval: true,
+  autoReport: true,
+  maxRetries: 2,
+  consecutiveFailures: 0,
+  lastErrorSig: null
+};
+
+export function startLoop() {
+  loopState.enabled = true;
+  loopState.consecutiveFailures = 0;
+  loopState.lastErrorSig = null;
+  $("loopToggleBtn").textContent = "Disable Auto-Loop";
+  $("loopToggleBtn").style.background = "#166534";
+  $("loopToggleBtn").style.borderColor = "#15803d";
+  $("loopStopBtn").style.display = "inline-block";
+  updateLoopStatus("armed. Send a prompt to begin.");
+  toast("Auto-Loop armed");
+}
+
+export function stopLoop(reason) {
+  loopState.enabled = false;
+  $("loopToggleBtn").textContent = "Enable Auto-Loop";
+  $("loopToggleBtn").style.background = "";
+  $("loopToggleBtn").style.borderColor = "";
+  $("loopStopBtn").style.display = "none";
+  updateLoopStatus(reason || "stopped");
+  if (reason) toast(reason);
+}
+
+function errorSignature(results) {
+  return results
+    .filter(r => !r.ok)
+    .map(r => (r.stderr || r.error || "").trim().substring(0, 150))
+    .join(" | ");
+}
+
+// Shared report builder (used by the manual button AND the loop)
+export function buildAndSendReport(status, output) {
+  if (!output || !output.trim()) {
+    toast("Report is empty — nothing to send.");
+    return false;
+  }
+  const clean = output.trim();
+  $("errorLog").value = "ACTION REPORT:\nStatus: " + status.toUpperCase() + "\nOutput:\n" + clean;
+  $("sessionLog").value = $("sessionLog").value.trim() + "\n\n--- Latest Action (" + status.toUpperCase() + ") ---\n" + clean;
+  $("template").value = "agent_report";
+  $("promptOut").value = buildPrompt();
+  $("reportOutput").value = "";
+  const radio = document.querySelector('input[name="stepStatus"][value="' + status + '"]');
+  if (radio) radio.checked = true;
+  scheduleSave();
+  setTransport("Transport: sending report…", "#facc15");
+  window.postMessage({ type: 'FROM_COCKPIT', action: 'SEND_PROMPT', prompt: $("promptOut").value }, '*');
+  toast("Report built & sent!");
+  return true;
+}
+
+async function loopWriteFiles(files) {
+  if (!await ensureProjectDir()) return { ok: false, results: files.map(f => ({ path: f.filename, ok: false, error: 'No folder permission' })) };
+  const results = [];
+  for (const f of files) {
+    try { await writeFileByPath(f.filename, f.code); results.push({ path: f.filename, ok: true }); }
+    catch (e) { results.push({ path: f.filename, ok: false, error: e.message }); }
+  }
+  return { ok: results.every(r => r.ok), results };
+}
+
+async function loopApplyPatches(patches) {
+  if (!await ensureProjectDir()) return { ok: false, results: patches.map(p => ({ path: p.path, ok: false, error: 'No folder permission' })) };
+  const results = [];
+  for (const p of patches) {
+    try { await applyPatch(p); results.push({ path: p.path, ok: true }); }
+    catch (e) { results.push({ path: p.path, ok: false, error: e.message }); }
+  }
+  return { ok: results.every(r => r.ok), results };
+}
+
+async function loopRunCommands(commands) {
+  const results = [];
+  for (const c of commands) {
+    const cmd = (typeof c === 'object' && c.text) ? c.text : c;
+    const expect = (typeof c === 'object' && c.expect !== undefined) ? c.expect : 0;
+    const verify = (typeof c === 'object' && c.verify) ? c.verify : null;
+    
+    updateLoopStatus("Running: " + cmd);
+    const res = await window.CockpitAPI.runCommand(cmd, { silent: true });
+    const blocked = res.blocked === true;
+    const failed = blocked || (res.error !== undefined && res.code === undefined);
+    
+    let ok = false;
+    let verifyFailed = false;
+    if (!failed) {
+      if (expect === -1) {
+        ok = res.code !== 0;
+      } else {
+        ok = res.code === expect;
+      }
+      
+      // Output verification
+      if (ok && verify) {
+        const output = (res.stdout || "") + "\n" + (res.stderr || "");
+        if (!output.toLowerCase().includes(verify.toLowerCase())) {
+          ok = false;
+          verifyFailed = true;
+        }
+      }
+    }
+
+    results.push({
+      command: cmd,
+      code: failed ? -1 : res.code,
+      expected: expect,
+      verify: verify,
+      verifyFailed: verifyFailed,
+      stdout: res.stdout || "",
+      stderr: res.stderr || res.error || "",
+      blocked: blocked,
+      ok: ok
+    });
+    await sleep(300);
+  }
+  return { ok: results.every(r => r.ok), results };
+}
+
+function summarizeError(stdout, stderr) {
+  const err = (stderr || stdout || "").trim();
+  if (!err) return "(empty)";
+  
+  const lines = err.split("\n");
+  const hints = [];
+  
+    if (/command not found/i.test(err)) hints.push("Command not found. Check if it's installed or in the PATH.");
+  if (/no such file or directory|ENOENT/i.test(err)) hints.push("File or directory not found. Verify the path or create it first.");
+  if (/syntaxerror|syntax error|error:/i.test(err)) hints.push("Syntax or compile error. Fix the code based on the line number below.");
+  if (/permission denied/i.test(err)) hints.push("Permission denied. Check file permissions.");
+  if (/timeout/i.test(err)) hints.push("Command timed out. It might be stuck in an infinite loop or waiting for input.");
+  if (/module not found/i.test(err)) hints.push("Missing dependency. Install the required module/package.");
+  if (/test(s)? failed|assertionerror|expected|received|assert/i.test(err)) hints.push("Test failed. Read the assertion error to see what the code produced vs what was expected.");
+
+  // Limit output to last 40 lines to avoid flooding the AI's context window
+  const truncated = lines.slice(-40).join("\n");
+  
+  if (hints.length > 0) {
+    return "🤖 AI DIAGNOSIS HINTS:\n- " + hints.join("\n- ") + "\n\nTRUNCATED ERROR OUTPUT (last 40 lines):\n" + truncated;
+  }
+  return truncated;
+}
+
+export async function executeLoopActions(parsed) {
+  if (!parsed) return;
+  let allOk = true;
+  const reportParts = [];
+  const execResults = [];
+
+  if (parsed.files && parsed.files.length) {
+    updateLoopStatus("Writing " + parsed.files.length + " file(s)...");
+    const wr = await loopWriteFiles(parsed.files);
+    if (!wr.ok) allOk = false;
+    execResults.push(...wr.results);
+    reportParts.push("FILES WRITTEN:\n" + wr.results.map(r => {
+      if (r.ok) return "  ✓ " + r.path;
+      const hint = /no such file|ENOENT/i.test(r.error) ? " [HINT: Parent directory might not exist. Create it first.]" : 
+                   /permission/i.test(r.error) ? " [HINT: Permission denied.]" : "";
+      return "  ✗ " + r.path + " — " + r.error + hint;
+    }).join("\n"));
+  }
+
+  if (parsed.patches && parsed.patches.length) {
+    updateLoopStatus("Applying " + parsed.patches.length + " patch(es)...");
+    const pr = await loopApplyPatches(parsed.patches);
+    if (!pr.ok) allOk = false;
+    execResults.push(...pr.results);
+    reportParts.push("PATCHES APPLIED:\n" + pr.results.map(r => {
+      if (r.ok) return "  ✓ " + r.path;
+      const hint = /not found/i.test(r.error) ? " [HINT: FIND text didn't match exactly. Check whitespace, line endings, or request the file to see current content.]" : "";
+      return "  ✗ " + r.path + " — " + r.error + hint;
+    }).join("\n"));
+  }
+
+  if (parsed.commands && parsed.commands.length) {
+    const cr = await loopRunCommands(parsed.commands);
+    if (!cr.ok) allOk = false;
+    execResults.push(...cr.results);
+    reportParts.push(cr.results.map(r => {
+      const output = r.stdout || "(empty)";
+      const errOutput = r.ok ? (r.stderr || "(empty)") : summarizeError(r.stdout, r.stderr);
+      const expectStr = (r.expected !== undefined && r.expected !== 0) ? ` (expected: ${r.expected === -1 ? 'failure' : r.expected})` : "";
+      const verifyStr = r.verify ? ` (verify: "${r.verify}")` : "";
+      
+      let finalStderr = errOutput;
+      if (!r.ok && r.verifyFailed) {
+        finalStderr = "🤖 AI DIAGNOSIS HINTS:\n- Verification failed. The output did not contain the expected string: \"" + r.verify + "\"\n\n" + (r.stderr || "(empty)");
+      }
+      
+      return "COMMAND: " + r.command +
+      "\nEXIT CODE: " + r.code + (r.blocked ? " (BLOCKED)" : "") + expectStr + verifyStr +
+      "\nSTDOUT:\n" + output +
+      "\nSTDERR:\n" + finalStderr;
+    }).join("\n\n"));
+  }
+
+  const reportOutput = reportParts.join("\n\n");
+  const status = allOk ? "success" : "failed";
+  
+  let finalReport = reportOutput;
+  if (!allOk) {
+    finalReport = "⚠️ DIAGNOSIS REQUIRED: The previous action failed. Analyze the STDERR/STDOUT below carefully. Do NOT repeat the exact same command without fixing the root cause. Fix the code or command and try again.\n\n" + reportOutput;
+  }
+
+  // Circuit breaker
+  if (!allOk) {
+    loopState.consecutiveFailures++;
+    const sig = errorSignature(execResults);
+    if (loopState.consecutiveFailures > loopState.maxRetries) {
+      $("reportOutput").value = reportOutput;
+      stopLoop("⚠️ Max retries (" + loopState.maxRetries + ") hit. Loop stopped.");
+      return;
+    }
+    if (loopState.lastErrorSig && loopState.lastErrorSig === sig) {
+      $("reportOutput").value = reportOutput;
+      stopLoop("⚠️ Same error repeated. Loop stopped to avoid infinite retry.");
+      return;
+    }
+    loopState.lastErrorSig = sig;
+    updateLoopStatus("Failed (" + loopState.consecutiveFailures + "/" + loopState.maxRetries + "). Asking AI to fix...");
+  } else {
+    loopState.consecutiveFailures = 0;
+    loopState.lastErrorSig = null;
+  }
+
+   if (loopState.autoReport) {
+    updateLoopStatus("Sending report to AI...");
+    buildAndSendReport(status, finalReport);
+    updateLoopStatus("Waiting for AI response...");
+  } else {
+    $("reportOutput").value = finalReport;
+    const radio = document.querySelector('input[name="stepStatus"][value="' + status + '"]');
+    if (radio) radio.checked = true;
+    updateLoopStatus("Actions done. Review the report.");
+  }
+}
+
+export function showApprovalGate(parsed) {
+  const container = $("checklist");
+  const gate = document.createElement("div");
+  gate.className = "checklist-section";
+  gate.id = "loopApprovalGate";
+  gate.style.borderColor = "#3b82f6";
+  gate.innerHTML =
+    '<h3 style="color:#3b82f6;">⏯ LOOP APPROVAL GATE</h3>' +
+    '<p class="hint" style="margin-bottom:10px;">' +
+    (parsed.files.length || 0) + ' file(s), ' + (parsed.patches.length || 0) + ' patch(es), ' + (parsed.commands.length || 0) + ' command(s) ready. Review below, then continue.' +
+    '</p>' +
+    '<div class="toolbar">' +
+    '<button id="loopExecuteBtn" style="background:#166534; border-color:#15803d;">▶ Execute & Continue Loop</button>' +
+    '<button id="loopPauseBtn">⏸ Pause Loop</button>' +
+    '</div>';
+  container.insertBefore(gate, container.firstChild);
+
+  $("loopExecuteBtn").addEventListener("click", async () => {
+    const g = $("loopApprovalGate");
+    if (g) g.remove();
+    await executeLoopActions(parsed);
+  });
+  $("loopPauseBtn").addEventListener("click", () => {
+    const g = $("loopApprovalGate");
+    if (g) g.remove();
+    stopLoop("paused at approval gate");
+  });
+}

@@ -1,35 +1,212 @@
-You are helping me build a project called "Qwen Prompt Cockpit".
+# PROJECT: Prometheus
 
-### The Ultimate Goal
-Turn free-tier AI chat websites into a near-agentic engine for real work (reverse engineering, full-stack dev, game dev, 3D scripting, any loopable task) without paying for API credits. The chat box is treated as a text-in/text-out pipe, wrapped with a context manager, an execution dashboard, a local bridge, a browser transport, and a plugin system. The human stays the approval gate.
+Prometheus is a local-first framework that adds structured project context, parsing, filesystem/command tools, and an iterative report loop around free-tier AI chat websites. Forge is the frontend directory. The AI is reached through a Manifest V3 browser extension; Prometheus does not call a model API directly. The local Node bridge serves Forge and provides bounded project reads/tree discovery and validated command execution.
 
-### Architecture
-- Cockpit (`index.html`): single-file context manager / state machine + plugin runtime. Builds prompts, parses AI responses, writes files (File System Access API), reports results. Exposes `window.CockpitAPI` (v2). Has "🚀 Send to Chat" and "Build & Load Report Prompt" auto-send, plus a 🧩 Plugins panel with a console.
-- Bridge (`bridge-server/bridge.js`, v3): local Node.js systemd user service. Runs whitelisted commands with token auth. Endpoints: /health, /info, /find, /run, /tree, /read, /plugins, /plugin/:name. Serves plugins from the `plugins/` directory.
-- Transport (`extension/`): Manifest V3 extension that injects prompts into the AI chat tab and scrapes responses back. Files: manifest.json, background.js, adapters.js, content-chat.js, content-cockpit.js.
-- Plugins (`plugins/`): single-file JS modules auto-loaded at startup. Hook into events and drive the loop. First plugin: git-auto-commit.js (auto-inits git, auto-commits every AI write/patch).
+The reported working Git branch is `newStructure`, but verify `git status --short --branch` in the actual checkout before editing. These notes merge older implementation detail with newer Phase 9 work; actual current source is authoritative.
 
-### Security model (bridge)
-Localhost-only + 32-char token + command whitelist + dangerous-pattern blocklist (blocks sudo/rm -rf/mkfs/dd/fork bombs) + forbidden-char filter (blocks ; & ` < > and $()). `./` may run compiled binaries in the project folder but not path-traversal. `/read` and `/tree` are confined to the project folder and block dotfiles. `CockpitAPI.getSettings()` redacts the bridge token from plugins.
+# CURRENT REPOSITORY STRUCTURE
 
-### Tech stack & constraints
-- Pure HTML/CSS/Vanilla JS. Single `index.html`, zero deps, no build step.
-- localStorage for workspaces, IndexedDB for directory handles.
-- File System Access API for disk writes.
-- Node.js local bridge (systemd user service) that also serves plugins.
-- Manifest V3 browser extension for transport.
-- Plugin API v2 with action methods (runCommand, readFile, setField, registerTemplate) and event hooks.
+```text
+qwen-manual-Harness/
+├── bridge-server/
+│   └── bridge.js
+├── extension/
+│   ├── adapters.js
+│   ├── background.js
+│   ├── content-chat.js
+│   ├── content-cockpit.js
+│   └── manifest.json
+├── forge/
+│   ├── css/style.css
+│   ├── index.html
+│   └── js/
+│       ├── bridge.js
+│       ├── dom.js
+│       ├── filesystem.js
+│       ├── loop.js
+│       ├── main.js
+│       ├── parser.js
+│       ├── prompts.js
+│       └── state.js
+├── plugins/
+│   └── git-auto-commit.js
+├── README.md
+├── DOCUMENTATION.md
+└── masterHandOff.txt
+```
 
-### Roadmap
-- Phase 1–6: Core UI, parser, report builder, workspaces, file/patch applier, local bridge. (DONE)
-- Phase 7: Browser Extension Transport — auto inject/scrape, report auto-send. (DONE)
-- Phase 7.5: Project Awareness — project tree + AI-requested files auto-fill CURRENT CODE. (DONE)
-- Phase 7.6: Plugin System & API v2 — bridge-served plugins + Git Auto-Commit demo. (DONE)
-- Phase 8: Full Loop Automation (approval gates, auto-retries). (NEXT)
-- Phase 9: Account pool & cooldowns.
-- Phase 10: Cross-platform context reloading.
+# PRODUCT AND ARCHITECTURE
 
-### YOUR INSTRUCTIONS
-1. Acknowledge the goal and architecture.
-2. Ask me to paste the current `index.html`, `bridge.js`, and any relevant plugin/extension files.
-3. Analyze, summarize state, and continue with Phase 8 (Full Loop Automation) unless I say otherwise.
+- Product name: Prometheus.
+- UI directory: `forge/` (Forge frontend).
+- Frontend: eight native ES modules under `forge/js/`; no bundler or external JS dependencies are currently required.
+- Local server: `bridge-server/bridge.js`, intended to remain monolithic for now.
+- Browser extension: Manifest V3 under `extension/`, bridging the Forge UI and supported AI chat tabs (Qwen, Claude, ChatGPT in the supplied snapshot; verify the actual manifest/adapters before asserting support).
+- Plugin: `plugins/git-auto-commit.js`; inspect its actual source before relying on exact behavior.
+- Docs: `README.md` for setup/overview; `DOCUMENTATION.md` for implementation/security/regressions; this file for fresh-session instructions.
+
+# REPORTED BASELINE AND RECENT FIXES
+
+Latest development-session notes report:
+
+- The frontend imports/exports were audited; dependencies were consistent with no circular imports.
+- A missing `saveGlobal` import was fixed in `forge/js/main.js`.
+- The retry input was fixed so numeric `0` remains `0` rather than falling through to the default `2`.
+- Live Server and bridge-hosted workflows were reported tested, and the extension transport was reported to attach.
+- Phase 9 Steps 1–4 below were implemented.
+
+Retest relevant paths after edits. Do not present previous audit/test claims as proof the current checkout still works. A `GET /health` success is not proof that authenticated bridge routes work.
+
+The confirmed Live Server command is:
+
+```bash
+cd forge
+ls -l index.html css/style.css
+live-server .
+```
+
+Run Live Server from `forge/` so `forge/` is the web root and `css/style.css` resolves. The bridge-hosted URL is intended to be `http://127.0.0.1:4321/`. For service startup, the setup notes use `systemctl --user restart qwen-bridge`; for a direct bridge run, stop the service first and run `node bridge-server/bridge.js` from the repository root.
+
+# CURRENT MODULE RESPONSIBILITIES
+
+- `dom.js`: DOM and UI helpers.
+- `state.js`: workspace state, persistence, load/save and migration.
+- `prompts.js`: templates, current context, required output conventions, prompt builder.
+- `parser.js`: response sections, file/patch/command extraction, `agent-state`, command metadata.
+- `bridge.js`: browser-side bridge API requests.
+- `filesystem.js`: IndexedDB directory handle, File System Access API, writes/patches.
+- `loop.js`: Phase 8 loop, action execution/reporting/retries, Phase 9 command expectation/output verification/error diagnosis.
+- `main.js`: app startup, event handlers, `window.CockpitAPI`, extension transport integration.
+
+Do not restart the completed modularization without a concrete reason. Avoid circular imports and do not make lower-level modules import `main.js`. Keep the parser independent from the loop state machine. Preserve existing behavior and compatibility.
+
+# PHASE 9 STEPS 1–4 REPORTED COMPLETE
+
+## Step 1 — expected command exit codes
+
+The parser reads `(expect ...)` metadata from a `# COMMAND:` label before stripping the label. Command records include `text`, `expect`, and `verify` according to the latest notes. The loop compares actual code to the expectation.
+
+```bash
+# COMMAND: Confirm the pattern is absent (expect 1)
+grep -q "forbidden-pattern" test-file.txt
+```
+
+- `(expect success)` means `0`.
+- `(expect failure)` accepts any non-zero code (reported internally as `-1`).
+- A numeric expectation means that exact exit code.
+
+Manual Parse wiring was also reportedly fixed so parsing enters the auto-loop pipeline when the loop is active and auto-parse is enabled. Retest.
+
+## Step 2 — diagnosis and retry guidance
+
+`summarizeError()` detects common cases such as missing command, `ENOENT`/missing path, syntax/compile error, permission denied, timeout, missing module, and assertion/test failure. Large logs are truncated to the last 40 lines for AI context. Failure reports use a `DIAGNOSIS REQUIRED`-style message and prompt the AI to find the root cause instead of blindly repeating the failed action. File-write and FIND/REPLACE failures may include focused hints.
+
+## Step 3 — output verification
+
+```bash
+# COMMAND: Run verification (verify "ALL TESTS PASSED")
+node test.js
+```
+
+`(verify "substring")` checks combined stdout/stderr, case-insensitively. Missing text is failure even if the exit code matched.
+
+Use both tags in this order:
+
+```bash
+# COMMAND: Run tests (expect 0) (verify "ALL TESTS PASSED")
+node test.js
+```
+
+These tags are metadata, not shell syntax. The parser is line-oriented, not a complete Bash parser. Avoid assuming heredocs, multiline quoted scripts, or arbitrary shell control structures will parse correctly; do not weaken bridge checks to work around parser limitations.
+
+## Step 4 — automated testing convention
+
+Rule 12 in `prompts.js` tells the AI to create/run a small test script for complex logic, with exit `0` for success and non-zero for failure. This is prompt guidance, not an independent enforcement system. Inspect the test and verify its actual outcomes.
+
+# CRITICAL FIRST TASK: VERIFY REPORT CONTEXT
+
+A bug was caught in which the AI's report prompt lacked the latest `ACTIONS PERFORMED / OUTPUT` section. Do **not** assume this is fixed. In the previously supplied `buildAndSendReport()` excerpt, the function wrote report text into DOM fields (`errorLog`, `sessionLog`, selected `template` = `agent_report`), then called `buildPrompt()`, and only afterward called `scheduleSave()`. The prompt builder obtains state through `getCurrentState()`. The old `scheduleSave()` path calls `updateCurrentStateFromUI()` and then persists, so this ordering can build a prompt from stale state if current modular code retains the same dependency.
+
+## Next session first actions
+
+1. Inspect the actual `forge/js/loop.js`, `forge/js/state.js`, and `forge/js/prompts.js`.
+2. Trace how the DOM fields are synchronized into the state used by `getCurrentState()` and how `buildPrompt()` consumes that state.
+3. Produce a report prompt with a unique action output marker such as `REPORT_SYNC_SENTINEL_2026_10_15`.
+4. Inspect the final prompt text sent to the extension and ensure it contains the latest marker in the action/report context. Confirm it did not use stale prior content.
+5. If stale, synchronize the UI/state before `buildPrompt()` (or use another explicit data flow) based on the actual code. Avoid moving persistence calls blindly without checking side effects.
+6. Verify both manual report send and automatic loop report send, since they share the report builder.
+7. Report the precise test result. Until passed, keep this issue marked open in the docs.
+
+Use the project's `read_files` mechanism to load current sources where available; do not ask the user to paste files already accessible to the harness. Do not infer that source from the older pre-refactor monolith is identical to the current modules.
+
+# AFTER THAT: PHASE 9 STEP 5 — SESSION STATES AND COOLDOWNS
+
+Inspect these current files before proposing code:
+
+- `extension/adapters.js`
+- `extension/background.js`
+- `extension/content-chat.js`
+- `extension/content-cockpit.js`
+- `forge/js/main.js`
+- `forge/js/state.js` if persistence is involved
+
+Design the smallest maintainable addition. Candidate session states are ready, busy/generating, cooldown/rate-limited, login/auth expired, provider unavailable, and manually disabled. Detect provider-specific statuses inside adapters and keep selection/state management generic.
+
+Requirements:
+
+1. Preserve one-session behavior when pooling is disabled or no pool is configured.
+2. Detect cooldown/availability signals reliably and surface the reason/status in UI/logs.
+3. Track cooldown timestamps/state where useful and decide which information persists across reloads.
+4. Select only an eligible, genuinely available session and handle the state where all are unavailable.
+5. Keep provider-specific DOM handling behind adapters.
+6. Avoid storing provider passwords/cookies in Prometheus; let the browser/provider manage login sessions.
+7. Respect each target provider's usage policies, account rules, and cooldown/rate limits. Session rotation must not be treated as authorization to evade provider restrictions.
+8. Implement one small increment at a time, with tests or a manual verification checklist.
+
+Start with a design and the smallest verifiable step rather than creating a large pool system in one patch. Keep account/session management separate from bridge command execution and filesystem code.
+
+After Phase 9 Step 5, the next roadmap item is Phase 10: cross-platform context reload and state portability. Do not jump there before report-context verification and the account/session design.
+
+# BRIDGE CONTRACT AND SECURITY NOTES
+
+Supplied bridge route behavior:
+
+- `GET /` and static Forge assets: no token in the supplied route order.
+- `GET /health`: open health endpoint.
+- `GET /plugins` and `GET /plugin/:name.js`: no token in the supplied route order.
+- `GET /info`, `GET /find`, `GET /tree`, `POST /read`, `POST /run`: token protected using `X-Bridge-Token`.
+
+Token path: `~/.config/qwen-cockpit/bridge-token`. Port default `4321`, override `QWEN_BRIDGE_PORT`. Service notes use `qwen-bridge`. Confirm the current bridge source before relying on any route/security description.
+
+`/run` has an allowlist and dangerous-pattern/shell-character filtering, but these checks do not form a full shell parser or hardened sandbox. The bridge should stay on loopback. The tree/read endpoints are designed with working-root/path/hidden-file/size bounds; test their behavior before changing it. CORS is not authentication.
+
+Plugin code is loaded via `new Function` in the Forge page context. This is trusted-code execution, not a hardened sandbox. Do not load untrusted plugins. The current public API name is `window.CockpitAPI` (reported v2.0.0); preserve it until a tested compatibility migration exists.
+
+# COMPATIBILITY IDENTIFIERS — DO NOT MASS-RENAME
+
+- `qwen-prompt-cockpit-global-v1`
+- `qwen-prompt-cockpit-v1`
+- `qwen-cockpit-settings`
+- `cockpit-plugin-`
+- IndexedDB `cockpit-fs`, store `handles`, key `projectDir`
+- `window.CockpitAPI`
+- service `qwen-bridge`
+- token path `~/.config/qwen-cockpit/bridge-token`
+
+A global rename can orphan saved workspaces, break settings, and break plugins/service setup. If internal renaming becomes necessary, implement backward-compatible reads/migration and test against existing data.
+
+# WORKING STYLE
+
+- The user is learning and prefers one small, explicit, verifiable step at a time.
+- Inspect live source and `git status --short --branch` first. Preserve existing work; do not reset, overwrite, or discard uncommitted changes.
+- Avoid unsupported function names/exports and don't treat old snippets as current source.
+- Give exact patch locations or terminal commands and say what result to expect.
+- Do not claim tests passed until results are actually observed.
+- Use native browser ES modules; no npm dependency/bundler is currently required.
+- Keep `bridge-server/bridge.js` monolithic unless a concrete need justifies changing it.
+- Preserve approval controls during early testing. Treat model output as untrusted and review destructive commands.
+- Update all three docs after meaningful features land and regression checks actually pass. Keep unresolved items visible until tested.
+
+# FIRST RESPONSE EXPECTATION
+
+Acknowledge the already-reported Phase 8 regression fixes and Phase 9 Steps 1–4, then immediately inspect the report-state flow and verify the actual outgoing `agent_report` prompt. Do not restart modularization or claim report context is fixed without the sentinel test. Once that issue is resolved or precisely characterized, design the smallest Phase 9 Step 5 session/cooldown increment while preserving one-session behavior and respecting provider limits.

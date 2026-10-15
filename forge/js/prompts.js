@@ -1,0 +1,227 @@
+// forge/js/prompts.js
+// Prompt construction: context blocks, operating rules, output format,
+// built-in templates, prompt building, and template dropdown population.
+
+import { $ } from './dom.js';
+import { getCurrentState } from './state.js';
+
+function section(title, body) {
+  const text = String(body || "").trim();
+  return text ? title + ":\n" + text : "";
+}
+
+function contextBlock(v) {
+  return [
+    section("PROJECT CONTEXT", v.project),
+    section("DECISIONS", v.decisions),
+    section("GOTCHAS / KNOWN AI MISTAKES", v.gotchas),
+    section("FILE MANIFEST", v.manifest)
+  ].filter(Boolean).join("\n\n");
+}
+
+function commonRules() {
+  return [
+    "OPERATING RULES:",
+    "- You do not have access to my machine, files, compiler, debugger, or browser.",
+    "- I will run commands and paste results back to you.",
+    "- Work in the smallest possible verifiable step.",
+    "- Do not invent APIs, file paths, engine behavior, or library functions.",
+    "- If you are uncertain, mark the uncertain part as UNVERIFIED instead of guessing.",
+    "- Prefer complete files when the file is under about 200 lines.",
+    "- For larger existing files, provide exact FILE / FIND / REPLACE blocks.",
+    "- Include exact verification steps and expected output."
+  ].join("\n");
+}
+
+function roleLine() {
+  return "ROLE: You are my senior software engineer, game developer, and reverse engineer. You are careful, precise, and skeptical of your own assumptions.";
+}
+
+function noMachineLine() {
+  return "You do not have access to my machine. I will be your hands. I will run commands, copy files, click buttons, and paste results.";
+}
+
+function agentOutputFormat() {
+  return [
+    "AGENT OUTPUT FORMAT (mandatory):",
+    "1. STATUS: one of READY, NEED_INFO, BLOCKED, or DONE.",
+    "2. SUMMARY: one short paragraph.",
+    "3. ASSUMPTIONS / UNVERIFIED: list uncertain APIs, paths, versions, or facts.",
+    "4. PLAN STEP: the single smallest step you want executed now.",
+    "5. FILES: if code changes are needed, output code blocks. Put the file path in the first comment line. Example: // FILE: scripts/player.gd",
+    "6. FIND/REPLACE: if modifying an existing file, output a fenced code block labeled patch. Inside it use exactly:",
+    "   FILE: path/to/file",
+    "   FIND:",
+    "   exact old text",
+    "   REPLACE:",
+    "   exact new text",
+        "7. COMMANDS: if commands must be run, output each command in its own shell block. The first line must be: # COMMAND: short label. You can add (expect <code>) or (expect failure) for expected failures. You can also add (verify \"substring\") to ensure the command's stdout/stderr contains a specific success message. Example: # COMMAND: run tests (verify \"ALL TESTS PASSED\")",
+    "8. MANUAL ACTIONS: if I must click, configure, install, or observe something, list exact steps.",
+    "9. VERIFICATION: how I know the step worked.",
+    "10. MACHINE BLOCK: end with a fenced block named agent-state containing JSON with these keys: status, next_action, files, commands, questions, expected_verification, read_files.",
+    "11. FILE AWARENESS: the FILE MANIFEST above shows the project tree. If you must see the contents of specific existing files before acting, list their paths in the read_files array of the machine block, e.g. \"read_files\": [\"myCowsay.c\", \"Makefile\"]. I will load them and return them under RELEVANT CODE.",
+    "12. AUTOMATED TESTING: When implementing complex logic, write a small test script (e.g. test.py or test.js) that verifies the feature. The script should exit with 0 on success and non-zero on failure. Run it with: `# COMMAND: run tests`. If it fails, I will return the test output for you to diagnose.",
+    "",
+    "If STATUS is NEED_INFO, ask only the questions you need. If STATUS is DONE, provide final verification and no further actions. One executable step only."
+  ].join("\n");
+}
+
+const templates = {
+  agent_start: {
+    label: "🤖 Agent: Start / Continue",
+    build: (v) => [
+      roleLine(), noMachineLine(), "",
+      "AGENT MODE: You are operating as a manual agent. I will execute your proposed actions, then return action results.",
+      "", contextBlock(v), "",
+      section("GOAL / OBJECTIVE", v.task), "",
+      section("CONSTRAINTS", v.constraints), "",
+      section("SESSION LOG", v.sessionLog), "",
+      section("RELEVANT CODE", v.currentCode), "",
+      section("LAST ERROR", v.errorLog), "",
+      commonRules(), "",
+      agentOutputFormat()
+    ].join("\n")
+  },
+  agent_report: {
+    label: "🤖 Agent: Report Results",
+    build: (v) => [
+      roleLine(), noMachineLine(), "",
+      "AGENT MODE: Continuing existing loop. Do not restart plan unless invalid.",
+      "", contextBlock(v), "",
+      section("GOAL", v.task), "",
+      section("SESSION LOG", v.sessionLog), "",
+      section("ACTIONS PERFORMED / OUTPUT", v.errorLog), "",
+      section("RELEVANT CODE", v.currentCode), "",
+      section("CONSTRAINTS", v.constraints), "",
+      commonRules(), "",
+      agentOutputFormat(), "",
+      "Continue from the last step. If successful, propose next step. If the report says 'DIAGNOSIS REQUIRED', you MUST analyze the error output, identify the root cause (e.g. syntax error, missing file, wrong path), and propose a corrected file or command. Do NOT blindly retry the exact same failing action."
+    ].join("\n")
+  },
+  agent_intake: {
+    label: "🧠 Bootstrap: Interview Me",
+    build: (v) => [
+      roleLine(), noMachineLine(), "",
+      "PROJECT BOOTSTRAP / INTAKE MODE:",
+      "Your only job in this mode is to interview me so you can write my project's long-term memory. Do NOT write code, propose file changes, or run commands here.",
+      "",
+      "Interview me to build these four memory documents:",
+      "1. PROJECT — engine/language, architecture, the overall goal, and current state.",
+      "2. DECISIONS — allowed/forbidden libraries, conventions, and hard rules.",
+      "3. GOTCHAS — past mistakes, traps, and things to avoid.",
+      "4. FILE MANIFEST — the important files and what each one does.",
+      "",
+      "Interview rules:",
+      "- Be FAST and lean. Ask at most 3 questions in your FIRST message.",
+      "- After I answer those, write the final memory immediately using my answers plus sensible assumptions. Do not open a second round unless something is truly critical.",
+      "- Strongly prefer making reasonable assumptions over asking. Only ask about things that would fundamentally change the project's direction.",
+      "- If the FILE MANIFEST already shows the project tree, use it — do not ask me to describe files that are already listed.",
+      "- If I say 'skip', 'you decide', or 'just finish', commit to assumptions and output the final memory right away.",
+      "",
+      "Output format EVERY turn:",
+      "1. STATUS: NEED_INFO while interviewing, DONE when you are ready to write the memory.",
+      "2. SUMMARY: one line on what you have learned so far.",
+      "3. QUESTIONS: your questions (only while interviewing).",
+      "4. MACHINE BLOCK: a fenced agent-state JSON block.",
+      "   While interviewing: {\"status\":\"NEED_INFO\",\"questions\":[\"...\"]}",
+      "   When finished: {\"status\":\"DONE\",\"memory\":{\"project\":\"...\",\"decisions\":\"...\",\"gotchas\":\"...\",\"manifest\":\"...\"}}",
+      "",
+      "Keep each memory value concise and dense — it will be pasted directly into long-term memory.",
+      "",
+      "Here is anything already recorded (may be empty on a fresh start):",
+      contextBlock(v)
+    ].join("\n")
+  },
+  universal: {
+    label: "⚡ Universal Task",
+    build: (v) => [
+      roleLine(), noMachineLine(), "",
+      contextBlock(v), "",
+      section("GOAL", v.task), "",
+      section("CONSTRAINTS", v.constraints), "",
+      commonRules(), "",
+      agentOutputFormat()
+    ].join("\n")
+  },
+  feature: {
+    label: "⚡ Game Feature",
+    build: (v) => [
+      roleLine(), noMachineLine(), "",
+      contextBlock(v), "",
+      section("FEATURE", v.task), "",
+      section("CONSTRAINTS", v.constraints), "",
+      section("EXISTING CODE", v.currentCode), "",
+      commonRules(), "",
+      agentOutputFormat()
+    ].join("\n")
+  },
+  bug: {
+    label: "⚡ Bug Fix",
+    build: (v) => [
+      roleLine(), noMachineLine(), "",
+      contextBlock(v), "",
+      section("BUG TASK", v.task), "",
+      section("EXPECTED vs ACTUAL", v.constraints), "",
+      section("RELEVANT CODE", v.currentCode), "",
+      section("EXACT ERROR", v.errorLog), "",
+      commonRules(), "",
+      agentOutputFormat()
+    ].join("\n")
+  },
+  review: {
+    label: "⚡ Hostile Review",
+    build: (v) => [
+      roleLine(), noMachineLine(), "",
+      contextBlock(v), "",
+      section("REVIEW TASK", v.task), "",
+      section("CODE TO REVIEW", v.currentCode), "",
+      "You are a hostile reviewer. Find real problems.", "",
+      agentOutputFormat()
+    ].join("\n")
+  },
+  re_function: {
+    label: "⚡ RE: Analyze Function",
+    build: (v) => [
+      roleLine(), noMachineLine(), "",
+      contextBlock(v), "",
+      "ETHICS: Assume legal right to analyze for modding/preservation.", "",
+      section("OBJECTIVE", v.task), "",
+      section("DECOMPILED CODE", v.currentCode), "",
+      section("OBSERVATIONS", v.errorLog), "",
+      commonRules(), "",
+      agentOutputFormat()
+    ].join("\n")
+  }
+};
+
+export function buildPrompt() {
+  const state = getCurrentState();
+  const pluginTemplate = window.CockpitAPI.getTemplate(state.template);
+  const template = pluginTemplate || templates[state.template] || templates.agent_start;
+  const promptText = template.build(state);
+  window.CockpitAPI.emit('promptBuilt', promptText);
+  return promptText;
+}
+
+export function populateTemplateSelect() {
+  const select = $("template");
+  select.innerHTML = "";
+
+  const agentGroup = document.createElement("optgroup");
+  agentGroup.label = "🤖 Agent Loop";
+
+  const directGroup = document.createElement("optgroup");
+  directGroup.label = "⚡ Direct Tasks";
+
+  Object.entries(templates).forEach(([key, template]) => {
+    const option = document.createElement("option");
+    option.value = key;
+    option.textContent = template.label;
+    if (key.startsWith("agent_")) agentGroup.appendChild(option);
+    else directGroup.appendChild(option);
+  });
+
+  select.appendChild(agentGroup);
+  select.appendChild(directGroup);
+  select.value = getCurrentState().template || "agent_start";
+}

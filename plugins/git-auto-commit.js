@@ -29,8 +29,8 @@
           if (res.code !== 0 && (res.stderr || '').includes('not a git repository')) {
             api.log(ID, 'Not a git repo. Initializing...');
             await api.runCommand('git init', { silent: true, cwd });
-            await api.runCommand('git config user.name "Qwen Cockpit Agent"', { silent: true, cwd });
-            await api.runCommand('git config user.email "agent@cockpit.local"', { silent: true, cwd });
+            await api.runCommand('git config user.name "Prometheus Agent"', { silent: true, cwd });
+            await api.runCommand('git config user.email "agent@prometheus.local"', { silent: true, cwd });
             isGitRepo = true;
           } else if (res.code === 0) {
             isGitRepo = true;

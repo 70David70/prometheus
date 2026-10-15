@@ -1,15 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "Qwen Cockpit Transport",
+  "name": "Prometheus Transport",
   "version": "1.2",
-  "description": "Bridges the Qwen Prompt Cockpit to AI web interfaces.",
+  "description": "Connects Prometheus Forge to supported AI chat websites.",
   "permissions": ["tabs"],
-  "host_permissions": [
+    "host_permissions": [
     "*://*.qwen.ai/*",
     "*://*.qwenlm.ai/*",
     "*://*.claude.ai/*",
     "*://*.chatgpt.com/*",
-    "file:///*",
     "http://localhost/*",
     "http://127.0.0.1/*"
   ],
@@ -17,11 +16,11 @@
   "content_scripts": [
     {
       "matches": ["*://*.qwen.ai/*", "*://*.qwenlm.ai/*", "*://*.claude.ai/*", "*://*.chatgpt.com/*"],
-      "js": ["adapters.js", "content-chat.js"],
+      "js": ["adapters.js", "content-chat.js", "content-cockpit.js"],
       "run_at": "document_idle"
     },
     {
-      "matches": ["file:///*", "http://localhost/*", "http://127.0.0.1/*"],
+      "matches": ["http://localhost/*", "http://127.0.0.1/*"],
       "js": ["content-cockpit.js"],
       "run_at": "document_idle"
     }
