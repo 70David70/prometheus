@@ -1,271 +1,522 @@
+// extension/content-chat.js
+// Runs on AI provider tabs. Owns the response-capture state machine.
+//
+// Design rules:
+//  - Every provider detail comes from the adapter; nothing here hardcodes Qwen.
+//  - Completion is multi-signal. A single missing selector degrades to a slower
+//    path, it does not hang or falsely succeed.
+//  - A timeout is reported as `partial`, never as `complete`.
+//  - All state is observable: phases are reported, and PROBE_DOM dumps what the
+//    resolver actually matched so drift can be diagnosed with evidence.
+
 (() => {
-  if (window.__cockpitChatLoaded) return;
-  window.__cockpitChatLoaded = true;
+  if (globalThis.__cockpitChatLoaded) return;
+  globalThis.__cockpitChatLoaded = true;
 
-  const adapters = window.CockpitAdapters || [];
+  const D = globalThis.CockpitDOM;
+  const adapters = globalThis.CockpitAdapters || [];
   const host = location.hostname;
-  const adapter = adapters.find(a => a.hostTest && a.hostTest.test(host)) || adapters[0] || {};
+  const adapter = adapters.find(a => a.hostTest && a.hostTest.test(host));
 
-  const log = (...a) => console.log('%c[Cockpit]', 'color:#3b82f6;font-weight:700', ...a);
-  const warn = (...a) => console.warn('[Cockpit]', ...a);
+  const log = (...a) => console.log('%c[Prometheus]', 'color:#3b82f6;font-weight:700', ...a);
+  const warn = (...a) => console.warn('[Prometheus]', ...a);
 
-  const STABLE_POLLS = 5;   // 5 x 800ms of no change = finished
-  const POLL_MS = 800;
+  // No adapter => refuse to run. Guessing selectors on an unknown site is how
+  // the previous implementation produced silently wrong captures.
+  if (!adapter || !D) {
+    warn('No adapter for host', host, '- transport inactive on this tab.');
+    try {
+      chrome.runtime.sendMessage({
+        action: 'SESSION_STATE_CHANGED',
+        state: 'unavailable',
+        reason: 'Unsupported provider host: ' + host,
+        phase: 'unsupported'
+      });
+    } catch (e) {}
+    return;
+  }
+
+  const S = adapter.selectors || {};
+  const TXT = adapter.textSignals || {};
+
+  log('Attached to', host, 'as adapter', adapter.id);
+
+  // ---------- timing ----------
+  const POLL_MS = 400;          // evaluation tick
+  const FAST_SETTLE_MS = 400;   // stability needed when a completion marker exists
+  const SETTLE_MS = 1200;       // stability needed when relying on signals alone
+  const MIN_TURN_MS = 1500;     // never complete faster than this after send
+  const AWAIT_FIRST_MS = 60000; // give up waiting for the first token
   const MAX_WAIT_MS = 5 * 60 * 1000;
+  const HEARTBEAT_MS = 10000;   // re-report idle state so a restarted SW recovers
+  const IDLE_POLL_MS = 2000;
 
-  log('Attached to', host, 'using adapter:', adapter.id);
+  // ---------- phases ----------
+  const Phase = {
+    IDLE: 'idle',
+    SENDING: 'sending',
+    AWAITING: 'awaiting_first_token',
+    STREAMING: 'streaming',
+    SETTLING: 'settling',
+    NEEDS_INPUT: 'needs_input',
+    COMPLETE: 'complete',
+    FAILED: 'failed'
+  };
 
-  // ---------- helpers ----------
+  // phase -> Forge-facing session state
+  const PHASE_TO_STATE = {
+    idle: 'ready',
+    sending: 'busy',
+    awaiting_first_token: 'busy',
+    streaming: 'busy',
+    settling: 'busy',
+    needs_input: 'needs_input',
+    complete: 'ready',
+    failed: 'unavailable'
+  };
 
-  function isVisible(el) {
-    if (!el || !el.getBoundingClientRect) return false;
-    const r = el.getBoundingClientRect();
-    if (r.width === 0 && r.height === 0) return false;
-    let p = el;
-    while (p && p.nodeType === 1) {
-      const s = getComputedStyle(p);
-      if (s.display === 'none' || s.visibility === 'hidden') return false;
-      p = p.parentElement;
-    }
-    return true;
+  const session = { phase: Phase.IDLE, reason: '' };
+  let pending = null;      // { requestId, baselineRoots, baselineText, startedAt }
+  let lastText = '';
+  let lastChange = 0;
+  let watcher = null;
+  let idlePoller = null;
+  let lastReportAt = 0;
+  let lastReportKey = '';
+
+  // ---------- state reporting ----------
+
+  function setPhase(phase, reason) {
+    session.phase = phase;
+    session.reason = reason || '';
+    report();
   }
 
-  function findInput() {
-    const sels = adapter.input || ['textarea', '[contenteditable="true"]'];
-    for (const s of sels) {
-      let all;
-      try { all = Array.from(document.querySelectorAll(s)); } catch (e) { continue; }
-      const vis = all.filter(isVisible);
-      if (vis.length) {
-        log('Input found via selector:', s);
-        return vis[0];
-      }
-    }
-    return null;
+  function report(force) {
+    const state = PHASE_TO_STATE[session.phase] || 'unknown';
+    const key = state + '|' + session.reason;
+    const now = Date.now();
+    if (!force && key === lastReportKey && now - lastReportAt < HEARTBEAT_MS) return;
+    lastReportKey = key;
+    lastReportAt = now;
+    try {
+      chrome.runtime.sendMessage({
+        action: 'SESSION_STATE_CHANGED',
+        state: state,
+        reason: session.reason,
+        phase: session.phase
+      });
+    } catch (e) { /* context invalidated */ }
   }
 
-  function setNativeValue(el, value) {
-    const proto =
-      el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype :
-      el instanceof HTMLInputElement ? HTMLInputElement.prototype : null;
-    if (proto) {
-      const desc = Object.getOwnPropertyDescriptor(proto, 'value');
-      if (desc && desc.set) { desc.set.call(el, value); return true; }
-    }
-    return false;
-  }
+  // ---------- DOM resolution ----------
 
-  function typeInto(el, text) {
-    el.focus();
-    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
-      setNativeValue(el, text);
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-    } else {
-      el.textContent = text;
-      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
-    }
-  }
-
-  function scoreButton(b) {
-    let s = 0;
-    const al = (b.getAttribute('aria-label') || '').toLowerCase();
-    const ti = (b.getAttribute('title') || '').toLowerCase();
-    const cls = (typeof b.className === 'string' ? b.className : '').toLowerCase();
-    const html = (b.innerHTML || '').toLowerCase();
-
-    if (/send|submit|发送/.test(al)) s += 60;
-    if (/send|submit/.test(cls)) s += 45;
-    if (/send|submit/.test(ti)) s += 35;
-    if (b.type === 'submit') s += 30;
-    if (/icon-send|qwpcicon-send|send|arrow-up|paper-plane/.test(html)) s += 25;
-
-    if (b.disabled) s -= 10000;
-    if (b.getAttribute('aria-disabled') === 'true') s -= 10000;
-    return s;
+  function findComposer() {
+    const hit = D.firstVisible(S.composer);
+    return hit ? hit.el : null;
   }
 
   function findSendButton() {
-    const scopes = adapter.sendScopes || ['body'];
-    for (const scopeSel of scopes) {
-      const scope = document.querySelector(scopeSel);
-      if (!scope) continue;
-      const buttons = Array.from(scope.querySelectorAll('button')).filter(isVisible);
-      let best = null, bestScore = 0;
-      for (const b of buttons) {
-        const sc = scoreButton(b);
-        if (sc > bestScore) { best = b; bestScore = sc; }
-      }
-      if (best && bestScore >= 25) {
-        log('Send button found in', scopeSel, 'score', bestScore, best.getAttribute('aria-label') || best.className);
-        return best;
-      }
+    const hit = D.firstVisible(S.sendButton);
+    if (hit && !D.isDisabled(hit.el)) return { el: hit.el, via: 'adapter:' + hit.selector };
+
+    // Heuristic fallback: best-scoring enabled button near the composer.
+    const composer = findComposer();
+    const scope = composer
+      ? (composer.closest('form') || composer.parentElement || document.body)
+      : document.body;
+    let best = null, bestScore = 0;
+    for (const b of D.queryAll('button', scope).filter(D.isVisible)) {
+      const sc = D.scoreSendButton(b);
+      if (sc > bestScore) { best = b; bestScore = sc; }
     }
+    if (best && bestScore >= 25) return { el: best, via: 'heuristic(score=' + bestScore + ')' };
     return null;
   }
 
-  function pressEnter(el) {
-    const o = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
-    el.dispatchEvent(new KeyboardEvent('keydown', o));
-    el.dispatchEvent(new KeyboardEvent('keypress', o));
-    el.dispatchEvent(new KeyboardEvent('keyup', o));
+  function assistantRoots() {
+    return D.collectVisible(S.assistantRoot);
   }
 
-  // ---------- DOM -> Markdown (preserves ``` fences) ----------
+  function contentOf(root) {
+    if (!root) return null;
+    const hit = D.firstVisible(S.assistantContent, root);
+    return hit ? hit.el : root;
+  }
 
-  const SKIP_TAGS = /^(SCRIPT|STYLE|SVG|BUTTON|IMG|VIDEO|AUDIO|IFRAME|NOSCRIPT|INPUT|SELECT)$/;
+  function textOf(root) {
+    const c = contentOf(root);
+    return c ? (c.innerText || '') : '';
+  }
 
-  function domToMarkdown(root) {
-    let out = '';
-    function walk(node) {
-      if (node.nodeType === Node.TEXT_NODE) { out += node.textContent; return; }
-      if (node.nodeType !== Node.ELEMENT_NODE) return;
+  function generationSignals() {
+    const out = { stop: false, marker: false, locked: false, any: false, reason: '' };
 
-      const el = node;
-      if (SKIP_TAGS.test(el.tagName)) return;
+    if (D.anyVisible(S.stopControl)) out.stop = true;
+    if (D.anyVisible(S.generating)) out.marker = true;
 
-      const cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
-      if (/action|toolbar|feedback|copy-btn|operate|regenerate|like-btn/.test(cls)) return;
-
-      if (el.tagName === 'PRE') {
-        const code = el.querySelector('code');
-        let lang = '';
-        if (code) {
-          const m = (code.className || '').toString().match(/language-([\w+#.-]+)/);
-          if (m) lang = m[1];
-        }
-        const text = (code || el).innerText.replace(/\s+$/, '');
-        out += '\n\n```' + lang + '\n' + text + '\n```\n\n';
-        return;
-      }
-
-      if (el.tagName === 'BR') { out += '\n'; return; }
-
-      const isBlock = /^(DIV|P|SECTION|ARTICLE|LI|UL|OL|TABLE|TR|BLOCKQUOTE|H[1-6])$/.test(el.tagName);
-      const hMatch = el.tagName.match(/^H([1-6])$/);
-      if (isBlock) out += '\n';
-      if (hMatch) out += '#'.repeat(Number(hMatch[1])) + ' ';
-      if (el.tagName === 'LI') out += '- ';
-
-      for (const c of el.childNodes) walk(c);
-
-      if (isBlock) out += '\n';
+    const composer = findComposer();
+    if (composer && (composer.disabled || composer.readOnly ||
+        composer.getAttribute('aria-disabled') === 'true')) {
+      out.locked = true;
     }
-    walk(root);
-    return out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+
+    out.any = out.stop || out.marker || out.locked;
+    out.reason = out.stop ? 'stop control visible'
+      : out.marker ? 'generation marker visible'
+      : out.locked ? 'composer locked' : '';
+    return out;
   }
 
-  function findMessageBlocks() {
-    const sels = adapter.messages || [];
-    for (const s of sels) {
-      let els;
-      try { els = Array.from(document.querySelectorAll(s)).filter(isVisible); } catch (e) { continue; }
-      // ignore anything inside the composer
-      els = els.filter(el => !el.closest('.message-input, .message-input-wrapper, form'));
-      if (els.length) return { els, via: s };
-    }
-    return { els: [], via: null };
+  function completionMarker(root) {
+    if (!root) return null;
+    const hit = D.firstVisible(S.completion, root);
+    return hit ? hit.selector : null;
   }
 
-  function lastText() {
-    const { els } = findMessageBlocks();
-    if (!els.length) return '';
-    return els[els.length - 1].innerText || '';
+  function comparisonActive() {
+    if (D.anyVisible(S.comparison)) return true;
+    const patterns = (TXT && TXT.comparison) || [];
+    const body = document.body ? (document.body.innerText || '') : '';
+    return patterns.some(re => re.test(body));
   }
 
-  function scrape() {
-    const { els, via } = findMessageBlocks();
-    if (!els.length) {
-      warn('No assistant message container found. Adapter:', adapter.id);
-      return { text: '', via: null };
-    }
-    const last = els[els.length - 1];
-    const text = domToMarkdown(last);
-    log('Scraped via', via, '| length', text.length);
-    console.log('--- scraped preview ---\n' + text.slice(0, 400) + '\n-----------------------');
-    return { text, via };
+  // ---------- watcher lifecycle ----------
+
+  function stopWatcher() {
+    if (watcher) { clearInterval(watcher); watcher = null; }
   }
 
-  // ---------- completion watcher ----------
-
-  let watcher = null;
-
-  function startWatching(baseline) {
-    if (watcher) clearInterval(watcher);
-
-    let last = baseline;
-    let stable = 0;
-    const started = Date.now();
-
+  function startWatcher() {
+    stopWatcher();
+    lastText = '';
+    lastChange = Date.now();
     watcher = setInterval(() => {
-      const now = lastText();
-      const elapsed = Date.now() - started;
-
-      if (now && now !== last) {
-        last = now;
-        stable = 0;
-      } else if (now && now === last && now !== baseline) {
-        stable++;
-      }
-
-      const stopBtn = (adapter.stop || []).some(sel => {
-        try { return Array.from(document.querySelectorAll(sel)).some(isVisible); } catch (e) { return false; }
-      });
-
-      const settled = stable >= STABLE_POLLS && !stopBtn && elapsed > 3000;
-      const timedOut = elapsed > MAX_WAIT_MS;
-
-      if (settled || timedOut) {
-        clearInterval(watcher);
-        watcher = null;
-        const { text } = scrape();
-        if (!text) {
-          warn('Scrape produced empty text. Check the console for the container selector.');
-          return;
-        }
-        chrome.runtime.sendMessage({ action: 'RESPONSE_SCRAPED', text: text, source: adapter.id });
-        log('Response sent back to Cockpit.');
+      try { tick(); }
+      catch (e) {
+        // Never let one exception leave a timer running forever.
+        warn('Watcher error, stopping:', e);
+        stopWatcher();
+        pending = null;
+        setPhase(Phase.FAILED, 'Watcher error: ' + e.message);
+        startIdlePolling();
       }
     }, POLL_MS);
   }
 
-  // ---------- injector ----------
+  function tick() {
+    if (!pending) { stopWatcher(); return; }
 
-  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    if (!msg || msg.action !== 'INJECT_PROMPT') return;
+    const roots = assistantRoots();
+    const root = roots.length ? roots[roots.length - 1] : null;
+    const text = root ? textOf(root) : '';
+    const elapsed = Date.now() - pending.startedAt;
+    const sig = generationSignals();
 
-    const input = findInput();
-    if (!input) {
-      sendResponse({ ok: false, error: 'Could not find the chat input box on ' + host });
+    const newTurn = roots.length > pending.baselineRoots ||
+      (!!text && text !== pending.baselineText);
+
+    // --- waiting for the model to start ---
+    if (session.phase === Phase.AWAITING) {
+      if (newTurn || sig.any) {
+        lastText = text;
+        lastChange = Date.now();
+        setPhase(Phase.STREAMING, 'Receiving response');
+        return;
+      }
+      if (elapsed > AWAIT_FIRST_MS) {
+        return finish('failed', 'No response began within ' + (AWAIT_FIRST_MS / 1000) + 's.', '');
+      }
       return;
     }
 
-    const baseline = lastText();
-    typeInto(input, msg.prompt);
+    // --- human must choose between candidate responses ---
+    if (comparisonActive()) {
+      lastChange = Date.now();
+      setPhase(Phase.NEEDS_INPUT, 'Waiting for you to choose a response in the chat tab');
+      if (elapsed > MAX_WAIT_MS) return finish('partial', 'Timed out waiting for response selection.', text);
+      return;
+    }
+
+    // --- text still arriving ---
+    if (text !== lastText) {
+      lastText = text;
+      lastChange = Date.now();
+      setPhase(Phase.STREAMING, 'Receiving response');
+      return;
+    }
+
+    const stableFor = Date.now() - lastChange;
+    const marker = completionMarker(root);
+    const haveNewContent = !!text && text !== pending.baselineText;
+    const pastMinimum = elapsed > MIN_TURN_MS;
+
+    // Strong path: completion marker present, nothing generating, text settled.
+    if (marker && !sig.any && haveNewContent && pastMinimum && stableFor >= FAST_SETTLE_MS) {
+      return finish('complete', '', text, 'marker:' + marker);
+    }
+
+    // Weak path: no completion marker available, so require a longer quiet window.
+    if (!sig.any && haveNewContent && pastMinimum && stableFor >= SETTLE_MS) {
+      return finish('complete', '', text, 'stability:' + stableFor + 'ms');
+    }
+
+    if (elapsed > MAX_WAIT_MS) {
+      return finish('partial',
+        'Timed out after ' + (MAX_WAIT_MS / 1000) +
+        's without a confirmed completion signal' +
+        (sig.any ? ' (' + sig.reason + ')' : '') + '.', text);
+    }
+
+    setPhase(sig.any ? Phase.STREAMING : Phase.SETTLING,
+      sig.any ? sig.reason : 'stabilising ' + stableFor + 'ms');
+  }
+
+  function finish(captureStatus, reason, rawText, how) {
+    stopWatcher();
+
+    const roots = assistantRoots();
+    const root = roots.length ? roots[roots.length - 1] : null;
+
+    let text = String(rawText || '').trim();
+    if (root) {
+      const md = D.toMarkdown(contentOf(root), { selectors: S });
+      if (md && md.trim()) text = md.trim();
+    }
+
+    const status = text ? captureStatus : 'failed';
+    const detail = text
+      ? (reason || '')
+      : [reason, 'No assistant text could be extracted.'].filter(Boolean).join(' ');
+
+    log('Capture finished:', { status, how, length: text.length, reason: detail });
+
+    const requestId = pending ? pending.requestId : null;
+    pending = null;
+
+    setPhase(status === 'complete' ? Phase.COMPLETE : Phase.FAILED, detail);
+
+    try {
+      chrome.runtime.sendMessage({
+        action: 'RESPONSE_SCRAPED',
+        text: text,
+        source: adapter.id,
+        captureStatus: status,
+        captureReason: detail,
+        captureHow: how || '',
+        requestId: requestId
+      });
+    } catch (e) { warn('Failed to relay response:', e); }
+
+    startIdlePolling();
+  }
+
+  // ---------- idle monitoring ----------
+
+  function startIdlePolling() {
+    if (idlePoller) return;
+    const evaluate = () => {
+  if (pending) return; // watcher owns the state
+  const sig = generationSignals();
+  
+  // If we see generation signals, check if there's actual content being generated
+  // by looking for an incomplete response (no completion markers)
+  if (sig.any) {
+    const roots = assistantRoots();
+    const last = roots.length ? roots[roots.length - 1] : null;
+    const hasCompletion = last && completionMarker(last);
+    
+    // If there's a completion marker, the response is done despite the signals
+    // (false positive from old thinking cards)
+    if (hasCompletion) {
+      setPhase(Phase.IDLE, '');
+    } else {
+      setPhase(Phase.STREAMING, sig.reason + ' (not initiated by Prometheus)');
+    }
+  } else if (comparisonActive()) {
+    setPhase(Phase.NEEDS_INPUT, 'Response selection is pending');
+  } else if (!findComposer()) {
+    setPhase(Phase.FAILED, 'Composer not found on this tab');
+  } else {
+    setPhase(Phase.IDLE, '');
+  }
+};
+    evaluate();
+    idlePoller = setInterval(() => { try { evaluate(); } catch (e) {} }, IDLE_POLL_MS);
+  }
+
+  function stopIdlePolling() {
+    if (idlePoller) { clearInterval(idlePoller); idlePoller = null; }
+  }
+
+  // ---------- prompt injection ----------
+
+  function injectPrompt(msg, sendResponse) {
+    if (pending) {
+      sendResponse({ ok: false, error: 'A capture is already in progress on this tab.' });
+      return;
+    }
+
+    const composer = findComposer();
+    if (!composer) {
+      setPhase(Phase.FAILED, 'Composer not found');
+      sendResponse({ ok: false, error: 'Could not find the chat input on ' + host });
+      return;
+    }
+
+    const roots = assistantRoots();
+    const baselineRoots = roots.length;
+    const baselineText = baselineRoots ? textOf(roots[baselineRoots - 1]) : '';
+
+    stopIdlePolling();
+    setPhase(Phase.SENDING, 'Injecting prompt');
+    D.typeInto(composer, msg.prompt);
 
     setTimeout(() => {
-      const btn = findSendButton();
-      if (btn) {
-        btn.click();
-        log('Clicked send button.');
-      } else {
-        warn('No send button found — falling back to Enter key.');
-        pressEnter(input);
-      }
+      const send = findSendButton();
+      if (send) { send.el.click(); log('Send clicked via', send.via); }
+      else { warn('No send button; falling back to Enter.'); D.pressEnter(composer); }
 
       setTimeout(() => {
-        const remaining = (input.value || input.textContent || '').trim();
+        const remaining = (composer.value || composer.textContent || '').trim();
         if (remaining.length > 0) {
-          warn('Composer was NOT cleared. The message may not have sent.');
-          sendResponse({ ok: false, error: 'Typed the prompt but could not send it. Check the Qwen tab.' });
+          setPhase(Phase.FAILED, 'Composer did not clear after send');
+          sendResponse({
+            ok: false,
+            error: 'Typed the prompt but the composer did not clear. Verify in the chat tab whether it sent.'
+          });
+          startIdlePolling();
           return;
         }
-        log('Message sent. Watching for the response…');
-        startWatching(baseline);
-        sendResponse({ ok: true, usedButton: !!btn });
-      }, 1500);
-    }, 250);
 
-    return true; // async sendResponse
+        pending = {
+          requestId: msg.requestId || null,
+          baselineRoots: baselineRoots,
+          baselineText: baselineText,
+          startedAt: Date.now()
+        };
+        setPhase(Phase.AWAITING, 'Waiting for first token');
+        startWatcher();
+        sendResponse({ ok: true, usedButton: !!send, via: send ? send.via : 'enter' });
+      }, 1500);
+    }, 300);
+  }
+
+  // ---------- diagnostics ----------
+  // Dumps what the resolver actually matched. This is how we replace guesses
+  // with evidence when a provider changes its DOM.
+
+  function buildProbe() {
+    const composer = findComposer();
+    const send = findSendButton();
+    const roots = assistantRoots();
+    const last = roots.length ? roots[roots.length - 1] : null;
+    const content = last ? contentOf(last) : null;
+    const pres = content ? D.queryAll('pre', content) : [];
+    const lastPre = pres.length ? pres[pres.length - 1] : null;
+
+    const whichMatched = (list, root) => {
+      const out = [];
+      for (const s of (list || [])) {
+        const n = D.queryAll(s, root).filter(D.isVisible).length;
+        if (n) out.push({ selector: s, visible: n });
+      }
+      return out;
+    };
+
+    let extracted = null;
+    if (lastPre) {
+      const b = D.extractCodeBlock(lastPre, S);
+      extracted = {
+        lang: b.lang,
+        usedBody: b.usedBody,
+        gutterStripped: b.gutterStripped,
+        codeLen: b.code.length,
+        codeHead: b.code.split('\n').slice(0, 4).join(' | ').slice(0, 160)
+      };
+    }
+
+    return {
+      host: host,
+      adapter: adapter.id,
+      phase: session.phase,
+      reason: session.reason,
+      url: location.href,
+      composer: composer ? {
+        tag: composer.tagName,
+        cls: (typeof composer.className === 'string' ? composer.className : '').slice(0, 140),
+        placeholder: composer.getAttribute('placeholder') || '',
+        disabled: !!composer.disabled,
+        readOnly: !!composer.readOnly,
+        matchedBy: whichMatched(S.composer)
+      } : null,
+      sendButton: send ? { via: send.via, cls: (typeof send.el.className === 'string' ? send.el.className : '').slice(0, 140) } : null,
+      assistantRoots: {
+        count: roots.length,
+        matchedBy: whichMatched(S.assistantRoot),
+        lastClass: last ? (typeof last.className === 'string' ? last.className : '').slice(0, 160) : null,
+        lastTree: last ? D.describeTree(last, 2) : null
+      },
+      content: content ? {
+        cls: (typeof content.className === 'string' ? content.className : '').slice(0, 160),
+        matchedBy: whichMatched(S.assistantContent, last),
+        textLen: (content.innerText || '').length,
+        textHead: (content.innerText || '').slice(0, 200)
+      } : null,
+      completion: last ? whichMatched(S.completion, last) : [],
+      generating: whichMatched(S.generating),
+      stopControl: whichMatched(S.stopControl),
+      comparison: comparisonActive(),
+      signals: generationSignals(),
+      codeBlocks: {
+        count: pres.length,
+        lastStructure: lastPre ? D.describeTree(lastPre, 3) : null,
+        lastExtraction: extracted
+      }
+    };
+  }
+
+  // ---------- messaging ----------
+
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (!msg) return;
+
+    if (msg.action === 'INJECT_PROMPT') {
+      injectPrompt(msg, sendResponse);
+      return true; // async
+    }
+
+    if (msg.action === 'PROBE_DOM') {
+      let rep;
+      try { rep = buildProbe(); }
+      catch (e) { sendResponse({ ok: false, error: e.message }); return; }
+      sendResponse({ ok: true, report: rep });
+      return;
+    }
+
+    if (msg.action === 'CANCEL_CAPTURE') {
+      stopWatcher();
+      const rid = pending ? pending.requestId : null;
+      pending = null;
+      setPhase(Phase.IDLE, '');
+      try {
+        chrome.runtime.sendMessage({
+          action: 'RESPONSE_SCRAPED', text: '', source: adapter.id,
+          captureStatus: 'failed', captureReason: 'Cancelled by user.',
+          requestId: rid
+        });
+      } catch (e) {}
+      startIdlePolling();
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.action === 'GET_PHASE') {
+      sendResponse({ ok: true, phase: session.phase, reason: session.reason });
+      return;
+    }
   });
+
+  startIdlePolling();
+  log('Ready. Phase:', session.phase);
 })();

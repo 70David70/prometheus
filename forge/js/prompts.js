@@ -15,7 +15,8 @@ function contextBlock(v) {
     section("PROJECT CONTEXT", v.project),
     section("DECISIONS", v.decisions),
     section("GOTCHAS / KNOWN AI MISTAKES", v.gotchas),
-    section("FILE MANIFEST", v.manifest)
+    section("FILE MANIFEST", v.manifest),
+    section("IMPLEMENTATION PHILOSOPHY", v.philosophy)
   ].filter(Boolean).join("\n\n");
 }
 
@@ -44,6 +45,7 @@ function noMachineLine() {
 function agentOutputFormat() {
   return [
     "AGENT OUTPUT FORMAT (mandatory):",
+    "IMPORTANT: Use EXACTLY the section headers below on their own lines. Do NOT use bullet points, dashes, or markdown formatting for section headers. Each section must start with the header name (e.g., 'STATUS:') at the beginning of a line.",
     "1. STATUS: one of READY, NEED_INFO, BLOCKED, or DONE.",
     "2. SUMMARY: one short paragraph.",
     "3. ASSUMPTIONS / UNVERIFIED: list uncertain APIs, paths, versions, or facts.",
@@ -55,7 +57,7 @@ function agentOutputFormat() {
     "   exact old text",
     "   REPLACE:",
     "   exact new text",
-        "7. COMMANDS: if commands must be run, output each command in its own shell block. The first line must be: # COMMAND: short label. You can add (expect <code>) or (expect failure) for expected failures. You can also add (verify \"substring\") to ensure the command's stdout/stderr contains a specific success message. Example: # COMMAND: run tests (verify \"ALL TESTS PASSED\")",
+    "7. COMMANDS: if commands must be run, output each command in its own shell block. The first line must be: # COMMAND: short label. You can add (expect <code>) or (expect failure) for expected failures. You can also add (verify \"substring\") to ensure the command's stdout/stderr contains a specific success message. Example: # COMMAND: run tests (verify \"ALL TESTS PASSED\"). CRITICAL: Do NOT use shell operators like &&, ||, pipes |, or redirection >, <. The local bridge security filter blocks these characters. Use simple, separate commands.",
     "8. MANUAL ACTIONS: if I must click, configure, install, or observe something, list exact steps.",
     "9. VERIFICATION: how I know the step worked.",
     "10. MACHINE BLOCK: end with a fenced block named agent-state containing JSON with these keys: status, next_action, files, commands, questions, expected_verification, read_files.",
@@ -96,6 +98,32 @@ const templates = {
       commonRules(), "",
       agentOutputFormat(), "",
       "Continue from the last step. If successful, propose next step. If the report says 'DIAGNOSIS REQUIRED', you MUST analyze the error output, identify the root cause (e.g. syntax error, missing file, wrong path), and propose a corrected file or command. Do NOT blindly retry the exact same failing action."
+    ].join("\n")
+  },
+    agent_reload: {
+    label: "🔄 Reload: Resume in New Session",
+    build: (v) => [
+      roleLine(), noMachineLine(), "",
+      "RELOAD MODE: You are resuming an existing agentic loop. The previous session",
+      "was interrupted (rate limit, account switch, or user request). You have the",
+      "full project context below.",
+      "",
+      "CRITICAL: Do NOT restart the plan. Do NOT ask for context you already have.",
+      "Pick up exactly where the previous session left off.",
+      "",
+      contextBlock(v), "",
+      section("GOAL / OBJECTIVE", v.task), "",
+      section("CONSTRAINTS", v.constraints), "",
+      section("SESSION LOG (history of actions taken)", v.sessionLog), "",
+      section("RELEVANT CODE", v.currentCode), "",
+      section("LAST ACTION / OUTPUT", v.errorLog), "",
+      section("LAST KNOWN AGENT STATE", v.lastAgentState || "not available"), "",
+      commonRules(), "",
+      agentOutputFormat(), "",
+      "RESUME INSTRUCTION:",
+      "Continue from the last step. If the previous action was successful, propose",
+      "the next smallest step. If it failed, diagnose first. Do NOT repeat work that",
+      "was already completed in the SESSION LOG above."
     ].join("\n")
   },
   agent_intake: {

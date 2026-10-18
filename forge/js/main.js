@@ -3,7 +3,8 @@ import {
   stateFields, defaultProjectState,
   getGlobalData, setGlobalData, clearAllData, saveGlobal,
   migrateAndLoadGlobal, getCurrentState, updateCurrentStateFromUI,
-  loadCurrentStateToUI, scheduleSave, switchProject, loadStarter
+  loadCurrentStateToUI, scheduleSave, switchProject, loadStarter,
+  updateLastAgentState
 } from './state.js';
 import { buildPrompt, populateTemplateSelect } from './prompts.js';
 import { parseAgentResponse } from './parser.js';
@@ -23,6 +24,93 @@ import {
 } from './loop.js';
 
 let lastParsed = null;
+
+// Capture completion is separate from transport connectivity and session readiness.
+// Manually pasted/edited response text is treated as user-provided input.
+let lastCaptureStatus = "unknown";
+
+// Correlation: the requestId of the prompt we are currently waiting on.
+// Responses carrying any other requestId are ignored, so a stray capture from
+// another tab (or a late capture from an abandoned turn) cannot drive the loop.
+let pendingRequestId = null;
+let selectedTabId = null;
+let knownTabs = [];
+
+// Session state of the SELECTED target tab only.
+// 'ready' | 'busy' | 'needs_input' | 'unavailable' | 'unknown'
+const sessionStatus = { state: 'unknown', reason: '', tabUrl: '', tabId: null };
+
+const SESSION_COLORS = {
+  ready: '#4ade80',
+  busy: '#facc15',
+  needs_input: '#fb923c',
+  unavailable: '#f87171',
+  unknown: '#94a3b8'
+};
+
+function updateSessionStatus(state, reason, tabUrl, tabId) {
+  sessionStatus.state = state;
+  sessionStatus.reason = reason || '';
+  if (tabUrl) sessionStatus.tabUrl = tabUrl;
+  if (tabId != null) sessionStatus.tabId = tabId;
+
+  const el = $("sessionStatus");
+  if (!el) return;
+
+  let text;
+  if (state === 'ready') text = 'Session: ready';
+  else if (state === 'busy') text = 'Session: busy' + (reason ? ' (' + reason + ')' : '');
+  else if (state === 'needs_input') text = 'Session: needs you' + (reason ? ' — ' + reason : '');
+  else if (state === 'unavailable') text = 'Session: unavailable' + (reason ? ' — ' + reason : '');
+  else text = 'Session: unknown';
+
+  el.textContent = text;
+  el.style.color = SESSION_COLORS[state] || '#94a3b8';
+  el.title = reason || '';
+}
+
+function renderTargetTabs(tabs, selected) {
+  const sel = $("targetTabSelect");
+  if (!sel) return;
+  knownTabs = Array.isArray(tabs) ? tabs : [];
+  if (selected != null) selectedTabId = selected;
+
+  sel.innerHTML = "";
+
+  if (!knownTabs.length) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "(no AI chat tab found)";
+    sel.appendChild(opt);
+    sel.disabled = true;
+    return;
+  }
+
+  sel.disabled = false;
+  for (const t of knownTabs) {
+    const opt = document.createElement("option");
+    opt.value = String(t.tabId);
+    // Use the pre-built displayLabel if available, otherwise build it
+    const label = t.displayLabel || ((t.title || 'Chat').slice(0, 30) + 
+      (t.state && t.state !== 'unknown' ? ' [' + t.state + ']' : '') + 
+      ' (' + (t.url ? new URL(t.url).pathname.slice(0, 20) : '/') + ')');
+    opt.textContent = `${t.provider || '?'} · ${label}`;
+    opt.title = t.url || '';
+    if (t.tabId === selectedTabId) opt.selected = true;
+    sel.appendChild(opt);
+  }
+
+  if (selectedTabId == null && knownTabs.length) {
+    selectedTabId = knownTabs[0].tabId;
+    sel.value = String(selectedTabId);
+  }
+}
+
+function isSendable(state) {
+  // 'unknown' is sendable: the tab may not have reported yet, and the content
+  // script performs its own composer check before injecting.
+  return state === 'ready' || state === 'unknown';
+}
 
     // --- PLUGIN API v2 ---
 window.CockpitAPI = {
@@ -231,6 +319,14 @@ function renderChecklist(parsed) {
 
         const titleEl = document.createElement("h4");
         titleEl.textContent = file.filename + " — " + (file.lang || "text");
+        if (file.isFallback) {
+          const warn = document.createElement("span");
+          warn.textContent = " ⚠️ Generic fallback name";
+          warn.style.color = "#facc15";
+          warn.style.fontSize = "12px";
+          warn.style.marginLeft = "8px";
+          titleEl.appendChild(warn);
+        }
         fileDiv.appendChild(titleEl);
 
         const toolbar = document.createElement("div");
@@ -371,8 +467,9 @@ function init() {
     }
 
     $("projectSelect").addEventListener("change", (e) => {
-    switchProject(e.target.value);
-    toast(`Switched to ${e.target.value}`);
+        lastCaptureStatus = "unknown";
+        switchProject(e.target.value);
+        toast(`Switched to ${e.target.value}`);
     });
 
     $("addProjectBtn").addEventListener("click", () => {
@@ -463,19 +560,50 @@ function init() {
     copyText(text);
     });
 
+    $("aiResponse").addEventListener("input", () => {
+        lastCaptureStatus = "manual";
+    });
     $("parseBtn").addEventListener("click", async () => {
+    if (lastCaptureStatus === "failed") {
+        toast(
+            "No usable response was captured. Paste or edit response text before parsing."
+        );
+        return;
+    }
+
+    if (
+        lastCaptureStatus === "partial" ||
+        lastCaptureStatus === "unknown"
+    ) {
+        const proceed = confirm(
+            "This response is not confirmed complete. " +
+            "It may be truncated, and parsing it while Auto-Loop is enabled " +
+            "could initiate file writes or command execution. " +
+            "Inspect the full response first. Continue anyway?"
+        );
+
+        if (!proceed) return;
+
+        lastCaptureStatus = "manual-reviewed";
+    }
+
     const parsed = parseAgentResponse($("aiResponse").value);
     lastParsed = parsed;
+    if (parsed.agentState) {
+      updateLastAgentState(JSON.stringify(parsed.agentState, null, 2));
+    }
     renderChecklist(parsed);
     applyInterviewMemory(parsed);
     toast("Parsed");
-    // Phase 7.5: auto-load any files the AI requested
-    if (parsed.readFiles && parsed.readFiles.length) {
-        await loadRequestedFiles(parsed.readFiles);
-    }
-    // Feed into loop if armed
+    // The loop handler performs parsing and requested-file loading itself.
     if (loopState.enabled && loopState.autoParse) {
         await handleResponseReceived();
+        return;
+    }
+
+    // Manual parse: load requested files once.
+    if (parsed.readFiles && parsed.readFiles.length) {
+        await loadRequestedFiles(parsed.readFiles);
     }
     });
 
@@ -493,6 +621,19 @@ function init() {
 
     $("applyAllPatchesBtn").addEventListener("click", async () => {
     await applyAllPatches(lastParsed);
+    });
+
+    $("reloadContextBtn").addEventListener("click", () => {
+      scheduleSave();
+      if (lastParsed && lastParsed.agentState) {
+        updateLastAgentState(JSON.stringify(lastParsed.agentState, null, 2));
+      }
+      $("template").value = "agent_reload";
+        scheduleSave();
+        const prompt = buildPrompt();
+      $("promptOut").value = prompt;
+      copyText(prompt);
+      toast("Reload prompt built and copied. Paste it into a new chat session.");
     });
 
     $("buildReportBtn").addEventListener("click", () => {
@@ -565,10 +706,13 @@ function init() {
 
 
 
-   async function handleResponseReceived() {
+      async function handleResponseReceived() {
       updateLoopStatus("Parsing response...");
       const parsed = parseAgentResponse($("aiResponse").value);
       lastParsed = parsed;
+      if (parsed.agentState) {
+        updateLastAgentState(JSON.stringify(parsed.agentState, null, 2));
+      }
       renderChecklist(parsed);
       applyInterviewMemory(parsed);
 
@@ -582,24 +726,60 @@ function init() {
         stopLoop("🛑 AI reports BLOCKED. Respond manually.");
         return;
       }
-      if (aiStatus.indexOf("NEED_INFO") !== -1) {
-        // A Q&A turn (e.g. the bootstrap interview). Stay armed so the loop
-        // resumes automatically once you answer in the chat tab.
-        updateLoopStatus("AI is asking questions — answer in the chat; loop stays armed.");
-        toast("Answer the AI's questions in the chat tab.");
+            if (aiStatus.indexOf("NEED_INFO") !== -1) {
+        updateLoopStatus("AI is asking questions — answer below; loop stays armed.");
+        
+        // Auto-scroll to the checklist to show the questions prominently
+        const checklist = $("checklist");
+        const questionCount = parsed.questions
+            ? parsed.questions.split('\n').filter(q => q.trim()).length
+            : 0;
+        if (checklist) {
+          checklist.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        
+        // Add a prominent banner at the top of the checklist
+        if (checklist) {
+          const banner = document.createElement('div');
+          banner.id = 'needInfoBanner';
+          banner.style.cssText = 'background: #1d4ed8; border: 2px solid #3b82f6; border-radius: 8px; padding: 12px; margin-bottom: 16px; color: white; font-weight: bold;';
+          
+          banner.innerHTML = `<h3 style="margin: 0 0 8px; color: #fbbf24;">🤔 AI is asking ${questionCount} question${questionCount !== 1 ? 's' : ''}</h3>
+            <p style="margin: 0; font-size: 14px;">Review the questions below, then scroll down to the Report Results section and provide answers.</p>`;
+          
+          checklist.insertBefore(banner, checklist.firstChild);
+        }
+        
+        // Pre-fill the report output with an answer template
+        if (parsed.questions) {
+          const questions = parsed.questions.split('\n').filter(q => q.trim());
+          const template = "ANSWERS:\n" + questions.map((q, i) => `${i + 1}. [your answer to: "${q.trim()}"]`).join('\n');
+          $("reportOutput").value = template;
+          autoGrow($("reportOutput"));
+          
+          // Auto-focus the report output after a short delay (let the scroll finish)
+          setTimeout(() => {
+            $("reportOutput").focus();
+          }, 500);
+        }
+        
+        toast(`${questionCount || 'Questions'} from AI — answer below and click Build Report.`);
         return;
       }
 
       if (parsed.readFiles && parsed.readFiles.length) {
         updateLoopStatus("Loading requested files...");
-        await loadRequestedFiles(parsed.readFiles);
+
+        const loadResult = await loadRequestedFiles(parsed.readFiles);
+
         if (loopState.autoReport) {
-          const msg = $("reportOutput").value;
-          buildAndSendReport("success", msg);
-          updateLoopStatus("Files sent back. Waiting for AI...");
+            const msg = $("reportOutput").value;
+            buildAndSendReport(loadResult?.status || "failed", msg);
+            updateLoopStatus("File-read report sent. Waiting for AI...");
         }
+
         return;
-      }
+    }
 
       const hasActions = (parsed.files && parsed.files.length) ||
                          (parsed.patches && parsed.patches.length) ||
@@ -657,10 +837,45 @@ window.addEventListener('message', (event) => {
     pingTransport();
     }
 
-    if (d.action === 'PING_RESULT') {
+        if (d.action === 'PING_RESULT') {
     if (!d.ok) { setTransport('Transport: ' + (d.error || 'error'), '#f87171'); return; }
-    if (d.aiTabs > 0) setTransport('Transport: ready (' + d.aiTabs + ' AI tab' + (d.aiTabs > 1 ? 's' : '') + ')', '#4ade80');
-    else setTransport('Transport: no AI tab open', '#facc15');
+    renderTargetTabs(d.tabs || [], d.selectedTabId);
+    if (d.aiTabs > 0) {
+      setTransport('Transport: ready (' + d.aiTabs + ' AI tab' + (d.aiTabs > 1 ? 's' : '') + ')', '#4ade80');
+    } else {
+      setTransport('Transport: no AI tab open', '#facc15');
+      updateSessionStatus('unknown', 'No AI chat tab found', '', null);
+    }
+    }
+
+    if (d.action === 'SELECT_RESULT') {
+    if (d.ok) {
+        renderTargetTabs(d.tabs || [], d.selectedTabId);
+        toast('Target tab set');
+    } else {
+        toast('Could not select target: ' + (d.error || 'unknown'));
+    }
+    }
+
+    if (d.action === 'TARGET_CHANGED') {
+    renderTargetTabs(d.tabs || [], d.selectedTabId);
+    }
+
+    if (d.action === 'PROBE_RESULT') {
+    if (!d.ok) { setTransport('Transport: probe failed — ' + (d.error || ''), '#f87171'); return; }
+    setTransport('Transport: probe captured (see console)', '#4ade80');
+    console.log('%c[Prometheus Probe] ' + (d.tabUrl || ''), 'color:#4ade80;font-weight:700');
+    console.log(JSON.stringify(d.report, null, 2));
+    try {
+        navigator.clipboard.writeText(JSON.stringify(d.report, null, 2));
+        toast('Probe JSON copied to clipboard');
+    } catch (e) {
+        toast('Probe logged to console (clipboard unavailable)');
+    }
+    }
+
+    if (d.action === 'CANCEL_RESULT') {
+    setTransport('Transport: ' + (d.ok ? 'capture cancelled' : 'cancel failed'), d.ok ? '#94a3b8' : '#f87171');
     }
 
     if (d.action === 'SEND_RESULT') {
@@ -673,23 +888,152 @@ window.addEventListener('message', (event) => {
     }
     }
 
-    if (d.action === 'RECEIVE_RESPONSE') {
-    $("aiResponse").value = d.text;
-    setTransport('Transport: response captured', '#4ade80');
-    $("aiResponse").scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (d.action === "RECEIVE_RESPONSE") {
+    // Correlation guard: ignore anything that is not the response to the prompt
+    // we are waiting on, or that came from a different tab than the target.
+    if (pendingRequestId && d.requestId && d.requestId !== pendingRequestId) {
+        console.warn('[Prometheus] Ignoring response with stale requestId', d.requestId);
+        return;
+    }
+    if (selectedTabId != null && d.tabId != null && d.tabId !== selectedTabId) {
+        console.warn('[Prometheus] Ignoring response from non-target tab', d.tabId);
+        return;
+    }
+    if (d.fromSelectedTab === false) {
+        console.warn('[Prometheus] Ignoring response from unselected tab');
+        return;
+    }
+    pendingRequestId = null;
+
+    const allowedStatuses = ["complete", "partial", "failed"];
+    lastCaptureStatus = allowedStatuses.includes(d.captureStatus)
+        ? d.captureStatus
+        : "unknown";
+
+    const capturedText =
+        typeof d.text === "string" ? d.text : "";
+
+    // Never erase a previously captured response with an empty failed capture.
+    if (capturedText.trim()) {
+        $("aiResponse").value = capturedText;
+        scheduleSave();
+    }
+
+    $("aiResponse").scrollIntoView({
+        behavior: "smooth",
+        block: "center"
+    });
+
+    if (lastCaptureStatus !== "complete" || !capturedText.trim()) {
+        const reason = d.captureReason
+            ? " " + d.captureReason
+            : "";
+
+        setTransport(
+            "Transport: response requires review (" +
+                lastCaptureStatus +
+                ")",
+            "#facc15"
+        );
+
+        if (lastCaptureStatus === "failed") {
+            toast(
+                "Response capture failed." +
+                reason +
+                " Copy or edit the response manually before parsing."
+            );
+        } else {
+            toast(
+                "Response captured but completion is unconfirmed." +
+                reason +
+                " Automatic parsing is paused; review the text before continuing."
+            );
+        }
+
+        return;
+    }
+
+    setTransport(
+        "Transport: complete response captured",
+        "#4ade80"
+    );
+
     if (loopState.enabled && loopState.autoParse) {
-        handleResponseReceived();
+        handleResponseReceived().catch(error => {
+            console.error("Automatic response handling failed:", error);
+            updateLoopStatus("Response handling failed; inspect the console.");
+            toast("Response handling failed. No further automatic step was started.");
+        });
     } else {
-        toast('AI response captured. Click Parse response.');
+        toast("Complete AI response captured. Click Parse response.");
+    }
+}
+
+        if (d.action === 'SESSION_STATE_CHANGED') {
+    // Only the selected target may drive the session label; otherwise three open
+    // chat tabs fight over one indicator.
+    if (selectedTabId != null && d.tabId != null && d.tabId !== selectedTabId) return;
+    updateSessionStatus(d.state, d.reason, d.tabUrl, d.tabId);
+    // Refresh the dropdown's per-tab [state] badges.
+    if (Array.isArray(knownTabs) && knownTabs.length) {
+        const t = knownTabs.find(x => x.tabId === d.tabId);
+        if (t) { t.state = d.state; t.reason = d.reason; renderTargetTabs(knownTabs, selectedTabId); }
+    }
+    }
+
+    if (d.action === 'SESSION_STATES') {
+    if (d.selectedTabId != null) selectedTabId = d.selectedTabId;
+    if (Array.isArray(d.states) && d.states.length) {
+        const mine = d.states.find(s => s.tabId === selectedTabId) || d.states[0];
+        updateSessionStatus(mine.state, mine.reason, mine.tabUrl, mine.tabId);
     }
     }
 });
 
 $("sendToChatBtn").addEventListener("click", () => {
+    if (!isSendable(sessionStatus.state)) {
+      toast('Session not ready: ' + (sessionStatus.reason || sessionStatus.state));
+      return;
+    }
+    if (selectedTabId == null) {
+      toast('No target AI tab selected. Open a chat tab and click Refresh.');
+      return;
+    }
+
     const promptText = $("promptOut").value || buildPrompt();
     $("promptOut").value = promptText;
+
+    // Mint a correlation id and remember it; RECEIVE_RESPONSE must match it.
+    pendingRequestId = 'forge_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+    lastCaptureStatus = "unknown";
+
     setTransport('Transport: sending…', '#facc15');
-    window.postMessage({ type: 'FROM_COCKPIT', action: 'SEND_PROMPT', prompt: promptText }, '*');
+    window.postMessage({
+      type: 'FROM_COCKPIT',
+      action: 'SEND_PROMPT',
+      prompt: promptText,
+      requestId: pendingRequestId
+    }, '*');
+});
+
+$("targetTabSelect").addEventListener("change", (e) => {
+    const id = parseInt(e.target.value, 10);
+    if (Number.isNaN(id)) return;
+    window.postMessage({ type: 'FROM_COCKPIT', action: 'SELECT_TARGET', tabId: id }, '*');
+});
+
+$("refreshTabsBtn").addEventListener("click", () => pingTransport());
+
+$("cancelCaptureBtn").addEventListener("click", () => {
+    pendingRequestId = null;
+    window.postMessage({ type: 'FROM_COCKPIT', action: 'CANCEL_CAPTURE' }, '*');
+    setTransport('Transport: capture cancelled', '#94a3b8');
+    toast('Cancel requested for the in-flight capture');
+});
+
+$("probeTabBtn").addEventListener("click", () => {
+    window.postMessage({ type: 'FROM_COCKPIT', action: 'PROBE_REQUEST' }, '*');
+    setTransport('Transport: probing target tab…', '#facc15');
 });
 
 setTimeout(() => {

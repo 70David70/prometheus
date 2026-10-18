@@ -8,7 +8,8 @@ import { $, toast } from './dom.js';
 export const stateFields = [
   "project", "decisions", "gotchas", "manifest",
   "task", "constraints", "currentCode", "errorLog",
-  "sessionLog", "aiResponse", "template", "projectPath"
+  "sessionLog", "aiResponse", "template", "projectPath",
+  "philosophy"
 ];
 
 const STORAGE_KEY = "qwen-prompt-cockpit-v1";
@@ -17,18 +18,40 @@ const GLOBAL_STORAGE_KEY = "qwen-prompt-cockpit-global-v1";
 export const defaultProjectState = {
   project: "", decisions: "", gotchas: "", manifest: "",
   task: "", constraints: "", currentCode: "", errorLog: "",
-  sessionLog: "", aiResponse: "", template: "agent_start", projectPath: ""
+  sessionLog: "", aiResponse: "", template: "agent_start", projectPath: "",
+  philosophy: "",
+  lastAgentState: ""
 };
 
 // Single source of truth for workspace data.
 // Accessed through getters/setters so ES module bindings stay live.
 let globalData = { currentProject: "Default", projects: {} };
+let saveTimer = null;
+
+function flushScheduledSave() {
+    if (saveTimer === null) return;
+
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    saveGlobal(globalData);
+}
+
+if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", flushScheduledSave);
+}
 
 export function getGlobalData() { return globalData; }
 export function setGlobalData(data) { globalData = data; }
 
 export function saveGlobal(data) {
-  try { localStorage.setItem(GLOBAL_STORAGE_KEY, JSON.stringify(data)); } catch (e) {}
+  try {
+    localStorage.setItem(GLOBAL_STORAGE_KEY, JSON.stringify(data));
+  } catch (e) {
+      console.error(
+          "Prometheus failed to save workspace state. Storage may be full or unavailable.",
+          e
+      );
+  }
 }
 
 export function clearAllData() {
@@ -43,7 +66,50 @@ export function migrateAndLoadGlobal() {
     const rawGlobal = localStorage.getItem(GLOBAL_STORAGE_KEY);
     if (rawGlobal) {
       const parsed = JSON.parse(rawGlobal);
-      if (parsed.projects && parsed.currentProject) return parsed;
+      if (
+    parsed.projects &&
+    typeof parsed.projects === "object" &&
+    !Array.isArray(parsed.projects) &&
+    Object.keys(parsed.projects).length > 0
+) {
+    let changed = false;
+
+    const MAX_SESSION_LOG_CHARS = 60000;
+    const marker =
+        "[Earlier session history trimmed to protect browser performance]\n";
+
+    for (const project of Object.values(parsed.projects)) {
+        if (!project || typeof project !== "object") continue;
+
+        const log = project.sessionLog;
+
+        if (
+            typeof log === "string" &&
+            log.length > MAX_SESSION_LOG_CHARS
+        ) {
+            project.sessionLog =
+                marker + log.slice(
+                    -(MAX_SESSION_LOG_CHARS - marker.length)
+                );
+
+            changed = true;
+        }
+    }
+
+    const projectNames = Object.keys(parsed.projects);
+
+    if (
+        !parsed.currentProject ||
+        !parsed.projects[parsed.currentProject]
+    ) {
+        parsed.currentProject = projectNames[0];
+        changed = true;
+    }
+
+    if (changed) saveGlobal(parsed);
+
+    return parsed;
+}
     }
   } catch (e) {}
 
@@ -72,6 +138,11 @@ export function updateCurrentStateFromUI() {
     const el = $(id);
     state[id] = el ? el.value : "";
   }
+  // Preserve lastAgentState (managed programmatically, not synced from DOM)
+  const existing = getCurrentState();
+  if (existing && existing.lastAgentState !== undefined) {
+    state.lastAgentState = existing.lastAgentState;
+  }
   globalData.projects[globalData.currentProject] = state;
 }
 
@@ -85,8 +156,17 @@ export function loadCurrentStateToUI() {
 }
 
 export function scheduleSave() {
-  updateCurrentStateFromUI();
-  saveGlobal(globalData);
+    // Keep in-memory state current immediately. Prompt construction depends on it.
+    updateCurrentStateFromUI();
+
+    if (saveTimer !== null) {
+        clearTimeout(saveTimer);
+    }
+
+    saveTimer = setTimeout(() => {
+        saveTimer = null;
+        saveGlobal(globalData);
+    }, 300);
 }
 
 function renderProjectSelect() {
@@ -106,6 +186,12 @@ export function switchProject(projectName) {
   updateCurrentStateFromUI();
   globalData.currentProject = projectName;
   loadCurrentStateToUI();
+  saveGlobal(globalData);
+}
+
+export function updateLastAgentState(stateJson) {
+  const state = getCurrentState();
+  state.lastAgentState = stateJson || "";
   saveGlobal(globalData);
 }
 

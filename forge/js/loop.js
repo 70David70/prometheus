@@ -3,7 +3,7 @@
 // automatic reporting, retry logic, and circuit breaker.
 
 import { $, toast, sleep, setTransport, updateLoopStatus } from './dom.js';
-import { scheduleSave } from './state.js';
+import { scheduleSave, updateCurrentStateFromUI } from './state.js';
 import { buildPrompt } from './prompts.js';
 import { ensureProjectDir, writeFileByPath, applyPatch } from './filesystem.js';
 
@@ -41,10 +41,20 @@ export function stopLoop(reason) {
 }
 
 function errorSignature(results) {
-  return results
-    .filter(r => !r.ok)
-    .map(r => (r.stderr || r.error || "").trim().substring(0, 150))
-    .join(" | ");
+    return results
+        .filter(r => !r.ok)
+        .map(r => {
+            const action = r.command || r.path || "unknown action";
+            const code = r.code === undefined || r.code === null
+                ? "n/a"
+                : String(r.code);
+            const detail = String(r.stderr || r.error || "")
+                .trim()
+                .slice(0, 150);
+
+            return `${action}|code:${code}|${detail}`;
+        })
+        .join(" | ");
 }
 
 // Shared report builder (used by the manual button AND the loop)
@@ -54,9 +64,37 @@ export function buildAndSendReport(status, output) {
     return false;
   }
   const clean = output.trim();
-  $("errorLog").value = "ACTION REPORT:\nStatus: " + status.toUpperCase() + "\nOutput:\n" + clean;
-  $("sessionLog").value = $("sessionLog").value.trim() + "\n\n--- Latest Action (" + status.toUpperCase() + ") ---\n" + clean;
+  $("errorLog").value =
+    "ACTION REPORT:\nStatus: " +
+    status.toUpperCase() +
+    "\nOutput:\n" +
+    clean;
+
+const previousLog = $("sessionLog").value.trim();
+const newEntry =
+    "--- Latest Action (" + status.toUpperCase() + ") ---\n" + clean;
+
+const combinedLog = previousLog
+    ? previousLog + "\n\n" + newEntry
+    : newEntry;
+
+const MAX_SESSION_LOG_CHARS = 60000;
+const TRUNCATION_MARKER =
+    "[Earlier session history trimmed to keep Prometheus responsive]\n";
+
+$("sessionLog").value =
+    combinedLog.length > MAX_SESSION_LOG_CHARS
+        ? TRUNCATION_MARKER +
+          combinedLog.slice(
+              -(MAX_SESSION_LOG_CHARS - TRUNCATION_MARKER.length)
+          )
+        : combinedLog;
   $("template").value = "agent_report";
+  
+  // FIX: Synchronize in-memory state with DOM before building prompt.
+  // Programmatic .value assignments don't fire 'input' events, so globalData is stale.
+  updateCurrentStateFromUI();
+
   $("promptOut").value = buildPrompt();
   $("reportOutput").value = "";
   const radio = document.querySelector('input[name="stepStatus"][value="' + status + '"]');
@@ -273,6 +311,12 @@ export function showApprovalGate(parsed) {
   $("loopExecuteBtn").addEventListener("click", async () => {
     const g = $("loopApprovalGate");
     if (g) g.remove();
+
+    if (!loopState.enabled) {
+        toast("Loop is stopped; pending actions were not executed.");
+        return;
+    }
+
     await executeLoopActions(parsed);
   });
   $("loopPauseBtn").addEventListener("click", () => {

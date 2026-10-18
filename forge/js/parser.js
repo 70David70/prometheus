@@ -31,10 +31,11 @@ function parseFindReplaceBlocks(text) {
   return patches;
 }
 
-// Strip scraper artifacts: a leading bare language label followed by a run
-// of ascending line numbers (e.g. "json\n1\n2\n3\n...").
+// Strip scraper artifacts: leading language labels, leading line numbers, and trailing line numbers.
 function cleanCodeBlock(code) {
-  const lines = String(code).split(/\r?\n/);
+  let lines = String(code).split(/\r?\n/);
+  
+  // 1. Strip leading language label (if present) + line numbers
   let i = 0;
   while (i < lines.length && lines[i].trim() === "") i++;
   if (i < lines.length && /^[a-z0-9+#_.-]{1,20}$/i.test(lines[i].trim())) {
@@ -44,9 +45,41 @@ function cleanCodeBlock(code) {
       if (/^\d+$/.test(t) && parseInt(t, 10) === expected) { count++; expected++; j++; }
       else break;
     }
-    if (count >= 2) i = j;
+    if (count >= 2) {
+      i = j; // Strip language label + line numbers
+    } else if (/^(bash|shell|sh|javascript|js|python|py|json|c|cpp|java|ruby|rb|php|html|css|markdown|md|patch|diff|agent-state)$/i.test(lines[i].trim())) {
+      i = i + 1; // Strip just the language label if it's a known language
+    }
   }
-  return lines.slice(i).join("\n");
+  lines = lines.slice(i);
+
+  // 2. Strip any remaining leading line numbers (in case language label was already stripped or missing)
+  i = 0;
+  while (i < lines.length && lines[i].trim() === "") i++;
+  let count = 0, expected = 1;
+  let j = i;
+  while (j < lines.length) {
+    const t = lines[j].trim();
+    if (/^\d+$/.test(t) && parseInt(t, 10) === expected) { count++; expected++; j++; }
+    else break;
+  }
+  if (count >= 2) lines = lines.slice(j);
+
+  // 3. Strip trailing line numbers (scraper sometimes appends them at the end)
+  let trailingNumberCount = 0;
+
+  for (let i = lines.length - 1; i >= 0; i--) {
+      if (!/^\d+$/.test(lines[i].trim())) break;
+      trailingNumberCount++;
+  }
+
+  // A single numeric source line may be valid code.
+  // Only strip a multi-line trailing run, which is more likely to be scraper noise.
+  if (trailingNumberCount >= 2) {
+      lines.splice(lines.length - trailingNumberCount, trailingNumberCount);
+  }
+
+  return lines.join("\n");
 }
 
 // Pull the agent-state machine block out of a code block, tolerating
@@ -61,41 +94,78 @@ function extractAgentState(block) {
   const end = code.lastIndexOf("}");
   if (start === -1 || end === -1 || end <= start) return null;
 
+  let jsonStr = code.substring(start, end + 1);
+  
+  // Sanitize common scraper artifacts
+  jsonStr = jsonStr
+    .replace(/[\u2018\u2019]/g, "'")   // smart single quotes
+    .replace(/[\u201C\u201D]/g, '"')   // smart double quotes
+    .replace(/[\u2013\u2014]/g, '-')   // em/en dashes
+    .replace(/[\u2026]/g, '...')       // ellipsis
+    .replace(/[\u00A0]/g, ' ')         // non-breaking space
+    .replace(/,\s*([\]}])/g, '$1');    // trailing commas (AI often adds these)
+
   try {
-    const parsed = JSON.parse(code.substring(start, end + 1));
+    const parsed = JSON.parse(jsonStr);
     if (!parsed || typeof parsed !== "object") return null;
     const hasStatus = parsed.status !== undefined;
     const hasAgentKey =
       parsed.next_action !== undefined || parsed.questions !== undefined ||
       parsed.files !== undefined || parsed.commands !== undefined ||
-      parsed.expected_verification !== undefined || parsed.memory !== undefined;
+      parsed.expected_verification !== undefined || parsed.memory !== undefined ||
+      parsed.read_files !== undefined;
     if (hasStatus && hasAgentKey) return parsed;
-  } catch (e) {}
+  } catch (e) {
+    console.warn('[Parser] Agent state JSON parse failed:', e.message);
+  }
   return null;
 }
 
 function inferFilename(code, lang, index) {
-  let firstLine = String(code || "").split(/\r?\n/)[0] || "";
-  let trimmed = firstLine.trim();
-
-  trimmed = trimmed.replace(/^\u003C!--\s*/, "").replace(/\s*--\u003E$/, "");
-  trimmed = trimmed.replace(/^\/\*\s*/, "").replace(/\s*\*\/$/, "");
-  trimmed = trimmed.replace(/^\/\//, "").replace(/^#/, "");
-  trimmed = trimmed.trim();
-
-  const explicit = trimmed.match(/(?:filename|file|path)\s*[:=]\s*["']?([^"'\r\n]+)["']?/i);
-  if (explicit && explicit[1]) return explicit[1].trim();
-
-  const pathLike = trimmed.match(/^[\s\/\*#;<>-]*([A-Za-z0-9_\-./\\]+\.[A-Za-z0-9]{1,10})[\s*\/]*$/);
-  if (pathLike && pathLike[1]) return pathLike[1];
-
+  const lines = String(code || "").split(/\r?\n/).slice(0, 10); // Check first 10 lines
+  const joined = lines.join('\n');
+  
+  // 1. Explicit FILE: directive (most reliable)
+  const fileMatch = joined.match(/(?:\/\/|#|\/\*|<!--)\s*(?:FILE|PATH|FILENAME)\s*[:=]\s*["']?([^"'\r\n]+)["']?/i);
+  if (fileMatch && fileMatch[1]) {
+    return { filename: fileMatch[1].trim().replace(/^[\/\\]+/, ""), isFallback: false };
+  }
+  
+  // 2. Path-like first line (e.g., "// scripts/player.gd")
+  const firstLine = lines[0] || "";
+  const trimmed = firstLine.trim().replace(/^\u003C!--\s*/, "").replace(/\s*--\u003E$/, "");
+  const pathMatch = trimmed.match(/^[\s\/\*#;<>-]*([A-Za-z0-9_\-.\/\\]+\.[A-Za-z0-9]{1,10})[\s*\/]*$/);
+  if (pathMatch && pathMatch[1]) {
+    return { filename: pathMatch[1].replace(/^[\/\\]+/, ""), isFallback: false };
+  }
+  
+  // 3. Look for filename patterns in comments (e.g., "File: example.js")
+  const fileInComment = joined.match(/(?:file|path|name)\s*[:=]\s*["']?([A-Za-z0-9_\-.]+\.[A-Za-z0-9]{1,10})["']?/i);
+  if (fileInComment && fileInComment[1]) {
+    return { filename: fileInComment[1], isFallback: false };
+  }
+  
+  // 4. Look for class/module names that suggest a filename
+  const classMatch = joined.match(/class\s+([A-Za-z_][A-Za-z0-9_]*)/);
+  const moduleMatch = joined.match(/module\s+([A-Za-z_][A-Za-z0-9_]*)/);
+  
   const extMap = {
     js: "js", ts: "ts", py: "py", gd: "gd", cs: "cs",
-    html: "html", css: "css", json: "json", md: "md", sh: "sh"
+    html: "html", css: "css", json: "json", md: "md", sh: "sh",
+    c: "c", cpp: "cpp", h: "h", java: "java", rb: "rb", php: "php"
   };
-
+  
   const ext = extMap[String(lang || "").toLowerCase()] || "txt";
-  return "code-" + (index + 1) + "." + ext;
+  
+  if (classMatch && classMatch[1]) {
+    return { filename: classMatch[1].toLowerCase() + '.' + ext, isFallback: false };
+  }
+  if (moduleMatch && moduleMatch[1]) {
+    return { filename: moduleMatch[1].toLowerCase() + '.' + ext, isFallback: false };
+  }
+  
+  // 5. Fallback to language-based extension
+  return { filename: "code-" + (index + 1) + "." + ext, isFallback: true };
 }
 
 function parseFileList(text) {
@@ -123,15 +193,40 @@ export function parseAgentResponse(text) {
     readFiles: []
   };
 
-  const blockRegex = /```([\w+#.-]*)\r?\n?([\s\S]*?)```/g;
-  let match;
+     // Line-by-line parser: only recognize ``` at the start of a line as fences.
   const codeBlocks = [];
-
-  while ((match = blockRegex.exec(text)) !== null) {
-    codeBlocks.push({
-      lang: match[1] || "",
-      code: cleanCodeBlock(String(match[2] || "").replace(/\s+$/, ""))
-    });
+  const outsideFenceLines = [];
+  const lines = String(text || "").split('\n');
+  let currentBlock = null;
+  
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    
+    // Opening fence: ``` possibly with language tag
+    if (!currentBlock && trimmed.startsWith('```')) {
+      const lang = trimmed.slice(3).trim();
+      currentBlock = { lang, lines: [] };
+      continue;
+    }
+    
+    // Closing fence: ``` alone on the line
+    if (currentBlock && trimmed === '```') {
+      codeBlocks.push({
+        lang: currentBlock.lang,
+        // FIX: Strip extension scraper artifacts (line numbers/language labels)
+        code: cleanCodeBlock(currentBlock.lines.join('\n').replace(/\s+$/, ""))
+      });
+      currentBlock = null;
+      continue;
+    }
+    
+    // Add to current block
+    if (currentBlock) {
+    currentBlock.lines.push(line);
+    } else {
+        outsideFenceLines.push(line);
+    }
   }
 
   codeBlocks.forEach((block, index) => {
@@ -197,28 +292,32 @@ export function parseAgentResponse(text) {
       }
     }
 
+    const inferred = inferFilename(block.code, block.lang, index);
     result.files.push({
-      filename: inferFilename(block.code, block.lang, index),
+      filename: inferred.filename,
+      isFallback: inferred.isFallback,
       code: block.code,
       lang: block.lang
     });
   });
 
-  const textWithoutCodeBlocks = text.replace(/```[\s\S]*?```/g, "");
+  const textWithoutCodeBlocks = outsideFenceLines.join("\n");
   parseFindReplaceBlocks(textWithoutCodeBlocks).forEach(p => addUniquePatch(result.patches, p));
 
-  const lines = text.split(/\r?\n/);
   let currentSection = null;
   const sections = {};
   let inCodeBlock = false;
 
-  const knownHeaders = [
+    const knownHeaders = [
     "STATUS", "SUMMARY", "ASSUMPTIONS", "UNVERIFIED", "PLAN STEP",
     "PLAN", "FILES", "COMMANDS", "MANUAL ACTIONS", "VERIFICATION",
     "QUESTIONS", "MACHINE BLOCK", "PATCHES", "READ FILES"
   ];
 
-  const headerRegex = new RegExp(`^(?:#+\\s*)?(${knownHeaders.join("|")})\\s*:?\\s*(.*)$`, "i");
+  // Tolerant regex: handles "- STATUS:", "**STATUS:**", "### STATUS:", bullet points, etc.
+    // Handles: "STATUS:", "- STATUS:", "**STATUS:**", "### STATUS:", "1. STATUS:"
+    // Handles colons inside or outside bold markers: "**STATUS:**", "**STATUS**:", "STATUS:", etc.
+  const headerRegex = new RegExp(`^(?:\\d+\\.\\s*)?(?:[-*•]\\s*)?(?:#{1,3}\\s*)?(?:\\*{1,2})?(${knownHeaders.join("|")})\\s*:?\\s*(?:\\*{1,2})?\\s*:?\\s*(.*)$`, "i");
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -266,6 +365,11 @@ export function parseAgentResponse(text) {
     parseFileList(result.readFilesText).forEach(function (f) { requested.push(f); });
   }
   result.readFiles = [...new Set(requested)];
+
+  // Merge questions from agent-state if not already in text
+  if (result.agentState && Array.isArray(result.agentState.questions) && !result.questions) {
+    result.questions = result.agentState.questions.join('\n');
+  }
 
   return result;
 }

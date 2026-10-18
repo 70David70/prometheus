@@ -22,7 +22,7 @@ const ALLOWED_PREFIXES = [
   'rabin2 ', 'rz-bin ', 'radare2 ', 'r2 ', 'strace ', 'ltrace ',
   './', 'chmod ', 'mkdir ', 'touch ', 'cp ', 'mv ',
   'ls', 'dir', 'cat', 'type', 'echo', 'pwd', 'head', 'tail', 'wc',
-  'grep', 'find', 'which', 'whoami', 'uname', 'tar ', 'unzip ', 'zip '
+  'grep', 'find', 'which', 'whoami', 'uname', 'tar ', 'unzip ', 'zip ', 'java ', 'javac '
 ];
 
 // ---------- SAFETY LAYER 2: dangerous-pattern blocklist ----------
@@ -74,6 +74,14 @@ function ensureToken() {
 }
 
 const TOKEN = ensureToken();
+
+if (!TOKEN) {
+    console.error(
+        "[Prometheus Bridge] Could not create or read the bridge token. " +
+        "Refusing to start without authentication."
+    );
+    process.exit(1);
+}
 const FORBIDDEN_CHARS = /[;&`<>\n\r]/;
 
 function segmentAllowed(seg) {
@@ -206,29 +214,94 @@ function buildTree(root, opts) {
 // ---------- safe file read (for the upcoming Project Awareness feature) ----------
 // Only reads files INSIDE the project folder. Blocks path traversal, dotfiles, huge/binary files.
 function safeRead(requested, cwd) {
-  const abs = path.isAbsolute(requested) ? requested : path.join(cwd, requested);
-  const resolved = path.resolve(abs);
-  const cwdResolved = path.resolve(cwd);
+    const root = path.resolve(cwd);
+    const raw = String(requested || "").trim();
 
-  if (resolved !== cwdResolved && !resolved.startsWith(cwdResolved + path.sep)) {
-    return { ok: false, reason: 'Path escapes the project folder.' };
-  }
-  const rel = path.relative(cwdResolved, resolved);
-  if (rel.split(path.sep).some(s => s.startsWith('.'))) {
-    return { ok: false, reason: 'Refusing to read a hidden/dot file.' };
-  }
+    if (!raw) {
+        return { ok: false, reason: "Missing file path." };
+    }
 
-  let st;
-  try { st = fs.statSync(resolved); } catch (e) { return { ok: false, reason: 'File not found.' }; }
-  if (!st.isFile()) return { ok: false, reason: 'Not a file.' };
-  if (st.size > 500000) return { ok: false, reason: 'File too large (>500KB).' };
+    const abs = path.isAbsolute(raw)
+        ? path.resolve(raw)
+        : path.resolve(root, raw);
 
-  try {
-    const content = fs.readFileSync(resolved, 'utf8');
-    return { ok: true, content: content, path: rel, size: st.size };
-  } catch (e) {
-    return { ok: false, reason: 'Could not read (binary file?): ' + e.message };
-  }
+    // First enforce lexical containment.
+    const lexicalRel = path.relative(root, abs);
+
+    if (
+        lexicalRel === ".." ||
+        lexicalRel.startsWith(".." + path.sep) ||
+        path.isAbsolute(lexicalRel)
+    ) {
+        return { ok: false, reason: "Path escapes the project folder." };
+    }
+
+    if (lexicalRel.split(path.sep).some(part => part.startsWith("."))) {
+        return {
+            ok: false,
+            reason: "Refusing to read a hidden/dot file."
+        };
+    }
+
+    let realRoot;
+    let realFile;
+
+    try {
+        realRoot = fs.realpathSync(root);
+        realFile = fs.realpathSync(abs);
+    } catch (e) {
+        return { ok: false, reason: "File not found." };
+    }
+
+    // Then enforce real-path containment so a symlink cannot escape the root.
+    const realRel = path.relative(realRoot, realFile);
+
+    if (
+        realRel === ".." ||
+        realRel.startsWith(".." + path.sep) ||
+        path.isAbsolute(realRel)
+    ) {
+        return { ok: false, reason: "Path escapes the project folder through a symlink." };
+    }
+
+    if (realRel.split(path.sep).some(part => part.startsWith("."))) {
+        return {
+            ok: false,
+            reason: "Refusing to read a hidden/dot file."
+        };
+    }
+
+    let stat;
+
+    try {
+        stat = fs.statSync(realFile);
+    } catch (e) {
+        return { ok: false, reason: "File not found." };
+    }
+
+    if (!stat.isFile()) {
+        return { ok: false, reason: "Not a file." };
+    }
+
+    if (stat.size > 500000) {
+        return { ok: false, reason: "File too large (>500KB)." };
+    }
+
+    try {
+        const content = fs.readFileSync(realFile, "utf8");
+
+        return {
+            ok: true,
+            content,
+            path: lexicalRel,
+            size: stat.size
+        };
+    } catch (e) {
+        return {
+            ok: false,
+            reason: "Could not read (binary file?): " + e.message
+        };
+    }
 }
 
 // ---------- server ----------

@@ -31,32 +31,88 @@ export function bridgeHeaders() {
 }
 
 export async function checkBridgeConnection(quiet) {
-  const el = $("bridgeStatus");
-  try {
-    const res = await fetch(bridgeSettings.url + "/health");
-    if (!res.ok) throw new Error("bad status");
-    const data = await res.json();
+    const el = $("bridgeStatus");
 
-    if (data.tokenRequired && !bridgeSettings.token) {
-      bridgeConnected = false;
-      document.body.style.borderTop = "3px solid #a16207";
-      if (el) el.textContent = "Bridge online, but a token is required.";
-      if (!quiet) toast("Enter your bridge token");
-      return false;
+    // Read the latest values from the Forge settings fields.
+    saveSettings();
+
+    try {
+        // Health confirms that a server is responding, but not that
+        // the supplied token is valid.
+        const healthRes = await fetch(
+            bridgeSettings.url + "/health"
+        );
+
+        if (!healthRes.ok) {
+            throw new Error(
+                `Bridge health check failed (HTTP ${healthRes.status}).`
+            );
+        }
+
+        const health = await healthRes.json();
+
+        if (health.tokenRequired && !bridgeSettings.token) {
+            bridgeConnected = false;
+            document.body.style.borderTop = "3px solid #a16207";
+
+            if (el) {
+                el.textContent = "Bridge online, but a token is required.";
+            }
+
+            if (!quiet) toast("Enter your bridge token");
+            return false;
+        }
+
+        // /info is protected by the bridge token gate.
+        // A successful response proves that authentication works.
+        const authRes = await fetch(
+            bridgeSettings.url + "/info",
+            { headers: bridgeHeaders() }
+        );
+
+        const authData = await authRes.json().catch(() => ({}));
+
+        if (authRes.status === 401) {
+            throw new Error(
+                "Bridge rejected the token. Copy the current token " +
+                "from ~/.config/qwen-cockpit/bridge-token into Forge."
+            );
+        }
+
+        if (!authRes.ok) {
+            throw new Error(
+                authData.error ||
+                `Bridge authentication check failed (HTTP ${authRes.status}).`
+            );
+        }
+
+        bridgeConnected = true;
+        document.body.style.borderTop = "3px solid #166534";
+
+        if (el) {
+            el.textContent =
+                "Connected (authenticated). Default cwd: " +
+                (authData.cwd || health.cwd || "?");
+        }
+
+        if (!quiet) toast("Bridge authenticated successfully");
+        return true;
+
+    } catch (e) {
+        bridgeConnected = false;
+        document.body.style.borderTop = "3px solid #7f1d1d";
+
+        const message = e?.message || "Unknown bridge error.";
+
+        if (el) {
+            el.textContent = /token/i.test(message)
+                ? "Bridge online, but token was rejected."
+                : "Bridge check failed: " + message;
+        }
+
+        if (!quiet) toast(message);
+        return false;
     }
-
-    bridgeConnected = true;
-    document.body.style.borderTop = "3px solid #166534";
-    if (el) el.textContent = "Connected. Default cwd: " + (data.cwd || "?");
-    if (!quiet) toast("Bridge connected");
-    return true;
-  } catch (e) {
-    bridgeConnected = false;
-    document.body.style.borderTop = "3px solid #7f1d1d";
-    if (el) el.textContent = "Bridge offline. Start it, then click Test Bridge.";
-    if (!quiet) toast("Bridge offline");
-    return false;
-  }
 }
 
 export async function executeCommand(command) {
@@ -140,10 +196,30 @@ export async function findProjectPath(dirNameGuess) {
       bridgeSettings.url + "/find?name=" + encodeURIComponent(name.trim()),
       { headers: bridgeHeaders() }
     );
-    const data = await res.json();
-    const matches = data.matches || [];
+    const data = await res.json().catch(() => ({}));
 
-    if (!matches.length) { toast("No folder found with that name."); return; }
+if (res.status === 401) {
+    throw new Error(
+        "Bridge rejected the token. Update Bridge token and click Test Bridge."
+    );
+}
+
+if (!res.ok) {
+    throw new Error(
+        data.error || `Folder search failed (HTTP ${res.status}).`
+    );
+}
+
+const matches = Array.isArray(data.matches) ? data.matches : [];
+
+if (!matches.length) {
+    toast(
+        `No directory named "${name.trim()}" was found under ` +
+        `${data.searchedRoot || "your home folder"}. ` +
+        "Find searches by folder name, not by full path."
+    );
+    return;
+}
 
     if (matches.length === 1) {
       $("projectPath").value = matches[0];
@@ -180,43 +256,172 @@ export async function fetchFileContent(path, cwd) {
 }
 
 export async function loadRequestedFiles(paths) {
-  if (!paths || !paths.length) return;
-  const cwd = ($("projectPath").value || "").trim();
-  if (!cwd) {
-    toast("Set a Project path so requested files can be loaded");
-    return;
-  }
-  if (!(await checkBridgeConnection(true))) {
-    toast("Bridge offline — cannot load requested files");
-    return;
-  }
-  toast("Loading " + paths.length + " requested file(s)...");
-  const blocks = [];
-  let okCount = 0;
-  for (const p of paths) {
-    const r = await fetchFileContent(p, cwd);
-    if (r.ok) {
-      blocks.push("// FILE: " + r.path + "\n" + r.content);
-      okCount++;
-    } else {
-      blocks.push("// FILE: " + p + "\n// ERROR: could not read — " + r.error);
+    const requested = Array.isArray(paths)
+        ? [...new Set(
+            paths
+                .filter(p => typeof p === "string" && p.trim())
+                .map(p => p.trim())
+        )]
+        : [];
+
+    if (!requested.length) {
+        return { status: "success", loaded: 0, requested: 0 };
     }
-  }
-  $("currentCode").value = blocks.join("\n\n");
-  autoGrow($("currentCode"));
 
-  // Since the "action" was reading files (not running a terminal command),
-  // we auto-populate the report box so the AI knows we fulfilled its request.
-  const loadedList = paths.join(", ");
-  $("reportOutput").value = "Loaded the requested files: " + loadedList + "\n\nThey are now available in RELEVANT CODE above. Please proceed with the next step.";
-  autoGrow($("reportOutput"));
+    const MAX_FILES = 12;
+    const MAX_TOTAL_CHARS = 300000;
 
-  // Auto-select the "Success" radio button
-  const successRadio = document.querySelector('input[name="stepStatus"][value="success"]');
-  if (successRadio) successRadio.checked = true;
+    const cwd = ($("projectPath").value || "").trim();
 
-  scheduleSave();
-  toast("Loaded " + okCount + "/" + paths.length + " file(s). Report prepared!");
+    if (!cwd) {
+        const message = "Could not load requested files: set a Project path first.";
+        $("reportOutput").value = message;
+        toast(message);
+        return { status: "failed", loaded: 0, requested: requested.length };
+    }
+
+    if (!(await checkBridgeConnection(true))) {
+        const message = "Could not load requested files: bridge offline.";
+        $("reportOutput").value = message;
+        toast(message);
+        return { status: "failed", loaded: 0, requested: requested.length };
+    }
+
+    const toLoad = requested.slice(0, MAX_FILES);
+    const blocks = [];
+    const loadedPaths = [];
+    const failures = [];
+    let totalChars = 0;
+
+    toast("Loading requested files...");
+
+    for (const p of toLoad) {
+        const result = await fetchFileContent(p, cwd);
+
+        if (!result.ok) {
+            const reason = result.error || "Unknown read error";
+
+            blocks.push(
+                "// FILE: " + p + "\n// ERROR: could not read — " + reason
+            );
+
+            failures.push(p + ": " + reason);
+            continue;
+        }
+
+        const content = String(result.content || "");
+        const block = "// FILE: " + (result.path || p) + "\n" + content;
+
+        if (block.length > MAX_TOTAL_CHARS - totalChars) {
+            const reason =
+                "Skipped because the total requested-file context limit " +
+                "of " + MAX_TOTAL_CHARS + " characters was reached.";
+
+            blocks.push("// FILE: " + p + "\n// ERROR: " + reason);
+            failures.push(p + ": " + reason);
+            continue;
+        }
+
+        blocks.push(block);
+        loadedPaths.push(p);
+        totalChars += block.length;
+    }
+
+    const omittedPaths = requested.slice(MAX_FILES);
+
+    if (omittedPaths.length) {
+        blocks.push(
+            "// Prometheus: " + omittedPaths.length +
+            " additional requested file(s) were skipped because the limit is " +
+            MAX_FILES + " files per request."
+        );
+
+        failures.push(
+            ...omittedPaths.map(p => p + ": skipped by file-count limit")
+        );
+    }
+
+    // Replace only the previously generated block, preserving user-authored code.
+    const startMarker = "----- PROMETHEUS REQUESTED FILES START -----";
+    const endMarker = "----- PROMETHEUS REQUESTED FILES END -----";
+
+    const generatedBlock = [
+        startMarker,
+        blocks.join("\n\n"),
+        endMarker
+    ].join("\n");
+
+    const existingCode = $("currentCode").value || "";
+    const startIndex = existingCode.indexOf(startMarker);
+    const endIndex = startIndex >= 0
+        ? existingCode.indexOf(endMarker, startIndex)
+        : -1;
+
+    let combinedCode;
+
+    if (startIndex >= 0 && endIndex >= 0) {
+        combinedCode =
+            existingCode.slice(0, startIndex) +
+            generatedBlock +
+            existingCode.slice(endIndex + endMarker.length);
+    } else {
+        combinedCode = [
+            existingCode.trimEnd(),
+            generatedBlock
+        ].filter(Boolean).join("\n\n");
+    }
+
+    $("currentCode").value = combinedCode;
+    autoGrow($("currentCode"));
+
+    const status =
+        failures.length === 0 && loadedPaths.length === requested.length
+            ? "success"
+            : loadedPaths.length > 0
+                ? "partial"
+                : "failed";
+
+    const reportLines = [
+        "Requested files: " + requested.length,
+        "Successfully loaded: " + loadedPaths.length,
+        "Status: " + status.toUpperCase()
+    ];
+
+    if (failures.length) {
+        reportLines.push(
+            "",
+            "Files not fully loaded:",
+            ...failures.slice(0, 20).map(f => "- " + f)
+        );
+
+        if (failures.length > 20) {
+            reportLines.push(
+                "- ... and " + (failures.length - 20) + " more failure(s)"
+            );
+        }
+    }
+
+    $("reportOutput").value = reportLines.join("\n");
+
+    const statusRadio = document.querySelector(
+        'input[name="stepStatus"][value="' + status + '"]'
+    );
+
+    if (statusRadio) statusRadio.checked = true;
+
+    scheduleSave();
+
+    toast(
+        "Loaded " + loadedPaths.length + "/" + requested.length +
+        " requested file(s)."
+    );
+
+    return {
+        status,
+        loaded: loadedPaths.length,
+        requested: requested.length,
+        failures
+    };
 }
 
 export async function loadProjectTree() {
@@ -244,8 +449,45 @@ export async function loadProjectTree() {
       return;
     }
     const tree = data.tree || "(empty)";
-    $("manifest").value = "PROJECT TREE (auto-generated):\n" + tree;
-    autoGrow($("manifest"));
+const startMarker = "----- PROMETHEUS PROJECT TREE START -----";
+const endMarker = "----- PROMETHEUS PROJECT TREE END -----";
+
+const generatedBlock = [
+    startMarker,
+    tree,
+    endMarker
+].join("\n");
+
+const existing = $("manifest").value || "";
+const startIndex = existing.indexOf(startMarker);
+const endIndex = startIndex >= 0
+    ? existing.indexOf(endMarker, startIndex)
+    : -1;
+
+let nextManifest;
+
+if (startIndex >= 0 && endIndex >= 0) {
+    nextManifest =
+        existing.slice(0, startIndex) +
+        generatedBlock +
+        existing.slice(endIndex + endMarker.length);
+} else {
+    // Migrate an older auto-generated section that previously replaced the field.
+    const legacyMarker = "PROJECT TREE (auto-generated):";
+    const legacyIndex = existing.indexOf(legacyMarker);
+
+    const userNotes = legacyIndex >= 0
+        ? existing.slice(0, legacyIndex).trimEnd()
+        : existing.trimEnd();
+
+    nextManifest = [
+        userNotes,
+        generatedBlock
+    ].filter(Boolean).join("\n\n");
+}
+
+$("manifest").value = nextManifest;
+autoGrow($("manifest"));
     $("treeStatus").textContent = "Loaded into FILE MANIFEST" + (data.truncated ? " (truncated)" : "");
     scheduleSave();
     toast("Project tree loaded into FILE MANIFEST");

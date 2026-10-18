@@ -50,6 +50,9 @@
 
           <label class="field-label" for="manifest">FILE MANIFEST</label>
           <textarea id="manifest" placeholder="- scripts/player.gd — movement"></textarea>
+
+          <label class="field-label" for="philosophy">IMPLEMENTATION PHILOSOPHY</label>
+          <textarea id="philosophy" placeholder="Why we chose this architecture, how to use the tool, design principles, lessons learned, what NOT to do..."></textarea>
         </div>
       </details>
 
@@ -82,8 +85,18 @@
         <button id="buildBtn">Build prompt</button>
         <button id="copyPromptBtn">Copy prompt</button>
         <button id="sendToChatBtn" style="background: #1d4ed8; border-color: #3b82f6;">🚀 Send to Chat</button>
-        <span id="transportStatus" class="hint" style="margin: 0;">Transport: checking…</span>
+                <button id="reloadContextBtn" style="background: #7c2d12; border-color: #9a3412;">🔄 Reload Context</button>
       </div>
+
+      <div class="toolbar" style="margin-top: 10px; align-items: center;">
+        <label class="field-label" for="targetTabSelect" style="margin: 0;">Target AI tab</label>
+        <select id="targetTabSelect" style="min-width: 260px; max-width: 420px;"></select>
+        <button id="refreshTabsBtn" title="Re-scan open AI chat tabs">↻ Refresh</button>
+        <button id="probeTabBtn" title="Dump the target tab's DOM resolution to the console">🔍 Probe</button>
+        <button id="cancelCaptureBtn" title="Abandon the in-flight response capture">✖ Cancel capture</button>
+        <span id="sessionStatus" class="hint" style="margin: 0;">Session: unknown</span>
+        <span id="transportStatus" class="hint" style="margin: 0;">Transport: checking…</span>
+        
       <label class="field-label" for="promptOut" style="margin-top: 12px;">Generated Prompt</label>
       <textarea id="promptOut" placeholder="Click Build prompt. Then copy or send to chat."></textarea>
 
@@ -120,9 +133,13 @@
             <div class="field-label">Project path for commands (per workspace)</div>
             <div class="toolbar">
               <input id="projectPath" type="text" placeholder="/home/david/projects/my-game" style="flex:1; min-width:220px;" />
-              <button id="findPathBtn">Find</button>
+              <button id="findPathBtn">Find by name</button>
             </div>
-            <div class="hint">The bridge runs every command inside this folder. Empty = bridge's own folder.</div>
+            <div class="hint">
+              Enter an absolute path directly, or use Find by name to search your
+              home folder for a directory matching its name. The folder for writing
+              files below must be the same directory. Empty = bridge's own folder.
+            </div>
 
             <div class="toolbar" style="margin-top:10px;">
               <button id="loadTreeBtn">🌲 Load Project Tree</button>
