@@ -43,8 +43,8 @@
 
   // ---------- timing ----------
   const POLL_MS = 400;          // evaluation tick
-  const FAST_SETTLE_MS = 400;   // stability needed when a completion marker exists
-  const SETTLE_MS = 1200;       // stability needed when relying on signals alone
+    const FAST_SETTLE_MS = 800;   // stability needed when a completion marker exists
+  const SETTLE_MS = 3000;       // stability needed when relying on signals alone (increased for LLM pauses)
   const MIN_TURN_MS = 1500;     // never complete faster than this after send
   const AWAIT_FIRST_MS = 60000; // give up waiting for the first token
   const MAX_WAIT_MS = 5 * 60 * 1000;
@@ -149,8 +149,8 @@
     return c ? (c.innerText || '') : '';
   }
 
-  function generationSignals() {
-    const out = { stop: false, marker: false, locked: false, any: false, reason: '' };
+      function generationSignals() {
+    const out = { stop: false, marker: false, locked: false, missingSend: false, any: false, reason: '' };
 
     if (D.anyVisible(S.stopControl)) out.stop = true;
     if (D.anyVisible(S.generating)) out.marker = true;
@@ -161,10 +161,22 @@
       out.locked = true;
     }
 
-    out.any = out.stop || out.marker || out.locked;
+    // FIX: Only consider the send button missing/disabled as a generation signal
+    // if the composer actually has text in it. When the chat is empty, Qwen
+    // intentionally disables the send button, which is normal idle state.
+    const composerEmpty = composer && (!composer.value || composer.value.trim().length === 0);
+    if (!composerEmpty) {
+      const sendHit = D.firstVisible(S.sendButton);
+      if (!sendHit || D.isDisabled(sendHit.el)) {
+        out.missingSend = true;
+      }
+    }
+
+    out.any = out.stop || out.marker || out.locked || out.missingSend;
     out.reason = out.stop ? 'stop control visible'
       : out.marker ? 'generation marker visible'
-      : out.locked ? 'composer locked' : '';
+      : out.locked ? 'composer locked' 
+      : out.missingSend ? 'send button missing/disabled' : '';
     return out;
   }
 
@@ -246,19 +258,30 @@
       return;
     }
 
-    const stableFor = Date.now() - lastChange;
+        const stableFor = Date.now() - lastChange;
     const marker = completionMarker(root);
     const haveNewContent = !!text && text !== pending.baselineText;
     const pastMinimum = elapsed > MIN_TURN_MS;
 
-    // Strong path: completion marker present, nothing generating, text settled.
-    if (marker && !sig.any && haveNewContent && pastMinimum && stableFor >= FAST_SETTLE_MS) {
+    // Heuristic: Check for unclosed code fences in the raw text.
+    // If the text contains an odd number of ```, it's almost certainly truncated mid-block.
+    const fenceCount = (text.match(/```/g) || []).length;
+    const hasUnclosedFence = fenceCount % 2 !== 0;
+
+    // Strong path: completion marker present, nothing generating, text settled, no unclosed fences.
+    if (marker && !sig.any && haveNewContent && pastMinimum && stableFor >= FAST_SETTLE_MS && !hasUnclosedFence) {
       return finish('complete', '', text, 'marker:' + marker);
     }
 
     // Weak path: no completion marker available, so require a longer quiet window.
-    if (!sig.any && haveNewContent && pastMinimum && stableFor >= SETTLE_MS) {
+    if (!sig.any && haveNewContent && pastMinimum && stableFor >= SETTLE_MS && !hasUnclosedFence) {
       return finish('complete', '', text, 'stability:' + stableFor + 'ms');
+    }
+
+    // If we have an unclosed fence, DO NOT complete. Force it to keep waiting.
+    if (hasUnclosedFence && stableFor >= SETTLE_MS) {
+        setPhase(Phase.SETTLING, 'Waiting for unclosed code block to finish...');
+        return;
     }
 
     if (elapsed > MAX_WAIT_MS) {
@@ -272,16 +295,36 @@
       sig.any ? sig.reason : 'stabilising ' + stableFor + 'ms');
   }
 
-  function finish(captureStatus, reason, rawText, how) {
+    function finish(captureStatus, reason, rawText, how) {
     stopWatcher();
 
     const roots = assistantRoots();
     const root = roots.length ? roots[roots.length - 1] : null;
 
-    let text = String(rawText || '').trim();
+    let text = '';
+
     if (root) {
-      const md = D.toMarkdown(contentOf(root), { selectors: S });
-      if (md && md.trim()) text = md.trim();
+      // PRIORITY 1: Extract raw markdown from React state (bypasses Monaco DOM virtualization entirely)
+      if (typeof D.extractRawMarkdown === 'function') {
+        const rawMd = D.extractRawMarkdown(root);
+        if (rawMd && rawMd.trim()) {
+          text = rawMd.trim();
+          log('Extracted full response via React state | length', text.length);
+        }
+      }
+      
+      // PRIORITY 2: DOM walking fallback (will be truncated if Monaco virtualized and React extraction failed)
+      if (!text) {
+        const md = D.toMarkdown(contentOf(root), { selectors: S });
+        if (md && md.trim()) {
+          text = md.trim();
+          log('Extracted response via DOM walk | length', text.length);
+        } else {
+          text = String(rawText || '').trim();
+        }
+      }
+    } else {
+      text = String(rawText || '').trim();
     }
 
     const status = text ? captureStatus : 'failed';
