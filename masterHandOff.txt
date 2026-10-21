@@ -7,29 +7,18 @@ This is the continuity document for future AI sessions working on Prometheus. Re
 
 The goal is for a new session to resume work with as little loss of context as possible. It is not a substitute for the current source code. Whenever a statement here disagrees with the actual current files, the source files and observed test results are authoritative. Update this handoff whenever an important finding is confirmed, a fix lands, a test changes status, or an architectural decision is made.
 
-The user may provide the project as one large source paste or as batches of a few files. Treat each batch as a partial source snapshot. Keep track of which files have actually been inspected, follow imports/message paths across modules, and do not claim an entire-app audit when important files or call paths are still missing.
-
 ===============================================================================
 1. PRODUCT IDEA AND ORIGINAL MOTIVATION
 ===============================================================================
 
-Prometheus began as a practical workaround for a limitation: the user has access to free AI chat websites and wants to build real projects with agentic workflows, but cannot rely on paid model APIs or API credits. The user may have large amounts of free chat/image/video generation available on particular services, but those allowances can change and are not the architectural basis of the app.
+Prometheus began as a practical workaround for a limitation: the user has access to free AI chat websites and wants to build real projects with agentic workflows, but cannot rely on paid model APIs or API credits. 
 
 The foundational idea was:
-
     agentic work = plan -> act -> observe -> correct -> repeat
 
 When an AI service does not provide an agent API or automated tool loop, Prometheus provides local memory, structured requests/responses, bounded file access, command execution, verification, and a way to feed action results back into the chat. The AI supplies reasoning; Prometheus and the user supply the tools, environment, observation, and control loop.
 
-Three foundational capabilities emerged:
-
-1. Context compression: preserve the important project state and design rationale without resending every historical detail indefinitely.
-2. Verification with low friction: make file changes, patches, and commands inspectable, and return real outcomes so the AI can correct mistakes.
-3. Iteration batching: group safe, related work into a coherent loop while retaining stop/approval controls and reliable status reporting.
-
 The product evolved from a simple prompt helper into a general local development framework. It must remain a general tool, not something installed inside or tied to a single target project. Forge is the frontend/workbench; target projects are separate directories selected by the user.
-
-The user explicitly wants Prometheus to become as reliable as possible without embedding provider-specific assumptions throughout the core. The system should remain flexible for future providers, models, tools, add-ons, fixes, and architectural changes. This does NOT mean removing every constant or making safety rules arbitrarily configurable. It means placing variation behind clear interfaces and configuration while preserving important safety invariants.
 
 ===============================================================================
 2. ENGINEERING PHILOSOPHY — NON-NEGOTIABLE GUIDELINES
@@ -37,603 +26,216 @@ The user explicitly wants Prometheus to become as reliable as possible without e
 
 A. Reliability before new features
 ----------------------------------
-Do not expand account pooling or other large capabilities while the current response/parser/file/command/report loop still has unverified failure modes. A feature is not complete because the happy path works once. Define expected behavior, failure behavior, and regression tests.
+Do not expand capabilities while the current loop has unverified failure modes. A feature is not complete because the happy path works once. Define expected behavior, failure behavior, and regression tests.
 
 B. Small, evidence-driven changes
 ---------------------------------
-Inspect the actual current files before editing. Make one coherent change at a time. Explain the reason, show exact "find this -> replace with this" changes when appropriate, and state how to verify them. Do not replace entire modules unless the task genuinely requires it. Preserve uncommitted work; never reset, overwrite, or clean the repository without explicit permission.
+Inspect the actual current files before editing. Make one coherent change at a time. Preserve uncommitted work; never reset, overwrite, or clean the repository without explicit permission.
 
-C. Current source outranks summaries
-------------------------------------
-This document and session summaries capture history and intent, not a guarantee of present source. A previous assistant may have proposed code that was never applied, was applied differently, or needs compatibility adjustments. Confirm each relevant implementation in the current checkout before building on it. Do not say a fix was tested unless the result was actually observed.
-
-D. Extensibility through interfaces, not scattered special cases
+C. Extensibility through interfaces, not scattered special cases
 -----------------------------------------------------------------
-Provider-specific DOM selectors, state detection, model names, and limit signals belong in provider adapters. Generic orchestration belongs in the core. Storage, parsing, execution, transport, and plugin features should communicate through explicit contracts rather than reaching into each other's private state or duplicating logic. Register capabilities through controlled registries where useful.
+Provider-specific DOM selectors and state detection belong in provider adapters. Generic orchestration belongs in the core. Storage, parsing, execution, transport, and plugin features should communicate through explicit contracts.
 
-Do not create abstractions for their own sake. This is currently a small native-ES-module application. Keep it lightweight, avoid adding frameworks/build tools/dependencies without a compelling tested reason, and only add a layer when it reduces coupling or prevents a real class of bugs.
-
-E. Explicit state and explicit failure
+D. Explicit state and explicit failure
 -------------------------------------
-Do not infer success from an empty error field, a green status label, or an AI-provided DONE status. Represent outcomes explicitly. For response capture, distinguish at least complete, partial, timed out, unavailable, and failed. For commands, preserve the command identity, exit code, stdout, stderr, blocked/error reason, and execution status. For file loads, distinguish loaded, partial, and failed. Unknown status must not silently be treated as success.
+Do not infer success from an empty error field or an AI-provided DONE status. Represent outcomes explicitly. Unknown status must not silently be treated as success.
 
-F. Safe defaults and safety invariants
+E. Safe defaults and safety invariants
 --------------------------------------
-Keep command/path checks restrictive. Do not weaken bridge validation merely to let the AI use shell syntax that is blocked. Avoid storing provider credentials/cookies. A plugin loader using new Function is not a sandbox. Approval prompts are a workflow guard, not a security boundary. Keep the local bridge bound to loopback unless a separately designed authentication/network security model is implemented.
-
-G. Bounded memory and recovery
-------------------------------
-Large reports, code context, session logs, and repeatedly stored state can freeze the browser or exhaust localStorage. Context needs limits and explicit truncation indicators. Preserve recent/high-value context, not an unbounded transcript. Save operations should be observable and recoverable. Use backups/schema migrations; do not silently discard user data.
-
-H. Tests grow with bug fixes
-----------------------------
-Every bug fix should have a regression test. Keep parser fixtures and unit tests independent from live providers; add integration tests for real module interactions; use a disposable directory for end-to-end writes/patches/commands. A suite of parser tests does not prove that the complete loop works.
-
-I. Human control and learning
------------------------------
-The user is learning and prefers clear, specific, step-by-step explanations rather than receiving an unexplained giant rewrite. Give exact source locations and commands, what result to expect, and why. If several files are needed to understand the flow, inspect them before prescribing a change. If only some files have been supplied, say what is and is not established.
+Keep command/path checks restrictive. Do not weaken bridge validation merely to let the AI use shell syntax that is blocked. A plugin loader using `new Function` is not a sandbox. Keep the local bridge bound to loopback.
 
 ===============================================================================
 3. PROJECT HISTORY — HOW THE APP EVOLVED
 ===============================================================================
 
-Phase 0 — single-file prompt helper
------------------------------------
-The starting point was one index.html with context fields, prompt templates, and basic code-block extraction. It supported a manual workflow: prepare context, copy a prompt into a free AI chat, copy the response back, and extract content.
-
-Course correction — one general tool, not a per-project server
----------------------------------------------------------------
-The user rejected the idea of placing a separate Node server in every target repository. Prometheus must be one general local application that can act on different project folders. This remains a key architectural constraint.
-
-Agent Loop Protocol / early context system
-------------------------------------------
-A persistent sessionLog, agent_start and agent_report templates, and a mandatory structured output format were introduced. The AI was asked to separate status, plan, file changes, commands, manual actions, verification, questions, and machine-readable agent state instead of returning undifferentiated prose.
-
-Phase 2 — Action Dashboard
---------------------------
-The response parser began turning AI replies into STATUS / PLAN / FILES / COMMANDS / VERIFICATION sections and a reviewable checklist.
-
-Phase 3 — Action Report Builder
--------------------------------
-A one-click action report made it easier to return what happened after user/local execution back to the AI.
-
-Phase 4 — Project Profiles and UI refactor
-------------------------------------------
-Workspace/project profiles and persistence were added, with grouped prompt templates, collapsible sections, and a unified agent output contract.
-
-Phase 5 — Browser filesystem access
------------------------------------
-The File System Access API enabled writing files and applying FIND/REPLACE patches directly to a user-selected project directory, with directory handles persisted in IndexedDB. Browser support/permissions remain relevant; download fallback does not provide identical behavior to direct writes.
-
-Phase 6 — Local Runner Bridge
------------------------------
-A local Node.js HTTP bridge, systemd user service, token authentication, per-request working directory, path/file helpers, a command whitelist, and `/find` were added. Security checks are guardrails, not a real sandbox.
-
-Phase 7 — Browser extension transport
--------------------------------------
-A Manifest V3 extension connected Forge to supported AI chat sites. The extension injects prompts into a website UI and captures rendered responses. This is fragile by nature because websites can change their DOM.
+Phase 0–7 — Foundation
+----------------------
+Evolved from a single-file prompt helper to a modular ES-frontend, Manifest V3 extension transport, and local Node.js bridge. 
 
 Phase 8 — Agentic loop
 ----------------------
-Automation grew to include auto-parse, auto-execute, auto-report, approval gates, command execution, retry counts, failure signatures/circuit breaker, explicit STOP, and status-driven behavior. NEED_INFO should leave the loop armed for a user answer; DONE and BLOCKED should stop for their respective reasons. Exact behavior must be checked in the current loop module before changes.
+Automation grew to include auto-parse, auto-execute, auto-report, approval gates, command execution, retry counts, failure signatures/circuit breaker, explicit STOP, and status-driven behavior.
 
-Frontend modularization
------------------------
-The frontend was extracted into eight native ES modules without a bundler. The latest reported branch name is `newStructure`, but always verify `git status --short --branch`. Modularization is considered complete; do not redo it as a first step.
-
-Phase 9 Steps 1–4
------------------
-1. Expected command exit codes via `(expect ...)` metadata in `# COMMAND:` labels.
-2. Error summarization and diagnosis-before-retry guidance.
-3. Required output substring verification using `(verify "...")` metadata.
-4. Prompt convention telling the AI to generate/run small automated tests for complex logic.
-
-Phase 9 Step 5a — Transport Rewrite & Session Status
-----------------------------------------------------
-The extension transport layer was completely rewritten to resolve reliability issues with multi-tab environments (e.g., incognito vs. normal windows).
-- Explicit Target Selection: Replaced heuristic "most recent tab" logic with an explicit dropdown in the Forge UI.
-- Request Correlation: Implemented `requestId` tracking to ensure captured responses are matched to the correct prompt, preventing stray captures from driving the loop.
-- Phase State Machine: `content-chat.js` now uses a robust state machine (`IDLE`, `AWAITING`, `STREAMING`, `SETTLING`, `COMPLETE`) instead of simple polling.
-- Shared DOM Utils: Extracted DOM logic into `extension/dom-utils.js` for reuse and easier maintenance.
-
-Context reload pulled forward
------------------------------
-The user identified context reload as a prerequisite for safe future session switching. Forge now has an Implementation Philosophy field and an `agent_reload` template/button, with `lastAgentState` stored programmatically when available. Reload builds a resume prompt from workspace state and copies it to the clipboard for the user to paste into a new chat. It currently does NOT automatically switch tabs or inject a prompt into a new chat.
-
-Recent reliability sprint (COMPLETED)
--------------------------------------
-Several defects were found in actual loop/parser use and subsequently fixed:
-- Fenced-code extraction had used a non-greedy regex that could end at inline triple backticks inside code and truncate files severely. (Fixed: line-by-line fence parser).
-- Section parsing was too strict and rejected headings such as `- STATUS:` or bold/Markdown heading forms. (Fixed: tolerant header regex).
-- Filename inference relied too heavily on line one, resulting in generic names such as `code-1.txt`. (Fixed: expanded inference checking first 10 lines, class/module names).
-- `agentState.questions` and `read_files` were not handled reliably in some responses. (Fixed).
-- JSON extraction for agent-state was fragile. (Fixed: robust sanitizer for smart quotes, trailing commas).
-- NEED_INFO presentation was made more helpful (checklist scroll, question banner/count, numbered answer template, focus).
-- A browser-console parser suite advanced to 11/11 passing.
-- R4 Full Loop Regression: PASSED. The full loop (parse -> write -> execute -> report -> adapt) was verified end-to-end. The AI successfully diagnosed a blocked command (`python3`), adapted to use `gcc`, and the bridge (after restart) executed the compilation and binary successfully.
+Phase 9 Steps 1–5a — Reliability Sprint (COMPLETED)
+---------------------------------------------------
+- Expected command exit codes, output verification, error diagnosis.
+- Transport Rewrite: Explicit Target Selection, `requestId` correlation, Phase State Machine (`IDLE` -> `AWAITING` -> `STREAMING` -> `SETTLING` -> `COMPLETE`).
+- Context Reload: `agent_reload` template and `lastAgentState` persistence.
+- Monaco Virtualization Bypass: Qwen uses Monaco Editor for code blocks, which virtualizes the DOM (only rendering visible lines). Fixed by implementing `extractFullCodeFromFiber` in `dom-utils.js`, which walks the React internal state tree to extract the raw, unvirtualized code string directly from component props.
+- Watcher Stability (Pause Truncation): LLMs pause for 1-3 seconds between generating files. Fixed by increasing `SETTLE_MS` to 3000ms, adding a "missing send button" signal (guarded by empty-composer check), and adding an "unclosed code fence" heuristic to force the watcher to keep waiting if markdown is incomplete.
+- R4 Full Loop Regression: PASSED. Verified end-to-end with a multi-file front-end app (HTML/CSS/JS). The AI successfully diagnosed a blocked bridge command (`cd`), adapted its plan, and executed successfully.
 
 ===============================================================================
 4. CURRENT REPOSITORY AND MODULE OWNERSHIP
 ===============================================================================
 
-Reported repository tree:
-
 qwen-manual-Harness/
-├── bridge-server/
-│   └── bridge.js
+├── bridge-server/bridge.js      # Local Node HTTP server, command validation, FS APIs
 ├── extension/
-│   ├── adapters.js
-│   ├── background.js
-│   ├── content-chat.js
-│   ├── content-cockpit.js
-│   ├── dom-utils.js        <-- Shared DOM/Markdown logic
+│   ├── adapters.js              # PURE DATA: Provider host regexes and DOM selectors
+│   ├── background.js            # Service worker, target routing, requestId correlation
+│   ├── content-chat.js          # Phase State Machine for response capture
+│   ├── content-cockpit.js       # Forge page <-> extension message bridge
+│   ├── dom-utils.js             # Shared DOM/Markdown logic, React Fiber extraction
 │   └── manifest.json
 ├── forge/
-│   ├── css/style.css
-│   ├── index.html
-│   └── js/
-│       ├── bridge.js
-│       ├── dom.js
-│       ├── filesystem.js
-│       ├── loop.js
-│       ├── main.js
-│       ├── parser.js
-│       ├── prompts.js
-│       └── state.js
-├── plugins/
-│   └── git-auto-commit.js
+│   ├── index.html, css/style.css
+│   └── js/ (main, state, prompts, parser, bridge, filesystem, loop, dom)
+├── plugins/git-auto-commit.js
 ├── README.md
 └── masterHandOff.txt
-
-Module ownership:
-
-forge/index.html
-- DOM structure and entry points, CSS link, native module script, session status span, Implementation Philosophy field, Reload Context control, Target AI Tab dropdown.
-
-forge/js/main.js
-- Application startup and event wiring; integration between modules; parsed response flow; manual parsing; session-status UI/send guard; Reload Context button; current plugin API (`window.CockpitAPI`, reported v2.0.0); extension transport messages and request correlation.
-- Avoid making it absorb all business logic. It is currently an integration/coordinator module and should stay that way.
-
-forge/js/dom.js
-- DOM helpers, toast/status/transport UI helpers, clipboard/download utilities and UI conveniences.
-
-forge/js/state.js
-- Workspace/default state, current workspace, migration, browser persistence, DOM-to-state synchronization, state-to-DOM loading, workspace switching and `lastAgentState` handling. The field `philosophy` is a regular per-workspace editable state field; `lastAgentState` is programmatic state and intentionally excluded from ordinary UI field synchronization, but must be preserved by that synchronization.
-
-forge/js/prompts.js
-- Context assembly, built-in prompt templates, template selection and mandatory output contract; implementation philosophy included in every prompt when non-empty; `agent_reload`; command-format guardrails.
-
-forge/js/parser.js
-- Raw response parsing, section normalization, fenced-block scanning, filenames/language inference, command metadata, patches, requested files, agent-state JSON and related parsed actions. It should not execute actions itself. Includes robust JSON sanitization for agent-state extraction.
-
-forge/js/bridge.js
-- Browser-side calls to the local bridge: settings/token headers, health checks, command execution, folder search, project tree, safe file reads, loading requested files. It is not the server. Keep HTTP/API concerns here and runner orchestration in loop.js.
-
-forge/js/filesystem.js
-- Browser File System Access API, persisted directory handle, path normalization, writes/patches and download fallback. A user-selected browser directory and bridge command cwd are distinct mechanisms and normally should refer to the same project root.
-
-forge/js/loop.js
-- Phase 8 state machine, action review/approval/execution, command-result processing, report building/sending, retries, error signatures, circuit breaker, STOP behavior. It should consume structured parser results and explicit action results.
-
-extension/adapters.js
-- PURE DATA ONLY. Provider-specific host matching and selector lists. It is imported by both the content script and the service worker. Keep provider differences here.
-
-extension/dom-utils.js
-- Shared DOM primitives: visibility checks, ordered selector resolution, Markdown conversion, and provider-agnostic code-block extraction (handles Monaco editor structures and line-number gutters).
-
-extension/content-chat.js
-- Runs on AI provider tabs. Implements a Phase State Machine (`IDLE`, `AWAITING`, `STREAMING`, `SETTLING`, `COMPLETE`, `NEEDS_INPUT`, `FAILED`) for response capture. Uses `dom-utils.js`.
-
-extension/background.js
-- Extension service worker; manages explicit target tab selection (`selectedTabId` persisted in session storage), correlates `RESPONSE_SCRAPED` to `PROMPT_READY` via `requestId`, keeps per-tab `sessionStates`, and routes messages.
-
-extension/content-cockpit.js
-- Bridges DOM `window.postMessage` events on Forge pages to extension runtime messages; sends transport readiness/response/session status back to Forge.
-
-bridge-server/bridge.js
-- One local Node HTTP server: token creation, API auth, static Forge serving, plugin listing/source serving, `/health`, `/info`, `/find`, `/tree`, `/read`, `/run`, command validation and process output.
-- The bridge currently remains monolithic by choice. Do not split it without a tested architectural reason.
-
-plugins/git-auto-commit.js
-- Existing plugin example. Inspect its actual code before claiming exactly when it commits or how it handles failures. Do not assume a plugin is safe because it comes from the local repo.
 
 ===============================================================================
 5. RUNTIME DATA FLOW AND THE TRUST BOUNDARIES
 ===============================================================================
 
 Typical prompt/response path:
-
-1. User updates workspace/context fields in Forge.
-2. State synchronization keeps the in-memory workspace object current; persistence saves it to browser storage.
-3. `prompts.js` builds a template with project context and the required output format.
-4. Forge mints a `requestId`, updates `pendingRequestId`, and sends the prompt through the page/extension message bridge.
-5. `content-cockpit.js` forwards to extension runtime; `background.js` routes to the explicitly selected target AI tab; `content-chat.js` injects the prompt into its provider UI and transitions to `AWAITING`.
-6. `content-chat.js` phase state machine watches for generation completion (via adapter signals and stability) and scrapes the final answer to Markdown/text using `dom-utils.js`.
-7. `content-chat.js` sends `RESPONSE_SCRAPED` with the `requestId`. `background.js` correlates it and forwards to Forge.
-8. Forge checks the `requestId` and target tab ID. If they match, it assigns `aiResponse`, schedules state persistence, then parses it manually or through the loop.
-9. `parser.js` returns structured fields: status, summary, questions, files, patches, commands, requested files and agent-state metadata.
-10. `main.js` renders a checklist and coordinates action flows. `filesystem.js` handles browser-based file changes; `bridge.js` makes local HTTP calls; `loop.js` orchestrates runs and reports.
-11. The report builder records actual outcomes, synchronizes state before building `agent_report`, and sends the report to the AI if enabled.
-12. On a new chat/session, Reload Context builds `agent_reload` from Forge's saved workspace rather than relying on the old chat's final message. The current workflow copies to clipboard for manual paste.
-
-Phase 8 Loop Step-by-Step Flow:
-1. Extension relays completed AI response to Forge.
-2. Auto-Loop/Auto-parse enabled -> Forge parses and renders checklist.
-3. Status checks: `DONE` stops loop. `BLOCKED` stops for manual intervention. `NEED_INFO` leaves loop armed, scrolls to checklist, shows banner, pre-fills answer template.
-4. If `read_files` requested, Forge reads them via bridge; Auto-report may return contents as next turn.
-5. If no executable actions remain, loop stops for manual review.
-6. Approval gate displays action counts and waits for user choice (if enabled).
-7. Runner processes file writes, patches, and commands sequentially.
-8. Runner collects outcomes, builds `agent_report`, appends to session log, and sends.
-
-Retry/Circuit-Breaker Mechanics:
-- `summarizeError()` classifies common failures (ENOENT, syntax, permission, timeout).
-- Failure reports use a `DIAGNOSIS REQUIRED` prefix to instruct the AI to find the root cause.
-- Loop tracks `consecutiveFailures` and `lastErrorSig` (action + code + truncated detail).
-- Stops on repeated non-empty signature OR `consecutiveFailures > maxRetries`.
-- `maxRetries` counts consecutive failures ONLY. Successful turns reset the counter. No total-iteration limit exists.
+1. Forge builds prompt -> sends via `content-cockpit.js` -> `background.js` routes to target tab.
+2. `content-chat.js` injects prompt, watches Phase State Machine.
+3. On completion, scrapes markdown (using React Fiber bypass for code blocks).
+4. Forge parses response -> executes files (Browser FS API) and commands (Bridge).
+5. Loop builds `agent_report` and sends back to AI.
 
 Important boundaries:
-- AI output is untrusted input, even when it follows the format.
-- Parser success does not mean a proposed file/command is correct.
-- The bridge is not a shell sandbox. Command allowlists and forbidden-character checks are guardrails.
-- Browser directory permission applies to direct browser writes; bridge cwd/path validation is a different boundary.
-- Plugin source loaded via `new Function` runs as trusted code in the Forge page context. It is not sandboxed.
-- A provider DOM indicator is heuristic, not a reliable protocol. Uncertainty must stay visible.
+- AI output is untrusted input.
+- The bridge is not a shell sandbox. Command allowlists are guardrails.
+- Plugin source loaded via `new Function` runs as trusted code in the Forge page context.
 
 ===============================================================================
 6. AGENT PROTOCOL & CONTRACTS
 ===============================================================================
 
-Prompt Templates (built-in IDs):
-- `agent_start` — start/continue an agentic task.
-- `agent_report` — report the previous action outcomes and continue.
-- `agent_reload` — resume in a new session (manual clipboard handoff).
-- `agent_intake` — bootstrap/interview for durable project memory.
-- `universal`, `feature`, `bug`, `review`, `re_function` — specific task types.
-
 Mandatory Output Format (The 12 Rules):
-The AI is instructed to use exact section headers on their own lines:
-1. STATUS (READY, NEED_INFO, BLOCKED, DONE)
-2. SUMMARY
-3. ASSUMPTIONS / UNVERIFIED
-4. PLAN STEP
-5. FILES (with `// FILE: path` comment)
-6. FIND/REPLACE (exact text patches)
-7. COMMANDS (with `# COMMAND:` labels)
-8. MANUAL ACTIONS
-9. VERIFICATION
-10. MACHINE BLOCK (`agent-state` JSON)
-11. FILE AWARENESS (using `read_files` in JSON)
-12. AUTOMATED TESTING (convention for test scripts)
-
-Command Metadata & Limitations:
-- `(expect <code>)` or `(expect failure)` sets the expected exit code.
-- `(verify "substring")` requires stdout/stderr to contain the string (case-insensitive).
-- Example: `# COMMAND: run tests (expect 0) (verify "ALL TESTS PASSED")`
-- LIMITATION: The parser splits command blocks line-by-line. It is NOT a full Bash parser. Multiline heredocs, complex quoted strings, or nested shell syntax may not be handled faithfully. Keep generated commands simple. Do not weaken bridge security to accommodate parser limits.
-
-File & Read Limits:
-- Browser patches use CRLF normalization fallback for line-ending mismatches.
-- Bridge `/read` rejects files > 500 KB, dotfiles, and non-regular files.
-- `read_files` injection is capped at 12 files and ~300,000 characters total.
-- Generated file blocks are inserted between `PROMETHEUS REQUESTED FILES START/END` markers to preserve user-authored context.
-
-Plugin API (`window.CockpitAPI` v2.0.0):
-- Events: `promptBuilt`, `commandExecuted`, `responseParsed`, `fileWritten`, `patchApplied`, `pluginLoaded`, `projectSwitched`.
-- Actions: `runCommand`, `readFile`, `getField`, `setField`, `toast`, `registerPlugin`, `registerTemplate`.
-- Note: `getSettings()` redacts the bridge token, but this is not a sandbox.
+The AI is instructed to use exact section headers (STATUS, SUMMARY, FILES, COMMANDS, MACHINE BLOCK, etc.).
+- Command Metadata: `(expect <code>)`, `(verify "substring")`.
+- Bridge Limitation: Each command runs in a new, stateless shell process. `cd` does not persist.
 
 ===============================================================================
 7. CURRENT SOURCE SNAPSHOT: VISIBLE FIXES AND STATUS
 ===============================================================================
 
-The most recent pasted project source shows these changes. Confirm them against the checkout before further work; pasted text formatting can be lossy and some files were delivered in a very large source dump.
+A. React Fiber Code Extraction (`dom-utils.js`)
+-----------------------------------------------
+Monaco Editor virtualizes the DOM, deleting off-screen code lines. `extractFullCodeFromFiber()` walks up the DOM to find the React fiber key, then traverses the React component tree (`fiber.return`) to find the raw code string in `memoizedProps`. This completely bypasses DOM virtualization.
 
-A. Content completion watcher (Phase State Machine)
----------------------------------------------------
-- The old polling-based watcher was replaced by a Phase State Machine in `content-chat.js`.
-- States: `IDLE`, `SENDING`, `AWAITING` (first token), `STREAMING`, `SETTLING`, `NEEDS_INPUT` (comparison UI), `COMPLETE`, `FAILED`.
-- Completion requires stability + absence of generation signals + a new turn + a completion marker (or a longer stability window).
-- Timeout yields `partial`, never silent success. Automatic execution is suppressed on partial captures.
-- The watcher includes a `try/catch` block to ensure timers are cleaned up on unexpected exceptions.
+B. Watcher Stability & Generation Signals (`content-chat.js`)
+-------------------------------------------------------------
+- `SETTLE_MS` increased to 3000ms to survive LLM generation pauses.
+- `generationSignals()` now flags `missingSend` if the send button is disabled/missing, BUT only if the composer actually has text (to prevent false positives when the chat is empty and Qwen intentionally disables the send button).
+- `tick()` checks for an odd number of ``` fences. If found, it forces the watcher into `SETTLING` and refuses to call `finish()`, preventing mid-code-block truncation.
 
-B. `NEED_INFO` question count
------------------------------
-- Scope bugs were addressed. The UX now auto-scrolls, shows a banner, pre-fills a template, and focuses the input.
-
-C. Reload Context / stale DOM state
------------------------------------
-- Reload uses the `agent_reload` template and copies a self-contained prompt; implementation philosophy is included in prompts.
-- `updateCurrentStateFromUI()` is called before `buildPrompt()` to ensure DOM state is synchronized.
-
-D. Save debounce and state size
--------------------------------
-- Debounced `scheduleSave()` and a `pagehide` flush are implemented.
-- Session logs are bounded (e.g., 60,000 chars) with a truncation marker.
-
-E. Requested file loading and project manifest
----------------------------------------------
-- `forge/js/bridge.js` limits requested files to 12 and total injected content to about 300,000 characters; it inserts generated file blocks between `PROMETHEUS REQUESTED FILES START/END` markers to preserve user-authored content; it reports partial/failure reads.
-- `loadProjectTree()` preserves user-authored manifest content and replaces a delimited generated tree block.
-
-F. Bridge security
-------------------
-- `ensureToken()` causes bridge startup to abort if token creation/loading fails.
-- `safeRead()` uses canonical path checks to block symlink escapes.
-- `/plugins` and `/plugin/:name.js` are handled before token auth (public on loopback).
-- `spawn(..., {shell:true})` remains a risk, not a true sandbox.
-- `ALLOWED_PREFIXES` includes standard dev tools (`gcc`, `python3`, `node`, etc.). **CRITICAL: Changes to the allowlist require a service restart.**
-
-G. Parser reliability
----------------------
-- 11/11 parser console cases passing.
-- Line-by-line fence parser prevents inline backtick truncation.
-- Tolerant header regex handles bullets, bold, markdown, and numbered prefixes.
-- Expanded filename inference checks first 10 lines, class/module names, and language fallbacks.
-- `extractAgentState()` sanitizes JSON (smart quotes, trailing commas) before parsing.
-- UI warning for `file.isFallback` generic filenames is implemented.
-
-H. Command/report round-trip and retries (R4 VERIFIED)
-------------------------------------------------------
-- R4 regression test PASSED. The loop successfully wrote files, executed a blocked command, reported the block to the AI, the AI adapted to a whitelisted command, and the bridge executed it.
-- `maxRetries` counts consecutive failures only; successful turns reset it.
-- `errorSignature()` includes action, code, and truncated detail.
-- The approval gate checks `loopState.enabled` before executing.
-
-I. Cross-tab/session transport (REWRITTEN)
-------------------------------------------
-- `background.js` uses explicit target selection (`selectedTabId` persisted in `chrome.storage.session`).
-- Every send attempt gets a `requestId`. `RESPONSE_SCRAPED` messages are correlated to the pending request. Stray captures from other tabs or old requests are ignored by Forge.
-- `isCockpitTab()` uses exact URL parsing (`new URL()`) instead of string prefixes.
-
-===============================================================================
-8. CURRENT ROADMAP AND PRIORITY ORDER
-===============================================================================
-
-STAGE 1 — COMPLETE (R4 Passed)
+C. Bridge Security & Allowlist
 ------------------------------
-The reliability sprint is finished. The parser, transport, bridge, and loop are verified working end-to-end.
-- R4 Regression: PASSED (Full loop verified with command blocking and adaptation).
-- Transport: Rewritten with explicit targeting and correlation.
-- Parser: Hardened against format variations (11/11 tests passing).
-- Bridge: Allowlist verified (requires service restart for changes).
+- `ALLOWED_PREFIXES` includes standard dev tools. **CRITICAL: Changes require `systemctl --user restart qwen-bridge`.**
+- The bridge runs commands in stateless shells. `cd` is blocked/ignored by design.
 
-STAGE 2 — Establish repeatable automated tests and observability
+===============================================================================
+8. MASTER ROADMAP v3 (THE PRODUCTION ARCHITECTURE)
+===============================================================================
+
+The roadmap has been restructured to eliminate technical debt early, adopt production-grade libraries, and build an "ambient" agent architecture inspired by OpenClaw, while keeping Multi-Account Pooling isolated as an extension.
+
+STAGE 1: The Foundation Overhaul (Technical Debt & Modernization)
 -----------------------------------------------------------------
-(Optional but recommended before broad restructuring)
-- Save representative raw AI response fixtures.
-- Make a repeatable parser test suite that can run without a browser/provider.
-- Add structured trace identifiers to each workflow turn/action.
+Theme: Bulletproof the core. Eliminate fragile state, regex parsing, and monolithic routing.
+- 1.1 Reactive Event Store: Replace `state.js` and `updateCurrentStateFromUI()` with `nanostores`. The store becomes the single source of truth; UI binds to it.
+- 1.2 Async Persistence: Replace `localStorage` with `idb-keyval` (IndexedDB) for non-blocking persistence of large session logs.
+- 1.3 AST-Based Parser: Integrate `marked` or `markdown-it`. Walk the AST to extract headings/code blocks. Mandate a strict JSON envelope (`### PROMETHEUS_PAYLOAD`) for machine-readable data.
+- 1.4 Bridge Modernization: Migrate `bridge.js` from raw `http` to `Fastify` for production-grade routing and schema validation.
 
-STAGE 3 — Formalize the data/state layer
-----------------------------------------
-Goal: avoid in-memory/DOM divergence and fragile full-workspace JSON saves.
-- Define and version a workspace schema (`schemaVersion`).
-- Keep DOM as input/rendering, not the ultimate source of truth.
+STAGE 2: Push Infrastructure & Safe Extensibility
+-------------------------------------------------
+Theme: Build the central nervous system.
+- 2.1 WebSocket Push Spine: Add `@fastify/websocket`. Bridge can now push events (`job-due`, `gateway-message`) to the browser.
+- 2.2 Sandboxed Plugins: Load plugins into Web Workers or Sandboxed Iframes. Communicate via typed `postMessage` API.
+- 2.3 Capability-Based Tool Registry: AI requests structured intents (`{"tool": "compile_c", "args": {...}}`). Bridge maps to safe execution. Retires raw shell string parsing.
 
-STAGE 4 — Formalize parser and action contracts
-----------------------------------------------
-Goal: parsing should produce structured data, not directly execute behavior.
-- Define one versioned parse result.
-- Only infer a file under the FILES section or from an explicit path/directive.
+STAGE 3: Ambient Agent & Omnichannel Gateway
+--------------------------------------------
+Theme: The agent watches, and meets you where you are.
+- 3.1 Heartbeat Scheduler: Generic `node-cron` engine in the bridge. Pluggable collectors (Node-native or browser-dispatched via WS). Local pre-filtering -> AI Triage -> Verdict.
+- 3.2 Omnichannel Gateway: New `gateway-server/` exposing Telegram/Discord bots. Routes messages through the WS spine to the Forge/Extension.
 
-STAGE 5 — Formalize action execution and command safety
-------------------------------------------------------
-Goal: every action has explicit input/result/error and can be retried or reported predictably.
-- Standardize `executeCommand()` return contract.
-- Review bridge command design (narrow command registry/capability model).
-
-STAGE 6 — Provider adapter and transport architecture
------------------------------------------------------
-Goal: add providers without provider-specific conditionals across the app.
-- The transport layer (Stage 1) already established the adapter registry and correlation model.
-- Next: Add `detectLimitState()` to adapters (Step 5b).
-
-STAGE 7 — Plugin contract and compatibility
--------------------------------------------
-- Keep `window.CockpitAPI` v2 name until a migration is planned.
-
-STAGE 8 — Resume Phase 9 Step 5b (Provider Limit Detection)
------------------------------------------------------------
-This is the NEXT IMMEDIATE PRIORITY.
-5b. Add provider-specific `detectLimitState()` to adapters. Begin with Qwen end-to-end; distinguish rate-limit messages, model limits, generation-in-progress, login expiry, transient errors, missing composer and user interaction (e.g. comparison UI). Do not implement every provider at once.
-5c. Add account-pool/session configuration UI only after reliable state detection exists.
-5d. Persist cooldown deadlines/state with schema versioning; do not store credentials/cookies.
-5e. Select an eligible session and explicitly handle all sessions unavailable without infinite retries.
-5f. Add model awareness only where the provider UI exposes reliable current-model signals.
-5g. Integrate the existing `agent_reload` prompt into a configured switch flow.
-5h. Continue the loop after a switch only once context handoff and target readiness are confirmed.
-
-STAGE 9 — Phase 10+ and deferred UX
-----------------------------------
-- Cross-platform context/state portability.
-- Embedded chat in Forge is deferred.
-- Safer command sandboxing remains future work.
+STAGE 4: The "Reload the Gun" Extension (Isolated)
+--------------------------------------------------
+Theme: Advanced agentic survival, strictly isolated from the core.
+- Implemented as a Plugin/Extension using the Stage 2 Sandbox and Tool Registry.
+- 4.1 Provider Limit Detection (`detectLimitState()`).
+- 4.2 Account Pooling, Cooldown Persistence, and Auto-Switching via `agent_reload`.
+- If uninstalled, the core app reverts to single-agent mode without breaking.
 
 ===============================================================================
 9. SPECIFIC CURRENT BUGS / RISKS TO KEEP VISIBLE
 ===============================================================================
 
-P0 — Completion watcher must not stall or report false completion
------------------------------------------------------------------
-**RESOLVED.** Replaced by the Phase State Machine in `content-chat.js`. Timeouts now yield `partial` status and suppress automatic execution.
+P1 — DOM-as-State Anti-Pattern
+------------------------------
+`state.js` and `updateCurrentStateFromUI()` are fragile band-aids. Will be structurally eliminated in Stage 1.1 (nanostores).
 
-P0 — Full loop R4 not yet proven
---------------------------------
-**RESOLVED.** Verified end-to-end with `whalesay` project. AI successfully adapted to bridge command blocks.
+P1 — Regex Parser Fragility
+---------------------------
+Markdown parsing relies on regex. Will be replaced by AST walking in Stage 1.3.
 
-P1 — Section-aware file classification
---------------------------------------
-A remaining architectural parser issue is allowing any ordinary fenced code block to become a file. Prevent code samples in summary/verification from becoming write candidates. Introduce explicit FILES-section context.
-
-P1 — Correlation across tabs
-----------------------------
-**RESOLVED.** Explicit target selection and `requestId` correlation implemented in the transport rewrite.
-
-P1 — Browser reload/crash and large state
------------------------------------------
-Potential causes include large sessionLog/currentCode/aiResponse fields. Bounded logs and debounced saves are implemented, but monitor for Chrome crashes with very large workspaces.
-
-P1 — Bridge security remains incomplete
---------------------------------------
-- Static file serving uses a path prefix check.
-- `/plugins` is public on loopback.
-- `spawn(..., {shell:true})` is not a sandbox.
-Do not expose bridge beyond localhost.
-
-P2 — Persist response and reload context correctly
---------------------------------------------------
-**RESOLVED.** `updateCurrentStateFromUI()` is called before prompt construction in both the report builder and reload context flows.
-
-P2 — Filename fallbacks
------------------------
-**RESOLVED.** UI warning for `file.isFallback` is implemented.
+P1 — Bridge Monolith & Shell Injection Risks
+--------------------------------------------
+Raw `http` and string-matching allowlists. Will be replaced by Fastify and Capability-Based Tool Registry in Stages 1.4 and 2.3.
 
 ===============================================================================
 10. COMPATIBILITY IDENTIFIERS — DO NOT MASS-RENAME
 ===============================================================================
-
-Keep the following unless implementing and testing a migration:
-
-- `qwen-prompt-cockpit-global-v1` — global/multi-workspace state storage key.
-- `qwen-prompt-cockpit-v1` — legacy single-workspace migration key.
-- `qwen-cockpit-settings` — bridge URL/token setting key.
-- `cockpit-plugin-` — plugin settings prefix.
-- IndexedDB `cockpit-fs`, object store `handles`, key `projectDir` — directory-handle persistence.
-- `window.CockpitAPI` — plugin API name, reported v2.0.0.
-- `qwen-bridge` — systemd user service name from setup.
-- `~/.config/qwen-cockpit/bridge-token` — token file path.
-- Legacy `QWEN_BRIDGE_PORT` environment variable.
-- Extension protocol messages such as `PROMPT_READY`, `INJECT_PROMPT`, `RESPONSE_SCRAPED`, `INJECT_RESPONSE`, `RECEIVE_RESPONSE`, `SESSION_STATE_CHANGED`, `SESSION_STATES`, `GET_SESSION_STATES`, and `TRANSPORT_READY`.
+(Keep legacy keys: `qwen-prompt-cockpit-global-v1`, `qwen-cockpit-settings`, `cockpit-fs`, `window.CockpitAPI`, `qwen-bridge`, etc. until formal migrations are built in Stage 1).
 
 ===============================================================================
 11. SETUP, TESTING & REGRESSION CHECKLIST
 ===============================================================================
 
-Frontend development:
-    cd forge
-    live-server .
-
-Bridge-hosted UI intended at:
-    http://127.0.0.1:4321/
-
 CRITICAL: Bridge Service Restart
 --------------------------------
-Changes to `bridge-server/bridge.js` (specifically the `ALLOWED_PREFIXES` array) require a service restart to take effect. The running service does not hot-reload code changes.
-Command: `systemctl --user restart qwen-bridge`
-
-Direct troubleshooting requires stopping the service first, then from repository root:
-    node bridge-server/bridge.js
-
-Bridge token path:
-    cat ~/.config/qwen-cockpit/bridge-token
-
-`GET /health` is intentionally unauthenticated. Exercise a protected endpoint (such as project tree or `/read`) to verify token authentication.
-
-Browser extension setup: open `chrome://extensions`, enable Developer Mode, load unpacked from `extension/`, reload extension after source changes, reload provider tabs after content script changes.
-
-Regression Checklist (Perform in a disposable repository first):
-Frontend & Persistence:
-- [ ] Open Forge; confirm CSS and modules load with no console errors.
-- [ ] Build a prompt; confirm expected template/context.
-- [ ] Change workspace values, reload, confirm persistence.
-- [ ] Test project switching and clear operations cautiously.
-
-Bridge & Filesystem:
-- [ ] Check `GET /health` and a protected route (`GET /tree`).
-- [ ] Confirm browser folder and bridge cwd point to the same project.
-- [ ] Test writing a harmless file and applying an exact FIND/REPLACE patch.
-- [ ] Test an allowed command (stdout/stderr/exit code return).
-- [ ] Verify blocked commands remain blocked (never relax security to pass a test).
-
-Extension & Parser:
-- [ ] Confirm transport readiness on Forge origin.
-- [ ] Send a harmless prompt; verify captured response is complete.
-- [ ] Parse a response with files, patches, commands, and `agent-state`.
-- [ ] Test malformed `agent-state` (should not corrupt workspace).
-- [x] 11/11 parser console suite passing.
-- [x] Fallback filenames produce visible UI warning.
-
-Loop & Phase 9:
-- [ ] Test with Require Approval enabled.
-- [ ] Verify `DONE`, `BLOCKED`, `NEED_INFO` behaviors.
-- [ ] Test `(expect 0)`, non-zero, and `(expect failure)`.
-- [ ] Test `(verify "SENTINEL")` present and absent.
-- [ ] Test `maxRetries = 0` (should remain 0).
-- [ ] Confirm repeated identical error triggers circuit breaker.
-- [x] R4 full-loop regression PASSED.
-- [x] Report builder synchronizes DOM before prompt construction.
+Changes to `bridge-server/bridge.js` require: `systemctl --user restart qwen-bridge`
 
 ===============================================================================
 12. HOW A NEW SESSION SHOULD CONTINUE
 ===============================================================================
 
-1. Read this handoff first. The immediate objective is to begin Phase 9 Step 5b (Provider Limit Detection) now that the reliability baseline (R4) is complete.
-2. Build a source inventory from the provided tree.
-3. Do not reintroduce already fixed defects (e.g., stale report state, parser truncating at inline backticks, heuristic tab selection).
-4. If the source differs from this handoff, update the handoff facts based on code and tests.
+1. Read this handoff first. The immediate objective is to begin **Stage 1.1 (Reactive Event Store & IndexedDB Migration)**.
+2. Do not reintroduce already fixed defects (Monaco truncation, watcher pause-truncation, stale DOM state).
+3. Follow the Master Roadmap v3 sequence.
 
 ===============================================================================
-13. HOW TO DESIGN THE RESTRUCTURING WORK
+13. DEFINITION OF DONE FOR A CHANGE
 ===============================================================================
 
-The architecture should evolve through proven small improvements, with provider-specific behavior isolated behind adapters and safety boundaries kept strong.
-
-Suggested target architecture (conceptual):
-- Core workflow/orchestrator
-- Workspace state/repository
-- Prompt/context builder
-- Response parser (pure)
-- Action registry/dispatcher
-- Provider adapter registry
-- Transport router (correlation IDs)
-- Persistence adapter
-- Plugin manager
+A change is done only when:
+1. The failure path was understood.
+2. Happy and failure paths work and are visible.
+3. A regression test is added.
+4. No secret/token is leaked.
+5. Documentation/handoff is updated.
 
 ===============================================================================
-14. DEFINITION OF DONE FOR A CHANGE
-===============================================================================
-
-A reliability or architecture change is done only when:
-1. The current code's failure path was understood.
-2. The happy path works.
-3. The failure path is explicit, recoverable, and visible.
-4. A regression test is added or updated.
-5. Relevant integration paths still work.
-6. No secret/token is leaked.
-7. Existing workspaces remain compatible.
-8. Documentation/handoff is updated.
-9. The test outcome is recorded with observed output.
-
-===============================================================================
-15. IMMEDIATE NEXT SESSION INSTRUCTIONS
+14. IMMEDIATE NEXT SESSION INSTRUCTIONS
 ===============================================================================
 
 Priority sequence:
 
-STEP A — Begin Phase 9 Step 5b (Provider Limit Detection)
----------------------------------------------------------
-Add `detectLimitState()` to the Qwen adapter in `extension/adapters.js`.
-- Distinguish rate-limit messages, model limits, generation-in-progress, login expiry, transient errors.
-- Update `content-chat.js` to transition to a `RATE_LIMITED` or `AUTH_EXPIRED` phase when these are detected.
-- Update `background.js` and Forge UI to surface these specific states (e.g., "Session: rate limited").
+STEP A — Begin Stage 1.1 (Reactive Store)
+-----------------------------------------
+- Introduce `nanostores` (via ESM import map or lightweight bundler setup).
+- Create `forge/js/store.js`.
+- Migrate `sessionLog` and `aiResponse` to the reactive store.
+- Delete `updateCurrentStateFromUI()` from the codebase once migration is complete.
 
-STEP B — Account Pool UI (Step 5c)
-----------------------------------
-Only after reliable state detection exists, add UI to configure multiple accounts/sessions.
-
-STEP C — Cooldown Persistence (Step 5d)
----------------------------------------
-Persist cooldown deadlines in `chrome.storage.local` or workspace state.
+STEP B — IndexedDB Persistence
+------------------------------
+- Introduce `idb-keyval`.
+- Migrate large text fields away from `localStorage` to prevent main-thread blocking.
 
 ===============================================================================
-16. FINAL GUIDANCE TO THE NEXT AI
+15. FINAL GUIDANCE TO THE NEXT AI
 ===============================================================================
 
-Think like the engineer joining a project with real users and preserved data. The user's central goal is a dependable, extensible local tool that can use free chat interfaces for real development work without API credits, while preserving project context across long-running sessions.
+Think like the engineer joining a project with real users and preserved data. The user's central goal is a dependable, extensible local tool that can use free chat interfaces for real development work without API credits.
 
-Never confuse "more autonomous" with "more reliable." The right order is:
-    understand current code -> reproduce failures -> define contracts -> fix the narrow cause -> add regression tests -> verify end-to-end -> refactor one boundary -> add capabilities.
+We are now transitioning from a "survival-driven monolith" to an enterprise-grade architecture. Focus on decoupling: decouple UI from State, Parser from Markdown quirks, and Bridge routing from execution.
 
-Immediate objective: Begin Phase 9 Step 5b (Provider Limit Detection) for Qwen.
+Immediate objective: Begin Stage 1.1 (Reactive Event Store).
