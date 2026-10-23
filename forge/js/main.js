@@ -1,4 +1,5 @@
 import { $, toast, copyText, downloadText, autoGrow, sleep, setTransport, updateLoopStatus } from './dom.js';
+import { bindElement, saveLargeFieldsToIDB } from './store.js';
 import {
   stateFields, defaultProjectState,
   getGlobalData, setGlobalData, clearAllData, saveGlobal,
@@ -454,9 +455,59 @@ function renderChecklist(parsed) {
 
 
 
+function renderProjectSelect() {
+    const select = $("projectSelect");
+    if (!select) return;
+    const data = getGlobalData();
+    
+    // SAFETY: Ensure projects object exists
+    if (!data.projects || typeof data.projects !== 'object') {
+        data.projects = { "Default": { ...defaultProjectState } };
+    }
+    
+    select.innerHTML = "";
+    const projectNames = Object.keys(data.projects);
+    
+    if (projectNames.length === 0) {
+        // Fallback if somehow empty
+        data.projects["Default"] = { ...defaultProjectState };
+        projectNames.push("Default");
+    }
+    
+    projectNames.sort().forEach(name => {
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        if (name === data.currentProject) option.selected = true;
+        select.appendChild(option);
+    });
+}
+
 function init() {
+    // CRITICAL FIX: Actually assign the loaded data to globalData
     setGlobalData(migrateAndLoadGlobal());
+    
+    // Populate workspace dropdown
+    renderProjectSelect();
+    window.addEventListener('project-switched', () => renderProjectSelect());
+
+    // NEW: Bind all UI elements to the Reactive Store
+    bindElement('project', 'project');
+    bindElement('decisions', 'decisions');
+    bindElement('gotchas', 'gotchas');
+    bindElement('manifest', 'manifest');
+    bindElement('philosophy', 'philosophy');
+    bindElement('task', 'task');
+    bindElement('constraints', 'constraints');
+    bindElement('currentCode', 'currentCode');
+    bindElement('errorLog', 'errorLog');
+    bindElement('sessionLog', 'sessionLog');
+    bindElement('aiResponse', 'aiResponse');
+    bindElement('template', 'template');
+
+    // Load the state into the store (which populates the DOM)
     loadCurrentStateToUI();
+
     populateTemplateSelect();
 
     for (const id of stateFields) {
@@ -472,7 +523,7 @@ function init() {
         toast(`Switched to ${e.target.value}`);
     });
 
-    $("addProjectBtn").addEventListener("click", () => {
+    $("addProjectBtn").addEventListener("click", async () => {
     const name = prompt("Enter new project workspace name:");
     if (name && name.trim()) {
         const trimmed = name.trim();
@@ -481,7 +532,8 @@ function init() {
             return;
         }
         getGlobalData().projects[trimmed] = { ...defaultProjectState };
-        switchProject(trimmed);
+        await switchProject(trimmed);
+        renderProjectSelect(); // Force update immediately
         toast(`Created ${trimmed}`);
     }
     });
@@ -501,9 +553,10 @@ function init() {
         
         // Update the current project pointer BEFORE saving UI state, 
         // otherwise updateCurrentStateFromUI resurrects the deleted project!
-        data.currentProject = nextProject;
+                data.currentProject = nextProject;
         loadCurrentStateToUI();
         saveGlobal(data);
+        renderProjectSelect(); // Re-render dropdown after deletion
         toast(`Deleted ${current}`);
     }
     });

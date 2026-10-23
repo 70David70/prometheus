@@ -75,6 +75,19 @@ function ensureToken() {
 
 const TOKEN = ensureToken();
 
+// ---------- SSE PUSH SPINE ----------
+const sseClients = new Set();
+
+function broadcast(event, data) {
+  const payload = `event: ${event}\ndata: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`;
+  for (const res of sseClients) {
+    try { res.write(payload); } catch (e) { sseClients.delete(res); }
+  }
+}
+// Expose for future internal bridge modules (e.g. heartbeat scheduler)
+global.bridgeBroadcast = broadcast;
+// ------------------------------------
+
 if (!TOKEN) {
     console.error(
         "[Prometheus Bridge] Could not create or read the bridge token. " +
@@ -313,8 +326,41 @@ const server = http.createServer(function (req, res) {
   if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
 
   // --- MOVED UP: Define url, sent, and json FIRST ---
-    const url = new URL(req.url, 'http://127.0.0.1');
+      const url = new URL(req.url, 'http://127.0.0.1');
   let sent = false;
+
+  // --- SSE PUSH SPINE ENDPOINT ---
+  if (req.method === 'GET' && url.pathname === '/events') {
+    // EventSource doesn't support custom headers, so we accept token via query string
+    const providedToken = url.searchParams.get('token') || '';
+    if (TOKEN && providedToken !== TOKEN) {
+      res.writeHead(401, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' });
+      res.end('Unauthorized');
+      return;
+    }
+
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      'Connection': 'keep-alive',
+      'Access-Control-Allow-Origin': '*'
+    });
+
+    res.write(`event: connected\ndata: {"status":"ok"}\n\n`);
+    sseClients.add(res);
+
+    // Keepalive ping every 15 seconds to prevent proxy/browser timeouts
+    const keepalive = setInterval(() => {
+      try { res.write(`: ping\n\n`); } catch (e) { clearInterval(keepalive); }
+    }, 15000);
+
+    req.on('close', () => {
+      clearInterval(keepalive);
+      sseClients.delete(res);
+    });
+    return; // Keep connection open
+  }
+  // ---------------------------------
 
   // --- STATIC FILE SERVER (Prometheus UI) ---
   const MIME_TYPES = {
@@ -383,6 +429,8 @@ const server = http.createServer(function (req, res) {
   }
 
   if (req.method === 'GET' && url.pathname === '/info') {
+    // TEST: Broadcast an event every time /info is called (via Test Bridge button)
+    broadcast('test_ping', { msg: 'Push spine is working!', time: Date.now() });
     return json(200, { cwd: process.cwd(), home: os.homedir(), platform: process.platform, port: PORT });
   }
 

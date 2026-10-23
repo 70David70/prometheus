@@ -32,7 +32,7 @@
         reason: 'Unsupported provider host: ' + host,
         phase: 'unsupported'
       });
-    } catch (e) {}
+    } catch (e) { }
     return;
   }
 
@@ -43,8 +43,8 @@
 
   // ---------- timing ----------
   const POLL_MS = 400;          // evaluation tick
-    const FAST_SETTLE_MS = 800;   // stability needed when a completion marker exists
-  const SETTLE_MS = 3000;       // stability needed when relying on signals alone (increased for LLM pauses)
+  const FAST_SETTLE_MS = 3000;  // LLMs pause for 2-3s before code blocks; 800ms causes premature truncation
+  const SETTLE_MS = 3000;       // stability needed when relying on signals alone
   const MIN_TURN_MS = 1500;     // never complete faster than this after send
   const AWAIT_FIRST_MS = 60000; // give up waiting for the first token
   const MAX_WAIT_MS = 5 * 60 * 1000;
@@ -149,7 +149,7 @@
     return c ? (c.innerText || '') : '';
   }
 
-      function generationSignals() {
+  function generationSignals() {
     const out = { stop: false, marker: false, locked: false, missingSend: false, any: false, reason: '' };
 
     if (D.anyVisible(S.stopControl)) out.stop = true;
@@ -157,7 +157,7 @@
 
     const composer = findComposer();
     if (composer && (composer.disabled || composer.readOnly ||
-        composer.getAttribute('aria-disabled') === 'true')) {
+      composer.getAttribute('aria-disabled') === 'true')) {
       out.locked = true;
     }
 
@@ -175,8 +175,8 @@
     out.any = out.stop || out.marker || out.locked || out.missingSend;
     out.reason = out.stop ? 'stop control visible'
       : out.marker ? 'generation marker visible'
-      : out.locked ? 'composer locked' 
-      : out.missingSend ? 'send button missing/disabled' : '';
+        : out.locked ? 'composer locked'
+          : out.missingSend ? 'send button missing/disabled' : '';
     return out;
   }
 
@@ -193,6 +193,48 @@
     return patterns.some(re => re.test(body));
   }
 
+  // ---------- STRUCTURAL PROMISE ALGORITHM ----------
+  // Shifts completion detection from "time-based guessing" to "contract verification".
+  function isStructurallyComplete(text) {
+    if (!text || !text.trim()) return false;
+
+    // 1. Triple backticks must be balanced (no half-finished code blocks)
+    const fences = (text.match(/```/g) || []).length;
+    if (fences % 2 !== 0) return false;
+
+    // 2. Inline backticks must be balanced (e.g., `catsay` vs `catsay)
+    const totalBackticks = (text.match(/`/g) || []).length;
+    const inlineBackticks = totalBackticks - (fences * 3);
+    if (inlineBackticks % 2 !== 0) return false;
+
+    // 3. Trailing Structural Headers (AI paused right after writing a header)
+    const lines = text.trim().split('\n');
+    let lastLine = '';
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const l = lines[i].trim();
+      if (l) { lastLine = l.toUpperCase(); break; }
+    }
+
+    const structuralHeaders = ['FILES:', 'COMMANDS:', 'FIND/REPLACE:', 'PATCHES:', 'MACHINE BLOCK:', 'VERIFICATION:'];
+    for (const h of structuralHeaders) {
+      if (lastLine.startsWith(h) || lastLine.endsWith(h) || lastLine === h) {
+        return false;
+      }
+    }
+
+    // 4. THE GOLDEN RULE: The Prometheus Contract
+    // The prompt strictly requires a MACHINE BLOCK or VERIFICATION section at the end.
+    // If the text doesn't contain these, the AI is still generating the middle sections.
+    // This prevents the watcher from completing when the AI pauses between text paragraphs and code blocks.
+    const upperText = text.toUpperCase();
+    const hasMachineBlock = upperText.includes('MACHINE BLOCK:') || upperText.includes('```JSON');
+    const hasVerification = upperText.includes('VERIFICATION:');
+
+    if (!hasMachineBlock && !hasVerification) return false;
+
+    return true;
+  }
+  // --------------------------------------------------
   // ---------- watcher lifecycle ----------
 
   function stopWatcher() {
@@ -258,30 +300,27 @@
       return;
     }
 
-        const stableFor = Date.now() - lastChange;
+    const stableFor = Date.now() - lastChange;
     const marker = completionMarker(root);
     const haveNewContent = !!text && text !== pending.baselineText;
     const pastMinimum = elapsed > MIN_TURN_MS;
 
-    // Heuristic: Check for unclosed code fences in the raw text.
-    // If the text contains an odd number of ```, it's almost certainly truncated mid-block.
-    const fenceCount = (text.match(/```/g) || []).length;
-    const hasUnclosedFence = fenceCount % 2 !== 0;
+    const structurallyComplete = isStructurallyComplete(text);
 
-    // Strong path: completion marker present, nothing generating, text settled, no unclosed fences.
-    if (marker && !sig.any && haveNewContent && pastMinimum && stableFor >= FAST_SETTLE_MS && !hasUnclosedFence) {
+    // Strong path: completion marker present, nothing generating, text settled, structurally sound.
+    if (marker && !sig.any && haveNewContent && pastMinimum && stableFor >= FAST_SETTLE_MS && structurallyComplete) {
       return finish('complete', '', text, 'marker:' + marker);
     }
 
-    // Weak path: no completion marker available, so require a longer quiet window.
-    if (!sig.any && haveNewContent && pastMinimum && stableFor >= SETTLE_MS && !hasUnclosedFence) {
+    // Weak path: no completion marker available, so require a longer quiet window + structural soundness.
+    if (!sig.any && haveNewContent && pastMinimum && stableFor >= SETTLE_MS && structurallyComplete) {
       return finish('complete', '', text, 'stability:' + stableFor + 'ms');
     }
 
-    // If we have an unclosed fence, DO NOT complete. Force it to keep waiting.
-    if (hasUnclosedFence && stableFor >= SETTLE_MS) {
-        setPhase(Phase.SETTLING, 'Waiting for unclosed code block to finish...');
-        return;
+    // If structurally incomplete, DO NOT complete. Force it to keep waiting.
+    if (!structurallyComplete && stableFor >= SETTLE_MS) {
+      setPhase(Phase.SETTLING, 'Waiting for AI to fulfill structural promises...');
+      return;
     }
 
     if (elapsed > MAX_WAIT_MS) {
@@ -295,7 +334,7 @@
       sig.any ? sig.reason : 'stabilising ' + stableFor + 'ms');
   }
 
-    function finish(captureStatus, reason, rawText, how) {
+  function finish(captureStatus, reason, rawText, how) {
     stopWatcher();
 
     const roots = assistantRoots();
@@ -312,7 +351,7 @@
           log('Extracted full response via React state | length', text.length);
         }
       }
-      
+
       // PRIORITY 2: DOM walking fallback (will be truncated if Monaco virtualized and React extraction failed)
       if (!text) {
         const md = D.toMarkdown(contentOf(root), { selectors: S });
@@ -359,33 +398,33 @@
   function startIdlePolling() {
     if (idlePoller) return;
     const evaluate = () => {
-  if (pending) return; // watcher owns the state
-  const sig = generationSignals();
-  
-  // If we see generation signals, check if there's actual content being generated
-  // by looking for an incomplete response (no completion markers)
-  if (sig.any) {
-    const roots = assistantRoots();
-    const last = roots.length ? roots[roots.length - 1] : null;
-    const hasCompletion = last && completionMarker(last);
-    
-    // If there's a completion marker, the response is done despite the signals
-    // (false positive from old thinking cards)
-    if (hasCompletion) {
-      setPhase(Phase.IDLE, '');
-    } else {
-      setPhase(Phase.STREAMING, sig.reason + ' (not initiated by Prometheus)');
-    }
-  } else if (comparisonActive()) {
-    setPhase(Phase.NEEDS_INPUT, 'Response selection is pending');
-  } else if (!findComposer()) {
-    setPhase(Phase.FAILED, 'Composer not found on this tab');
-  } else {
-    setPhase(Phase.IDLE, '');
-  }
-};
+      if (pending) return; // watcher owns the state
+      const sig = generationSignals();
+
+      // If we see generation signals, check if there's actual content being generated
+      // by looking for an incomplete response (no completion markers)
+      if (sig.any) {
+        const roots = assistantRoots();
+        const last = roots.length ? roots[roots.length - 1] : null;
+        const hasCompletion = last && completionMarker(last);
+
+        // If there's a completion marker, the response is done despite the signals
+        // (false positive from old thinking cards)
+        if (hasCompletion) {
+          setPhase(Phase.IDLE, '');
+        } else {
+          setPhase(Phase.STREAMING, sig.reason + ' (not initiated by Prometheus)');
+        }
+      } else if (comparisonActive()) {
+        setPhase(Phase.NEEDS_INPUT, 'Response selection is pending');
+      } else if (!findComposer()) {
+        setPhase(Phase.FAILED, 'Composer not found on this tab');
+      } else {
+        setPhase(Phase.IDLE, '');
+      }
+    };
     evaluate();
-    idlePoller = setInterval(() => { try { evaluate(); } catch (e) {} }, IDLE_POLL_MS);
+    idlePoller = setInterval(() => { try { evaluate(); } catch (e) { } }, IDLE_POLL_MS);
   }
 
   function stopIdlePolling() {
@@ -548,7 +587,7 @@
           captureStatus: 'failed', captureReason: 'Cancelled by user.',
           requestId: rid
         });
-      } catch (e) {}
+      } catch (e) { }
       startIdlePolling();
       sendResponse({ ok: true });
       return;

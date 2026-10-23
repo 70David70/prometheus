@@ -3,7 +3,8 @@
 // automatic reporting, retry logic, and circuit breaker.
 
 import { $, toast, sleep, setTransport, updateLoopStatus } from './dom.js';
-import { scheduleSave, updateCurrentStateFromUI } from './state.js';
+import { scheduleSave } from './state.js';
+import { workspaceStore } from './store.js';
 import { buildPrompt } from './prompts.js';
 import { ensureProjectDir, writeFileByPath, applyPatch } from './filesystem.js';
 
@@ -64,36 +65,23 @@ export function buildAndSendReport(status, output) {
     return false;
   }
   const clean = output.trim();
-  $("errorLog").value =
-    "ACTION REPORT:\nStatus: " +
-    status.toUpperCase() +
-    "\nOutput:\n" +
-    clean;
+    const errorLogVal = "ACTION REPORT:\nStatus: " + status.toUpperCase() + "\nOutput:\n" + clean;
+  workspaceStore.setKey('errorLog', errorLogVal);
 
-const previousLog = $("sessionLog").value.trim();
-const newEntry =
-    "--- Latest Action (" + status.toUpperCase() + ") ---\n" + clean;
+  const previousLog = (workspaceStore.get().sessionLog || "").trim();
+  const newEntry = "--- Latest Action (" + status.toUpperCase() + ") ---\n" + clean;
 
-const combinedLog = previousLog
-    ? previousLog + "\n\n" + newEntry
-    : newEntry;
+  const combinedLog = previousLog ? previousLog + "\n\n" + newEntry : newEntry;
 
-const MAX_SESSION_LOG_CHARS = 60000;
-const TRUNCATION_MARKER =
-    "[Earlier session history trimmed to keep Prometheus responsive]\n";
+  const MAX_SESSION_LOG_CHARS = 60000;
+  const TRUNCATION_MARKER = "[Earlier session history trimmed to keep Prometheus responsive]\n";
 
-$("sessionLog").value =
-    combinedLog.length > MAX_SESSION_LOG_CHARS
-        ? TRUNCATION_MARKER +
-          combinedLog.slice(
-              -(MAX_SESSION_LOG_CHARS - TRUNCATION_MARKER.length)
-          )
-        : combinedLog;
-  $("template").value = "agent_report";
-  
-  // FIX: Synchronize in-memory state with DOM before building prompt.
-  // Programmatic .value assignments don't fire 'input' events, so globalData is stale.
-  updateCurrentStateFromUI();
+  const finalLog = combinedLog.length > MAX_SESSION_LOG_CHARS
+      ? TRUNCATION_MARKER + combinedLog.slice(-(MAX_SESSION_LOG_CHARS - TRUNCATION_MARKER.length))
+      : combinedLog;
+      
+  workspaceStore.setKey('sessionLog', finalLog);
+  workspaceStore.setKey('template', "agent_report");
 
   $("promptOut").value = buildPrompt();
   $("reportOutput").value = "";

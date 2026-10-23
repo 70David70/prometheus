@@ -4,6 +4,7 @@
 // renamed without a migration plan — existing browser workspace data lives under them.
 
 import { $, toast } from './dom.js';
+import { workspaceStore, loadLargeFieldsFromIDB, saveLargeFieldsToIDB } from './store.js';
 
 export const stateFields = [
   "project", "decisions", "gotchas", "manifest",
@@ -129,44 +130,52 @@ export function migrateAndLoadGlobal() {
 }
 
 export function getCurrentState() {
-  return globalData.projects[globalData.currentProject] || { ...defaultProjectState };
+    // THE MAGIC: No more updateCurrentStateFromUI()!
+    // We read directly from the reactive store, guaranteeing 100% fresh data.
+    const state = { ...globalData.projects[globalData.currentProject] };
+    Object.assign(state, workspaceStore.get());
+    return state;
 }
 
 export function updateCurrentStateFromUI() {
-  const state = {};
-  for (const id of stateFields) {
-    const el = $(id);
-    state[id] = el ? el.value : "";
-  }
-  // Preserve lastAgentState (managed programmatically, not synced from DOM)
-  const existing = getCurrentState();
-  if (existing && existing.lastAgentState !== undefined) {
-    state.lastAgentState = existing.lastAgentState;
-  }
-  globalData.projects[globalData.currentProject] = state;
+    // DEPRECATED: The reactive store handles this automatically now.
+    // Kept as a no-op so existing plugins or loop calls don't crash.
 }
 
 export function loadCurrentStateToUI() {
-  const state = getCurrentState();
-  for (const id of stateFields) {
-    const el = $(id);
-    if (el && state[id] !== undefined) el.value = state[id];
-  }
-  renderProjectSelect();
+    const state = globalData.projects[globalData.currentProject] || defaultProjectState;
+    
+    // Push the state into the reactive store. 
+    // The store's listeners will automatically update the DOM textareas.
+    workspaceStore.set({
+        project: state.project || '',
+        decisions: state.decisions || '',
+        gotchas: state.gotchas || '',
+        manifest: state.manifest || '',
+        philosophy: state.philosophy || '',
+        task: state.task || '',
+        constraints: state.constraints || '',
+        currentCode: state.currentCode || '',
+        errorLog: state.errorLog || '',
+        sessionLog: state.sessionLog || '',
+        aiResponse: state.aiResponse || '',
+        template: state.template || 'agent_start'
+    });
 }
 
 export function scheduleSave() {
-    // Keep in-memory state current immediately. Prompt construction depends on it.
-    updateCurrentStateFromUI();
-
     if (saveTimer !== null) {
         clearTimeout(saveTimer);
     }
 
-    saveTimer = setTimeout(() => {
+    saveTimer = setTimeout(async () => {
         saveTimer = null;
+        const state = getCurrentState();
+        // Offload large fields to IndexedDB
+        await saveLargeFieldsToIDB(globalData.currentProject, state);
+        // Save the rest to localStorage
         saveGlobal(globalData);
-    }, 300);
+    }, 500); // 500ms debounce
 }
 
 function renderProjectSelect() {
@@ -182,11 +191,17 @@ function renderProjectSelect() {
   });
 }
 
-export function switchProject(projectName) {
-  updateCurrentStateFromUI();
-  globalData.currentProject = projectName;
-  loadCurrentStateToUI();
-  saveGlobal(globalData);
+export async function switchProject(name) {
+    if (!globalData.projects[name]) return;
+    globalData.currentProject = name;
+    
+    // Load large fields from IndexedDB before updating the UI
+    await loadLargeFieldsFromIDB(name, globalData.projects[name]);
+    
+    loadCurrentStateToUI();
+    saveGlobal(globalData);
+    // Dispatch event for main.js to update workspace dropdown
+    window.dispatchEvent(new CustomEvent('project-switched', { detail: name }));
 }
 
 export function updateLastAgentState(stateJson) {
@@ -215,3 +230,15 @@ export function loadStarter() {
   scheduleSave();
   toast("Starter loaded");
 }
+
+// Sync Store -> globalData in memory
+workspaceStore.listen((newState) => {
+    if (!globalData.projects || !globalData.projects[globalData.currentProject]) return;
+    
+    // SAFETY: Only merge known workspace fields, never overwrite the projects object itself
+    const safeState = { ...newState };
+    delete safeState.projects; // Prevent accidental overwrite
+    delete safeState.currentProject;
+    
+    Object.assign(globalData.projects[globalData.currentProject], safeState);
+});

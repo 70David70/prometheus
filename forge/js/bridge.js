@@ -10,6 +10,41 @@ const SETTINGS_KEY = "qwen-cockpit-settings";
 
 export const bridgeSettings = { url: "http://127.0.0.1:4321", token: "" };
 let bridgeConnected = false;
+let eventSource = null;
+
+export function connectBridgeEvents() {
+  if (eventSource) {
+    eventSource.close();
+    eventSource = null;
+  }
+
+  if (!bridgeSettings.url || !bridgeSettings.token) return;
+
+  const url = `${bridgeSettings.url}/events?token=${encodeURIComponent(bridgeSettings.token)}`;
+  eventSource = new EventSource(url);
+
+  eventSource.addEventListener('connected', () => {
+    console.log('[Prometheus SSE] Connected to bridge push spine');
+  });
+
+  // Catch-all for un-named events
+  eventSource.onmessage = (e) => {
+    console.log('[Prometheus SSE] Message:', e.data);
+  };
+
+  // TEST: Listen for the test ping we added to /info
+  eventSource.addEventListener('test_ping', (e) => {
+    console.log('[Prometheus SSE] 🎉 Received push from bridge:', JSON.parse(e.data));
+  });
+
+  // Future events (heartbeat, gateway, live output) will be added here:
+  // eventSource.addEventListener('heartbeat_tick', (e) => { ... });
+
+  eventSource.onerror = () => {
+    // EventSource auto-reconnects by default, we just log it
+    console.warn('[Prometheus SSE] Connection dropped. Auto-reconnecting...');
+  };
+}
 
 export function loadSettings() {
   try {
@@ -88,6 +123,9 @@ export async function checkBridgeConnection(quiet) {
 
         bridgeConnected = true;
         document.body.style.borderTop = "3px solid #166534";
+        
+        // Establish the persistent SSE push channel
+        connectBridgeEvents();
 
         if (el) {
             el.textContent =
@@ -98,9 +136,14 @@ export async function checkBridgeConnection(quiet) {
         if (!quiet) toast("Bridge authenticated successfully");
         return true;
 
-    } catch (e) {
+        } catch (e) {
         bridgeConnected = false;
         document.body.style.borderTop = "3px solid #7f1d1d";
+        
+        if (eventSource) {
+            eventSource.close();
+            eventSource = null;
+        }
 
         const message = e?.message || "Unknown bridge error.";
 

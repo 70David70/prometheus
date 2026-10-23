@@ -111,23 +111,29 @@
     return null;
   }
 
-    // --- NEW: Extract raw markdown from React state ---
+  // --- NEW: Extract raw markdown from React state ---
   // Bypasses DOM virtualization by reading the raw string directly from React's internal state.
   function extractRawMarkdown(rootEl) {
     if (!rootEl) return null;
-    const fiberKey = Object.keys(rootEl).find(k => 
-      k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')
-    );
+
+    // Walk up the DOM to find the React fiber key (it's often on a parent wrapper)
+    let current = rootEl;
+    let fiberKey = null;
+    while (current && current !== document.documentElement) {
+      fiberKey = Object.keys(current).find(k => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
+      if (fiberKey) break;
+      current = current.parentElement;
+    }
     if (!fiberKey) return null;
-    
-    let fiber = rootEl[fiberKey];
+
+    let fiber = current[fiberKey];
     let depth = 0;
     const seen = new Set();
-    
+
     while (fiber && depth < 150) {
       if (seen.has(fiber)) break;
       seen.add(fiber);
-      
+
       const props = fiber.memoizedProps || fiber.pendingProps || {};
       for (const key of Object.keys(props)) {
         const val = props[key];
@@ -154,13 +160,13 @@
     return null;
   }
 
-      // --- ROBUST React Fiber Extraction ---
+  // --- ROBUST React Fiber Extraction ---
   // Walks up the React tree from the <pre> tag to find the raw code string.
   // It looks for the longest multi-line string that isn't the full markdown document.
   function extractFullCodeFromFiber(preEl) {
     let current = preEl;
     let fiberKey = null;
-    
+
     while (current && current !== document.documentElement) {
       fiberKey = Object.keys(current).find(k => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
       if (fiberKey) break;
@@ -175,10 +181,10 @@
 
     while (fiber && depth < 60) {
       const props = fiber.memoizedProps || fiber.pendingProps || {};
-      
+
       for (const key in props) {
         const val = props[key];
-        
+
         // Handle string props
         if (typeof val === 'string' && val.length > maxLen) {
           // Must not be the full markdown document
@@ -190,7 +196,7 @@
             }
           }
         }
-        
+
         // Handle array of strings (sometimes lines are passed as an array)
         if (Array.isArray(val) && val.length > 0 && typeof val[0] === 'string') {
           const joined = val.join('\n');
@@ -202,16 +208,16 @@
           }
         }
       }
-      
+
       fiber = fiber.return;
       depth++;
     }
-    
+
     return bestMatch;
   }
 
   // --- UPDATED: Extract code block with Monaco virtualization bypass ---
-      function extractCodeBlock(pre, selectors) {
+  function extractCodeBlock(pre, selectors) {
     let lang = '';
     const codeEl = pre.querySelector('code');
     if (codeEl) {
@@ -252,7 +258,7 @@
                 return { lang: lang, code: modelText.replace(/\s+$/, ''), gutterStripped: 0, usedBody: true };
               }
             }
-          } catch (e) {}
+          } catch (e) { }
         }
       }
     }
@@ -263,9 +269,18 @@
     let raw = '';
     const viewLines = source.querySelector('.view-lines') || source.querySelector('[class*="view-lines"]');
     if (viewLines) {
-      const lineEls = viewLines.querySelectorAll('.view-line');
+      let lineEls = Array.from(viewLines.querySelectorAll('.view-line'));
       if (lineEls.length > 0) {
-        raw = Array.from(lineEls).map(line => (line.textContent || '').replace(/\u00a0/g, ' ')).join('\n');
+        // BULLETPROOF SORT: Monaco recycles DOM nodes. We MUST sort by visual position.
+        lineEls.sort((a, b) => {
+          let topA = parseFloat(a.style.top);
+          let topB = parseFloat(b.style.top);
+          // Fallback to bounding rect if inline style is missing/NaN
+          if (isNaN(topA)) topA = a.getBoundingClientRect().top;
+          if (isNaN(topB)) topB = b.getBoundingClientRect().top;
+          return topA - topB;
+        });
+        raw = lineEls.map(line => (line.textContent || '').replace(/\u00a0/g, ' ')).join('\n');
       }
     }
     if (!raw) raw = source.innerText || source.textContent || '';
@@ -297,14 +312,20 @@
       const cls = typeof el.className === 'string' ? el.className : '';
       if (NOISE_CLASS.test(cls)) return;
 
-        if (el.tagName === 'PRE') {
-            const block = extractCodeBlock(el, selectors);
-            // Ensure we have clean newlines
-            const cleanCode = block.code.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n');
-            out += '\n\n```' + (block.lang || '') + '\n' + cleanCode + '\n```\n\n';
-            return;
-        }
+      if (el.tagName === 'PRE') {
+        const block = extractCodeBlock(el, selectors);
+        // Ensure we have clean newlines
+        const cleanCode = block.code.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n');
+        out += '\n\n```' + (block.lang || '') + '\n' + cleanCode + '\n```\n\n';
+        return;
+      }
       if (el.tagName === 'BR') { out += '\n'; return; }
+
+      // Preserve inline code backticks (e.g., `catsay`)
+      if (el.tagName === 'CODE' && !el.closest('pre')) {
+        out += '`' + (el.textContent || '') + '`';
+        return;
+      }
 
       const isBlock = /^(DIV|P|SECTION|ARTICLE|LI|UL|OL|TABLE|TR|TD|TH|BLOCKQUOTE|H[1-6])$/.test(el.tagName);
       const heading = el.tagName.match(/^H([1-6])$/);
@@ -332,7 +353,7 @@
   function setNativeValue(el, value) {
     const proto =
       el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype :
-      el instanceof HTMLInputElement ? HTMLInputElement.prototype : null;
+        el instanceof HTMLInputElement ? HTMLInputElement.prototype : null;
     if (proto) {
       const desc = Object.getOwnPropertyDescriptor(proto, 'value');
       if (desc && desc.set) { desc.set.call(el, value); return true; }
@@ -402,11 +423,11 @@
   }
 
   globalThis.CockpitDOM = {
-  SKIP_TAGS, NOISE_CLASS,
-  isVisible, queryAll, firstVisible, anyVisible, collectVisible, outermost,
-  stripGutterNumbers, findCodeBody, extractCodeBlock, toMarkdown,
-  extractRawMarkdown, // <-- ADD THIS LINE
-  setNativeValue, typeInto, pressEnter, isDisabled, scoreSendButton,
-  describeTree
+    SKIP_TAGS, NOISE_CLASS,
+    isVisible, queryAll, firstVisible, anyVisible, collectVisible, outermost,
+    stripGutterNumbers, findCodeBody, extractCodeBlock, toMarkdown,
+    extractRawMarkdown, // <-- ADD THIS LINE
+    setNativeValue, typeInto, pressEnter, isDisabled, scoreSendButton,
+    describeTree
   };
 })();

@@ -1,11 +1,23 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Prometheus</title>
-  <link rel="stylesheet" href="css/style.css">
-  <script type="module" src="js/main.js" defer></script>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Prometheus</title>
+    
+    <!-- ESM Import Map for bundler-free production libraries -->
+    <script type="importmap">
+    {
+        "imports": {
+            "nanostores": "https://esm.sh/nanostores@0.10.3",
+            "idb-keyval": "https://esm.sh/idb-keyval@6.2.1",
+            "marked": "https://esm.sh/marked@12.0.2"
+        }
+    }
+    </script>
+
+    <link rel="stylesheet" href="css/style.css">
+    <script type="module" src="js/main.js" defer></script>
 </head>
 <body>
   <header>
