@@ -19,14 +19,32 @@ let requestSeq = 0;
 const sessionStates = new Map();   // tabId -> { tabId, tabUrl, provider, state, reason, phase, at }
 const pendingRequests = new Map(); // requestId -> { tabId, sentAt }
 
-try {
-  chrome.storage.session.get(['selectedTabId'], (r) => {
-    if (r && typeof r.selectedTabId === 'number') selectedTabId = r.selectedTabId;
-  });
-} catch (e) { /* storage unavailable */ }
+// Dock state (declared before the restore below, which fills it in).
+let dockWindowId = null;
+let dockTabId = null;
+let dockProvider = null;
+let dockProject = '';
+let dockStatus = { stage: 'none', detail: '' };
+let dockBusy = null;
+let dockWanted = null;
+
+// Everything that must survive a service-worker restart. Handlers await this first.
+const stateReady = (async () => {
+  try {
+    const r = await chrome.storage.session.get([
+      'selectedTabId', 'dockWindowId', 'dockTabId', 'dockProvider', 'dockProject', 'dockStage', 'dockDetail'
+    ]);
+    if (typeof r.selectedTabId === 'number') selectedTabId = r.selectedTabId;
+    if (typeof r.dockWindowId === 'number') dockWindowId = r.dockWindowId;
+    if (typeof r.dockTabId === 'number') dockTabId = r.dockTabId;
+    if (typeof r.dockProvider === 'string') dockProvider = r.dockProvider;
+    if (typeof r.dockProject === 'string') dockProject = r.dockProject;
+    if (typeof r.dockStage === 'string') dockStatus = { stage: r.dockStage, detail: r.dockDetail || '' };
+  } catch (e) { /* storage unavailable */ }
+})();
 
 function persistSelection() {
-  try { chrome.storage.session.set({ selectedTabId: selectedTabId }); } catch (e) {}
+  try { chrome.storage.session.set({ selectedTabId: selectedTabId }); } catch (e) { }
 }
 
 function hostOf(u) { try { return new URL(u).hostname; } catch (e) { return ''; } }
@@ -90,7 +108,7 @@ async function describeTabs() {
       } catch (e) { return '/'; }
     })();
     const shortUrl = urlPath + (urlPath.length === 30 ? '…' : '');
-    
+
     return {
       tabId: t.id,
       url: t.url,
@@ -101,7 +119,8 @@ async function describeTabs() {
       phase: st ? st.phase : '',
       lastAccessed: t.lastAccessed || 0,
       selected: t.id === selectedTabId,
-      displayLabel: (t.title || 'Chat').slice(0, 30) + stateLabel + ' (' + shortUrl + ')'
+      isDock: t.id === dockTabId,
+      displayLabel: (t.id === dockTabId ? 'DOCK · ' : '') + (t.title || 'Chat').slice(0, 30) + stateLabel + ' (' + shortUrl + ')'
     };
   });
 }
@@ -125,15 +144,172 @@ async function resolveTarget() {
   return { ok: true, tab: fallback, explicit: false };
 }
 
+// ================= DOCK: one dedicated, visible AI window =================
+// ensureDock() is single-flight (one window, ever) and idempotent: it never navigates a dock
+// tab that is already on the right provider. Only explicit requests from Forge reach it.
+// Project selection runs inside the dock page (dock-manager.js) and reports via DOCK_PROGRESS.
+// The dock becomes the send/receive target only when it reports 'ready'.
+
+function dockSnapshot() {
+  return {
+    stage: dockStatus.stage, detail: dockStatus.detail,
+    provider: dockProvider, project: dockProject,
+    tabId: dockTabId, windowId: dockWindowId
+  };
+}
+
+function persistDock() {
+  try {
+    chrome.storage.session.set({
+      dockWindowId, dockTabId, dockProvider, dockProject,
+      dockStage: dockStatus.stage, dockDetail: dockStatus.detail
+    });
+  } catch (e) { }
+}
+
+function setDockStatus(stage, detail) {
+  dockStatus = { stage: stage, detail: detail || '' };
+  persistDock();
+  broadcastToCockpits(Object.assign({ action: 'DOCK_STATE' }, dockSnapshot()));
+}
+
+async function reconcileDock() {
+  await stateReady;
+  if (dockTabId == null) return;
+  try { await chrome.tabs.get(dockTabId); }
+  catch (e) {
+    dockTabId = null; dockWindowId = null;
+    dockStatus = { stage: 'none', detail: 'Dock window is gone' };
+    persistDock();
+  }
+}
+
+async function doEnsureDock(w) {
+  const adapter = ADAPTERS.find(a => a.id === w.provider);
+  if (!adapter || !adapter.dock || !adapter.dock.homeUrl) {
+    setDockStatus('failed', 'Dock is not supported for "' + w.provider + '".');
+    return { ok: false, error: 'Dock is not supported for provider: ' + w.provider };
+  }
+  const project = String(w.projectName || '').trim();
+
+  let tab = null;
+  if (dockTabId != null) {
+    try { tab = await chrome.tabs.get(dockTabId); } catch (e) { tab = null; }
+  }
+
+  // --- no dock yet: open one. dock-manager.js takes over via DOCK_HELLO once the page loads ---
+  if (!tab) {
+    dockProvider = w.provider;
+    dockProject = project;
+    setDockStatus('opening', 'Opening ' + adapter.name + ' window');
+    const dw = adapter.dock.window || {};
+    const win = await chrome.windows.create({
+      url: adapter.dock.homeUrl, type: 'popup',
+      width: dw.width || 520, height: dw.height || 780, left: 60, top: 60, focused: false
+    });
+    dockWindowId = win.id;
+    let t = win.tabs && win.tabs[0];
+    if (!t) { const ts = await chrome.tabs.query({ windowId: win.id }); t = ts[0]; }
+    dockTabId = t ? t.id : null;
+    persistDock();
+    if (dockTabId != null) {
+      try { await chrome.tabs.update(dockTabId, { autoDiscardable: false }); } catch (e) { }
+    }
+    setDockStatus('loading', 'Waiting for ' + adapter.name + ' to load');
+    return { ok: true, created: true };
+  }
+
+  // --- dock exists but on another provider: navigate it once ---
+  if (providerOf(tab.url) !== w.provider) {
+    dockProvider = w.provider;
+    dockProject = project;
+    setDockStatus('loading', 'Switching dock to ' + adapter.name);
+    await chrome.tabs.update(tab.id, { url: adapter.dock.homeUrl });
+    return { ok: true, navigated: true };
+  }
+
+  // --- dock exists on the right provider: never navigate; just ensure it's open ---
+  dockProvider = w.provider;
+  dockProject = project;
+  persistDock();
+
+  if (dockTabId != null) {
+    // Bring window to focus if requested
+    if (w.force) {
+      try { await chrome.windows.update(dockWindowId, { focused: true }); } catch (e) { }
+    }
+    setDockStatus('loaded', 'Dock window is open. Click "Sync Project" to load workspace.');
+    return { ok: true, reused: true };
+  }
+}
+
+function ensureDock(provider, projectName, force) {
+  dockWanted = { provider: provider, projectName: projectName, force: !!force };
+  if (dockBusy) return dockBusy;
+  dockBusy = (async () => {
+    let result = { ok: false, error: 'No dock request' };
+    try {
+      while (dockWanted) {
+        const w = dockWanted;
+        dockWanted = null;
+        result = await doEnsureDock(w);
+      }
+    } catch (e) {
+      dockWanted = null;
+      setDockStatus('failed', e.message);
+      result = { ok: false, error: e.message };
+    } finally {
+      dockBusy = null;
+    }
+    return result;
+  })();
+  return dockBusy;
+}
+
+// --- ANTI-THROTTLING: KEEP-ALIVE PING (guarded) ---
+// Never let a missing API/permission kill service-worker initialization.
+function ensureKeepAliveAlarm() {
+  if (!chrome.alarms) return;
+  try {
+    chrome.alarms.create('prometheus-keepalive', { periodInMinutes: 0.5 });
+  } catch (e) {
+    console.warn('[Prometheus] keep-alive alarm unavailable:', e.message);
+  }
+}
+ensureKeepAliveAlarm();
+
+if (chrome.alarms) {
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name !== 'prometheus-keepalive') return;
+
+    // Use the adapter registry, not hardcoded URL patterns.
+    // This also respects which tabs this profile can actually see.
+    chrome.tabs.query({}, (tabs) => {
+      for (const t of tabs) {
+        if (t.id == null || !isAiTab(t)) continue;
+        try {
+          const p = chrome.tabs.sendMessage(t.id, { action: 'WAKE_UP' });
+          if (p && typeof p.catch === 'function') p.catch(() => { });
+        } catch (e) {
+          // Tab may be closed, suspended, or have no content script yet.
+        }
+      }
+    });
+  });
+}
+// ------------------------------------------
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
+      await stateReady;
       // ---- discovery ----
       if (msg.action === 'PING' || msg.action === 'LIST_AI_TABS') {
+        await reconcileDock();
         const tabs = await describeTabs();
         sendResponse({
           ok: true,
           aiTabs: tabs.length,
+          dock: dockSnapshot(),
           tabs: tabs,
           selectedTabId: selectedTabId,
           urls: tabs.map(t => t.url) // legacy shape
@@ -150,7 +326,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         selectedTabId = id;
         persistSelection();
+
         const tabs = await describeTabs();
+
         broadcastToCockpits({ action: 'TARGET_CHANGED', selectedTabId: id, tabs: tabs });
         sendResponse({ ok: true, selectedTabId: id, tabs: tabs });
         return;
@@ -178,7 +356,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           try {
             await chrome.tabs.update(tab.id, { active: true });
             await chrome.windows.update(tab.windowId, { focused: true });
-          } catch (e) {}
+          } catch (e) { }
         }
 
         const requestId = msg.requestId || ('req_' + Date.now() + '_' + (++requestSeq));
@@ -194,7 +372,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         });
 
         if (res && res.ok === false &&
-            /Receiving end does not exist|message port closed/i.test(res.error || '')) {
+          /Receiving end does not exist|message port closed/i.test(res.error || '')) {
           sessionStates.set(tab.id, Object.assign({}, st || {}, {
             tabId: tab.id, tabUrl: tab.url, state: 'unavailable',
             reason: 'Content script not attached', phase: 'failed', at: Date.now()
@@ -207,8 +385,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
 
-        sendResponse(Object.assign({ tabUrl: tab.url, tabId: tab.id, requestId: requestId,
-                                     explicitTarget: target.explicit }, res || {}));
+        sendResponse(Object.assign({
+          tabUrl: tab.url, tabId: tab.id, requestId: requestId,
+          explicitTarget: target.explicit
+        }, res || {}));
         return;
       }
 
@@ -263,6 +443,67 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
 
+      if (msg.action === 'DOCK_ENSURE' || msg.action === 'DOCK_ENSURE_AND_SYNC') {
+        const provider = msg.provider || dockProvider || 'qwen';
+        const projectName = msg.projectName || '';
+        const res = await ensureDock(provider, projectName, msg.force);
+        
+        // If ensureDock succeeded and this is a sync request, trigger the setup in the dock tab
+        if (res && res.ok && msg.action === 'DOCK_ENSURE_AND_SYNC' && dockTabId != null && projectName) {
+            dockProject = projectName;
+            persistDock();
+            setDockStatus('syncing', 'Syncing project "' + projectName + '"...');
+            // Send setup command to the dock tab
+            const setupRes = await send(dockTabId, { action: 'DOCK_SETUP', project: projectName });
+            if (!setupRes || setupRes.ok === false) {
+                setDockStatus('loading', 'Reloading dock page to attach content script');
+                await chrome.tabs.reload(dockTabId);
+            }
+        }
+        
+        sendResponse({ ok: !!(res && res.ok), error: res && res.error, dock: dockSnapshot() });
+        return;
+      }
+
+      if (msg.action === 'DOCK_SYNC_PROJECT') {
+        if (dockTabId == null) {
+          sendResponse({ ok: false, error: 'Dock window is not open. Click 🪟 Dock first.' });
+          return;
+        }
+        const project = msg.projectName || dockProject || '';
+        dockProject = project;
+        persistDock();
+        setDockStatus('syncing', 'Syncing project "' + project + '"...');
+        const res = await send(dockTabId, { action: 'DOCK_SETUP', project: project });
+        sendResponse({ ok: !!(res && res.ok), error: res && res.error });
+        return;
+      }
+
+      // The dock page announces itself on every load. Only the tab we opened counts as the dock.
+      if (msg.action === 'DOCK_HELLO') {
+        if (dockBusy) { try { await dockBusy; } catch (e) { } }
+        const isDock = !!(sender.tab && sender.tab.id === dockTabId);
+        sendResponse({ ok: true, isDock: isDock, project: isDock ? dockProject : '' });
+        if (isDock) setDockStatus('loading', 'Dock page loaded');
+        return;
+      }
+
+      // Progress from dock-manager.js inside the dock tab.
+      if (msg.action === 'DOCK_PROGRESS') {
+        if (!sender.tab || sender.tab.id !== dockTabId) {
+          sendResponse({ ok: false, error: 'not the dock tab' });
+          return;
+        }
+        setDockStatus(String(msg.stage || 'loading'), String(msg.detail || ''));
+        if (msg.stage === 'ready') {
+          selectedTabId = dockTabId;
+          persistSelection();
+          const tabs = await describeTabs();
+          broadcastToCockpits({ action: 'TARGET_CHANGED', selectedTabId: selectedTabId, tabs: tabs });
+        }
+        sendResponse({ ok: true });
+        return;
+      }
       if (msg.action === 'GET_SESSION_STATES') {
         sendResponse({ ok: true, states: Array.from(sessionStates.values()), selectedTabId: selectedTabId });
         return;
@@ -294,10 +535,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
-chrome.tabs.onRemoved.addListener((tabId) => {
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  await stateReady;
   sessionStates.delete(tabId);
   for (const [rid, rec] of pendingRequests) if (rec.tabId === tabId) pendingRequests.delete(rid);
   if (selectedTabId === tabId) { selectedTabId = null; persistSelection(); }
+  if (tabId === dockTabId) {
+    dockTabId = null; dockWindowId = null;
+    setDockStatus('none', 'Dock window was closed');
+  }
 });
 
 // A navigation invalidates any capture in flight.

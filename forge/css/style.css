@@ -91,3 +91,43 @@ input[type="text"], input[type="password"] {
 }
 input[type="text"]:focus, input[type="password"]:focus { outline: none; border-color: #3b82f6; }
 #bridgeUrl, #bridgeToken { width: 100%; }
+
+
+/* Live Terminal */
+#liveTerminal {
+  animation: terminalFadeIn 0.2s ease;
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.5);
+}
+@keyframes terminalFadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+#terminalOutput {
+    background: #050505;
+    color: #4ade80;
+    padding: 12px;
+    margin: 0;
+    max-height: 300px;
+    overflow-y: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-all;
+    min-height: 60px; /* Prevents tiny dark sliver when empty */
+}
+#terminalOutput .stderr {
+  color: #f87171;
+}
+#terminalOutput .stdout {
+  color: #4ade80;
+}
+#terminalCommand {
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  color: #4ade80;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 85%; /* Prevents overlap with close button */
+}

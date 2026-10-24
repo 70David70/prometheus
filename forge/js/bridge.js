@@ -12,57 +12,124 @@ export const bridgeSettings = { url: "http://127.0.0.1:4321", token: "" };
 let bridgeConnected = false;
 let eventSource = null;
 
+// ---------- Live Terminal ----------
+let activeJobId = null;
+
+export function showTerminal(jobId, command) {
+    activeJobId = jobId;
+    const panel = $("liveTerminal");
+    const cmdEl = $("terminalCommand");
+    const outEl = $("terminalOutput");
+    if (!panel || !cmdEl || !outEl) return;
+
+    cmdEl.textContent = "$ " + command;
+    outEl.textContent = "";
+    panel.style.display = "block";
+}
+
+export function appendToTerminal(jobId, stream, chunk) {
+    if (jobId !== activeJobId) return;
+    const outEl = $("terminalOutput");
+    if (!outEl) return;
+
+    const span = document.createElement("span");
+    span.className = stream; // 'stdout' or 'stderr'
+    span.textContent = chunk;
+    outEl.appendChild(span);
+
+    // Auto-scroll to bottom
+    outEl.scrollTop = outEl.scrollHeight;
+}
+
+export function finalizeTerminal(jobId, code) {
+    if (jobId !== activeJobId) return;
+    const outEl = $("terminalOutput");
+    if (!outEl) return;
+
+    const exitLine = document.createElement("span");
+    exitLine.style.color = code === 0 ? "#4ade80" : "#f87171";
+    exitLine.textContent = "\n\n[Process exited with code " + code + "]";
+    outEl.appendChild(exitLine);
+    outEl.scrollTop = outEl.scrollHeight;
+
+    // Keep terminal visible until the next command runs or user closes it
+    // (Removed auto-hide timeout)
+}
+
+export function hideTerminal() {
+    const panel = $("liveTerminal");
+    if (panel) panel.style.display = "none";
+    activeJobId = null;
+}
+
+let sseKey = '';
+
 export function connectBridgeEvents() {
-  if (eventSource) {
-    eventSource.close();
-    eventSource = null;
-  }
+    if (!bridgeSettings.url || !bridgeSettings.token) return;
 
-  if (!bridgeSettings.url || !bridgeSettings.token) return;
+    // Keep the live stream when nothing changed.
+    const key = bridgeSettings.url + '|' + bridgeSettings.token;
+    if (eventSource && sseKey === key && eventSource.readyState !== EventSource.CLOSED) return;
 
-  const url = `${bridgeSettings.url}/events?token=${encodeURIComponent(bridgeSettings.token)}`;
-  eventSource = new EventSource(url);
+    if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+    }
+    sseKey = key;
 
-  eventSource.addEventListener('connected', () => {
-    console.log('[Prometheus SSE] Connected to bridge push spine');
-  });
+    const url = `${bridgeSettings.url}/events?token=${encodeURIComponent(bridgeSettings.token)}`;
+    eventSource = new EventSource(url);
 
-  // Catch-all for un-named events
-  eventSource.onmessage = (e) => {
-    console.log('[Prometheus SSE] Message:', e.data);
-  };
+    eventSource.addEventListener('connected', () => {
+        console.log('[Prometheus SSE] Connected to bridge push spine');
+    });
 
-  // TEST: Listen for the test ping we added to /info
-  eventSource.addEventListener('test_ping', (e) => {
-    console.log('[Prometheus SSE] 🎉 Received push from bridge:', JSON.parse(e.data));
-  });
+    eventSource.onmessage = (e) => {
+        console.log('[Prometheus SSE] Message:', e.data);
+    };
 
-  // Future events (heartbeat, gateway, live output) will be added here:
-  // eventSource.addEventListener('heartbeat_tick', (e) => { ... });
+    eventSource.addEventListener('test_ping', (e) => {
+        console.log('[Prometheus SSE] 🎉 Received push from bridge:', JSON.parse(e.data));
+    });
 
-  eventSource.onerror = () => {
-    // EventSource auto-reconnects by default, we just log it
-    console.warn('[Prometheus SSE] Connection dropped. Auto-reconnecting...');
-  };
+    // --- LIVE COMMAND STREAMING ---
+    eventSource.addEventListener('command_output', (e) => {
+        try {
+            const data = JSON.parse(e.data);
+            appendToTerminal(data.jobId, data.stream, data.chunk);
+        } catch (err) { /* ignore parse errors */ }
+    });
+
+    eventSource.addEventListener('command_complete', (e) => {
+        try {
+            const data = JSON.parse(e.data);
+            finalizeTerminal(data.jobId, data.code);
+        } catch (err) { /* ignore parse errors */ }
+    });
+    // --------------------------------
+
+    eventSource.onerror = () => {
+        console.warn('[Prometheus SSE] Connection dropped. Auto-reconnecting...');
+    };
 }
 
 export function loadSettings() {
-  try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
-    if (raw) Object.assign(bridgeSettings, JSON.parse(raw));
-  } catch (e) {}
-  if ($("bridgeUrl")) $("bridgeUrl").value = bridgeSettings.url;
-  if ($("bridgeToken")) $("bridgeToken").value = bridgeSettings.token;
+    try {
+        const raw = localStorage.getItem(SETTINGS_KEY);
+        if (raw) Object.assign(bridgeSettings, JSON.parse(raw));
+    } catch (e) { }
+    if ($("bridgeUrl")) $("bridgeUrl").value = bridgeSettings.url;
+    if ($("bridgeToken")) $("bridgeToken").value = bridgeSettings.token;
 }
 
 export function saveSettings() {
-  bridgeSettings.url = ($("bridgeUrl").value || "http://127.0.0.1:4321").trim().replace(/\/+$/, "");
-  bridgeSettings.token = ($("bridgeToken").value || "").trim();
-  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(bridgeSettings)); } catch (e) {}
+    bridgeSettings.url = ($("bridgeUrl").value || "http://127.0.0.1:4321").trim().replace(/\/+$/, "");
+    bridgeSettings.token = ($("bridgeToken").value || "").trim();
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(bridgeSettings)); } catch (e) { }
 }
 
 export function bridgeHeaders() {
-  return { "Content-Type": "application/json", "X-Bridge-Token": bridgeSettings.token };
+    return { "Content-Type": "application/json", "X-Bridge-Token": bridgeSettings.token };
 }
 
 export async function checkBridgeConnection(quiet) {
@@ -123,7 +190,7 @@ export async function checkBridgeConnection(quiet) {
 
         bridgeConnected = true;
         document.body.style.borderTop = "3px solid #166534";
-        
+
         // Establish the persistent SSE push channel
         connectBridgeEvents();
 
@@ -136,10 +203,10 @@ export async function checkBridgeConnection(quiet) {
         if (!quiet) toast("Bridge authenticated successfully");
         return true;
 
-        } catch (e) {
+    } catch (e) {
         bridgeConnected = false;
         document.body.style.borderTop = "3px solid #7f1d1d";
-        
+
         if (eventSource) {
             eventSource.close();
             eventSource = null;
@@ -159,143 +226,147 @@ export async function checkBridgeConnection(quiet) {
 }
 
 export async function executeCommand(command) {
-  saveSettings();
+    saveSettings();
 
-  if (!(await checkBridgeConnection(true))) {
-    alert("Bridge is offline or the token is missing.\n\nStart it:\n  systemctl --user start qwen-bridge\nThen click Test Bridge.");
-    return;
-  }
-
-  const cwd = ($("projectPath").value || "").trim();
-  toast("Running: " + command);
-
-  try {
-    const res = await fetch(bridgeSettings.url + "/run", {
-      method: "POST",
-      headers: bridgeHeaders(),
-      body: JSON.stringify({ command: command, cwd: cwd })
-    });
-    const data = await res.json();
-
-    if (res.status === 401) {
-      alert("Bridge rejected the token.\n\nGet it with:\ncat ~/.config/qwen-cockpit/bridge-token");
-      return;
+    if (!(await checkBridgeConnection(true))) {
+        alert("Bridge is offline or the token is missing.\n\nStart it:\n  systemctl --user start qwen-bridge\nThen click Test Bridge.");
+        return;
     }
 
-    if (res.status === 403) {
-      $("reportOutput").value = "COMMAND: " + command + "\nBLOCKED BY BRIDGE: " + (data.error || "not whitelisted");
-      const r = document.querySelector('input[name="stepStatus"][value="failed"]');
-      if (r) r.checked = true;
-      toast("Blocked: " + (data.error || "not whitelisted"));
-      return;
+    const cwd = ($("projectPath").value || "").trim();
+    const jobId = 'job_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+
+    // Show the live terminal
+    showTerminal(jobId, command);
+    toast("Running: " + command);
+
+    try {
+        const res = await fetch(bridgeSettings.url + "/run", {
+            method: "POST",
+            headers: bridgeHeaders(),
+            body: JSON.stringify({ command: command, cwd: cwd, jobId: jobId })
+        });
+        const data = await res.json();
+
+        if (res.status === 401) {
+            alert("Bridge rejected the token.\n\nGet it with:\ncat ~/.config/qwen-cockpit/bridge-token");
+            return;
+        }
+
+        if (res.status === 403) {
+            $("reportOutput").value = "COMMAND: " + command + "\nBLOCKED BY BRIDGE: " + (data.error || "not whitelisted");
+            const r = document.querySelector('input[name="stepStatus"][value="failed"]');
+            if (r) r.checked = true;
+            toast("Blocked: " + (data.error || "not whitelisted"));
+            return;
+        }
+
+        if (res.status === 400) {
+            $("reportOutput").value = "COMMAND: " + command + "\nBRIDGE ERROR: " + (data.error || "bad request");
+            const r2 = document.querySelector('input[name="stepStatus"][value="failed"]');
+            if (r2) r2.checked = true;
+            toast("Bridge error: " + (data.error || ""));
+            return;
+        }
+
+        const report =
+            "COMMAND: " + command +
+            "\nWORKING DIR: " + (data.cwd || cwd || "(bridge default)") +
+            "\nEXIT CODE: " + data.code +
+            "\n\nSTDOUT:\n" + (data.stdout || "(empty)") +
+            "\n\nSTDERR:\n" + (data.stderr || "(empty)");
+
+        $("reportOutput").value = report;
+
+        const isSuccess = data.code === 0;
+        const radio = document.querySelector('input[name="stepStatus"][value="' + (isSuccess ? "success" : "failed") + '"]');
+        if (radio) radio.checked = true;
+
+        toast(isSuccess ? "Command succeeded!" : "Command failed (exit " + data.code + ")");
+        $("reportOutput").scrollIntoView({ behavior: "smooth", block: "center" });
+
+        window.CockpitAPI.emit('commandExecuted', { command: command, cwd: cwd, result: data });
+    } catch (err) {
+        alert("Bridge request failed: " + err.message);
     }
-
-    if (res.status === 400) {
-      $("reportOutput").value = "COMMAND: " + command + "\nBRIDGE ERROR: " + (data.error || "bad request");
-      const r2 = document.querySelector('input[name="stepStatus"][value="failed"]');
-      if (r2) r2.checked = true;
-      toast("Bridge error: " + (data.error || ""));
-      return;
-    }
-
-    const report =
-      "COMMAND: " + command +
-      "\nWORKING DIR: " + (data.cwd || cwd || "(bridge default)") +
-      "\nEXIT CODE: " + data.code +
-      "\n\nSTDOUT:\n" + (data.stdout || "(empty)") +
-      "\n\nSTDERR:\n" + (data.stderr || "(empty)");
-
-    $("reportOutput").value = report;
-
-    const isSuccess = data.code === 0;
-    const radio = document.querySelector('input[name="stepStatus"][value="' + (isSuccess ? "success" : "failed") + '"]');
-    if (radio) radio.checked = true;
-
-    toast(isSuccess ? "Command succeeded!" : "Command failed (exit " + data.code + ")");
-    $("reportOutput").scrollIntoView({ behavior: "smooth", block: "center" });
-
-    window.CockpitAPI.emit('commandExecuted', { command: command, cwd: cwd, result: data });
-  } catch (err) {
-    alert("Bridge request failed: " + err.message);
-  }
 }
 
 export async function findProjectPath(dirNameGuess) {
-  saveSettings();
+    saveSettings();
 
-  if (!(await checkBridgeConnection(true))) {
-    alert("Bridge is offline. Start it first, then click Test Bridge.");
-    return;
-  }
-
-  const guess = dirNameGuess || "";
-  const name = prompt("Search your home folder for a directory named:", guess);
-  if (!name || !name.trim()) return;
-
-  toast("Searching for " + name.trim() + " ...");
-
-  try {
-    const res = await fetch(
-      bridgeSettings.url + "/find?name=" + encodeURIComponent(name.trim()),
-      { headers: bridgeHeaders() }
-    );
-    const data = await res.json().catch(() => ({}));
-
-if (res.status === 401) {
-    throw new Error(
-        "Bridge rejected the token. Update Bridge token and click Test Bridge."
-    );
-}
-
-if (!res.ok) {
-    throw new Error(
-        data.error || `Folder search failed (HTTP ${res.status}).`
-    );
-}
-
-const matches = Array.isArray(data.matches) ? data.matches : [];
-
-if (!matches.length) {
-    toast(
-        `No directory named "${name.trim()}" was found under ` +
-        `${data.searchedRoot || "your home folder"}. ` +
-        "Find searches by folder name, not by full path."
-    );
-    return;
-}
-
-    if (matches.length === 1) {
-      $("projectPath").value = matches[0];
-      scheduleSave();
-      toast("Project path set");
-      return;
+    if (!(await checkBridgeConnection(true))) {
+        alert("Bridge is offline. Start it first, then click Test Bridge.");
+        return;
     }
 
-    const list = matches.map(function (m, i) { return (i + 1) + ". " + m; }).join("\n");
-    const choice = prompt("Multiple matches. Type a number:\n\n" + list, "1");
-    const idx = parseInt(choice, 10) - 1;
+    const guess = dirNameGuess || "";
+    const name = prompt("Search your home folder for a directory named:", guess);
+    if (!name || !name.trim()) return;
 
-    if (matches[idx]) {
-      $("projectPath").value = matches[idx];
-      scheduleSave();
-      toast("Project path set");
+    toast("Searching for " + name.trim() + " ...");
+
+    try {
+        const res = await fetch(
+            bridgeSettings.url + "/find?name=" + encodeURIComponent(name.trim()),
+            { headers: bridgeHeaders() }
+        );
+        const data = await res.json().catch(() => ({}));
+
+        if (res.status === 401) {
+            throw new Error(
+                "Bridge rejected the token. Update Bridge token and click Test Bridge."
+            );
+        }
+
+        if (!res.ok) {
+            throw new Error(
+                data.error || `Folder search failed (HTTP ${res.status}).`
+            );
+        }
+
+        const matches = Array.isArray(data.matches) ? data.matches : [];
+
+        if (!matches.length) {
+            toast(
+                `No directory named "${name.trim()}" was found under ` +
+                `${data.searchedRoot || "your home folder"}. ` +
+                "Find searches by folder name, not by full path."
+            );
+            return;
+        }
+
+        if (matches.length === 1) {
+            $("projectPath").value = matches[0];
+            scheduleSave();
+            toast("Project path set");
+            return;
+        }
+
+        const list = matches.map(function (m, i) { return (i + 1) + ". " + m; }).join("\n");
+        const choice = prompt("Multiple matches. Type a number:\n\n" + list, "1");
+        const idx = parseInt(choice, 10) - 1;
+
+        if (matches[idx]) {
+            $("projectPath").value = matches[idx];
+            scheduleSave();
+            toast("Project path set");
+        }
+    } catch (err) {
+        alert("Search failed: " + err.message);
     }
-  } catch (err) {
-    alert("Search failed: " + err.message);
-  }
 }
 
 export async function fetchFileContent(path, cwd) {
-  const res = await fetch(bridgeSettings.url + "/read", {
-    method: "POST",
-    headers: bridgeHeaders(),
-    body: JSON.stringify({ path: path, cwd: cwd })
-  });
-  const data = await res.json().catch(function () { return {}; });
-  if (!res.ok || data.error) {
-    return { path: path, ok: false, error: data.error || ("HTTP " + res.status) };
-  }
-  return { path: data.path || path, ok: true, content: data.content };
+    const res = await fetch(bridgeSettings.url + "/read", {
+        method: "POST",
+        headers: bridgeHeaders(),
+        body: JSON.stringify({ path: path, cwd: cwd })
+    });
+    const data = await res.json().catch(function () { return {}; });
+    if (!res.ok || data.error) {
+        return { path: path, ok: false, error: data.error || ("HTTP " + res.status) };
+    }
+    return { path: data.path || path, ok: true, content: data.content };
 }
 
 export async function loadRequestedFiles(paths) {
@@ -468,74 +539,74 @@ export async function loadRequestedFiles(paths) {
 }
 
 export async function loadProjectTree() {
-  if (!(await checkBridgeConnection(true))) {
-    $("treeStatus").textContent = "Bridge offline";
-    toast("Bridge offline — cannot load tree");
-    return;
-  }
-  const cwd = ($("projectPath").value || "").trim();
-  if (!cwd) {
-    $("treeStatus").textContent = "Set a project path first";
-    toast("Set a Project path first");
-    return;
-  }
-  $("treeStatus").textContent = "Loading...";
-  try {
-    const res = await fetch(
-      bridgeSettings.url + "/tree?cwd=" + encodeURIComponent(cwd) + "&depth=3",
-      { headers: bridgeHeaders() }
-    );
-    const data = await res.json().catch(function () { return {}; });
-    if (!res.ok || data.error) {
-      $("treeStatus").textContent = data.error || ("HTTP " + res.status);
-      toast("Tree failed: " + (data.error || res.status));
-      return;
+    if (!(await checkBridgeConnection(true))) {
+        $("treeStatus").textContent = "Bridge offline";
+        toast("Bridge offline — cannot load tree");
+        return;
     }
-    const tree = data.tree || "(empty)";
-const startMarker = "----- PROMETHEUS PROJECT TREE START -----";
-const endMarker = "----- PROMETHEUS PROJECT TREE END -----";
+    const cwd = ($("projectPath").value || "").trim();
+    if (!cwd) {
+        $("treeStatus").textContent = "Set a project path first";
+        toast("Set a Project path first");
+        return;
+    }
+    $("treeStatus").textContent = "Loading...";
+    try {
+        const res = await fetch(
+            bridgeSettings.url + "/tree?cwd=" + encodeURIComponent(cwd) + "&depth=3",
+            { headers: bridgeHeaders() }
+        );
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok || data.error) {
+            $("treeStatus").textContent = data.error || ("HTTP " + res.status);
+            toast("Tree failed: " + (data.error || res.status));
+            return;
+        }
+        const tree = data.tree || "(empty)";
+        const startMarker = "----- PROMETHEUS PROJECT TREE START -----";
+        const endMarker = "----- PROMETHEUS PROJECT TREE END -----";
 
-const generatedBlock = [
-    startMarker,
-    tree,
-    endMarker
-].join("\n");
+        const generatedBlock = [
+            startMarker,
+            tree,
+            endMarker
+        ].join("\n");
 
-const existing = $("manifest").value || "";
-const startIndex = existing.indexOf(startMarker);
-const endIndex = startIndex >= 0
-    ? existing.indexOf(endMarker, startIndex)
-    : -1;
+        const existing = $("manifest").value || "";
+        const startIndex = existing.indexOf(startMarker);
+        const endIndex = startIndex >= 0
+            ? existing.indexOf(endMarker, startIndex)
+            : -1;
 
-let nextManifest;
+        let nextManifest;
 
-if (startIndex >= 0 && endIndex >= 0) {
-    nextManifest =
-        existing.slice(0, startIndex) +
-        generatedBlock +
-        existing.slice(endIndex + endMarker.length);
-} else {
-    // Migrate an older auto-generated section that previously replaced the field.
-    const legacyMarker = "PROJECT TREE (auto-generated):";
-    const legacyIndex = existing.indexOf(legacyMarker);
+        if (startIndex >= 0 && endIndex >= 0) {
+            nextManifest =
+                existing.slice(0, startIndex) +
+                generatedBlock +
+                existing.slice(endIndex + endMarker.length);
+        } else {
+            // Migrate an older auto-generated section that previously replaced the field.
+            const legacyMarker = "PROJECT TREE (auto-generated):";
+            const legacyIndex = existing.indexOf(legacyMarker);
 
-    const userNotes = legacyIndex >= 0
-        ? existing.slice(0, legacyIndex).trimEnd()
-        : existing.trimEnd();
+            const userNotes = legacyIndex >= 0
+                ? existing.slice(0, legacyIndex).trimEnd()
+                : existing.trimEnd();
 
-    nextManifest = [
-        userNotes,
-        generatedBlock
-    ].filter(Boolean).join("\n\n");
-}
+            nextManifest = [
+                userNotes,
+                generatedBlock
+            ].filter(Boolean).join("\n\n");
+        }
 
-$("manifest").value = nextManifest;
-autoGrow($("manifest"));
-    $("treeStatus").textContent = "Loaded into FILE MANIFEST" + (data.truncated ? " (truncated)" : "");
-    scheduleSave();
-    toast("Project tree loaded into FILE MANIFEST");
-  } catch (err) {
-    $("treeStatus").textContent = "Error: " + err.message;
-    toast("Tree error: " + err.message);
-  }
+        $("manifest").value = nextManifest;
+        autoGrow($("manifest"));
+        $("treeStatus").textContent = "Loaded into FILE MANIFEST" + (data.truncated ? " (truncated)" : "");
+        scheduleSave();
+        toast("Project tree loaded into FILE MANIFEST");
+    } catch (err) {
+        $("treeStatus").textContent = "Error: " + err.message;
+        toast("Tree error: " + err.message);
+    }
 }

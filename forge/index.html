@@ -1,12 +1,13 @@
 <!doctype html>
 <html lang="en">
+
 <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Prometheus</title>
-    
-    <!-- ESM Import Map for bundler-free production libraries -->
-    <script type="importmap">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Prometheus</title>
+
+  <!-- ESM Import Map for bundler-free production libraries -->
+  <script type="importmap">
     {
         "imports": {
             "nanostores": "https://esm.sh/nanostores@0.10.3",
@@ -16,9 +17,10 @@
     }
     </script>
 
-    <link rel="stylesheet" href="css/style.css">
-    <script type="module" src="js/main.js" defer></script>
+  <link rel="stylesheet" href="css/style.css">
+  <script type="module" src="js/main.js" defer></script>
 </head>
+
 <body>
   <header>
     <h1>Prometheus</h1>
@@ -36,12 +38,14 @@
     </div>
   </header>
 
-  <details class="collapsible" style="max-width: 1600px; margin: 16px auto 0; border: 1px solid #243454; border-radius: 8px; background: #0e1730;">
+  <details class="collapsible"
+    style="max-width: 1600px; margin: 16px auto 0; border: 1px solid #243454; border-radius: 8px; background: #0e1730;">
     <summary>🧩 Plugins <span id="pluginCount" class="hint" style="margin-left: 8px;">(loading...)</span></summary>
     <div class="collapsible-content">
       <div id="pluginList" style="display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px;"></div>
       <label class="field-label">Plugin Console</label>
-      <pre id="pluginConsole" style="max-height: 200px; overflow: auto; background: #071021; padding: 8px; border-radius: 6px; font-size: 12px; color: #8fa7cf; white-space: pre-wrap;">Ready.</pre>
+      <pre id="pluginConsole"
+        style="max-height: 200px; overflow: auto; background: #071021; padding: 8px; border-radius: 6px; font-size: 12px; color: #8fa7cf; white-space: pre-wrap;">Ready.</pre>
     </div>
   </details>
   <main class="grid">
@@ -64,7 +68,8 @@
           <textarea id="manifest" placeholder="- scripts/player.gd — movement"></textarea>
 
           <label class="field-label" for="philosophy">IMPLEMENTATION PHILOSOPHY</label>
-          <textarea id="philosophy" placeholder="Why we chose this architecture, how to use the tool, design principles, lessons learned, what NOT to do..."></textarea>
+          <textarea id="philosophy"
+            placeholder="Why we chose this architecture, how to use the tool, design principles, lessons learned, what NOT to do..."></textarea>
         </div>
       </details>
 
@@ -83,7 +88,7 @@
           <label class="field-label" for="sessionLog">SESSION LOG</label>
           <textarea id="sessionLog" placeholder="History of steps taken in this loop..."></textarea>
 
-           <!-- errorLog is auto-filled by the report builder; hidden to reduce clutter -->
+          <!-- errorLog is auto-filled by the report builder; hidden to reduce clutter -->
           <input type="hidden" id="errorLog" value="" />
         </div>
       </details>
@@ -97,121 +102,152 @@
         <button id="buildBtn">Build prompt</button>
         <button id="copyPromptBtn">Copy prompt</button>
         <button id="sendToChatBtn" style="background: #1d4ed8; border-color: #3b82f6;">🚀 Send to Chat</button>
-                <button id="reloadContextBtn" style="background: #7c2d12; border-color: #9a3412;">🔄 Reload Context</button>
+        <button id="reloadContextBtn" style="background: #7c2d12; border-color: #9a3412;">🔄 Reload Context</button>
       </div>
 
       <div class="toolbar" style="margin-top: 10px; align-items: center;">
         <label class="field-label" for="targetTabSelect" style="margin: 0;">Target AI tab</label>
         <select id="targetTabSelect" style="min-width: 260px; max-width: 420px;"></select>
-        <button id="refreshTabsBtn" title="Re-scan open AI chat tabs">↻ Refresh</button>
-        <button id="probeTabBtn" title="Dump the target tab's DOM resolution to the console">🔍 Probe</button>
         <button id="cancelCaptureBtn" title="Abandon the in-flight response capture">✖ Cancel capture</button>
+        <button id="dockBtn" title="Open dock window and sync current workspace">🪟 Dock & Sync</button>
+        <span id="dockStatus" class="hint" style="margin: 0;">Dock: not open</span>
         <span id="sessionStatus" class="hint" style="margin: 0;">Session: unknown</span>
         <span id="transportStatus" class="hint" style="margin: 0;">Transport: checking…</span>
-        
-      <label class="field-label" for="promptOut" style="margin-top: 12px;">Generated Prompt</label>
-      <textarea id="promptOut" placeholder="Click Build prompt. Then copy or send to chat."></textarea>
 
-      <div style="margin-top: 16px; padding: 14px; border: 1px solid #28406b; border-radius: 8px; background: #0a1324;">
-        <h3 style="margin:0 0 10px; font-size:14px; color:#9fb4d8; text-transform:uppercase; letter-spacing:0.5px;">🔄 Loop Runner (Phase 8)</h3>
-        <div class="toolbar">
-          <button id="loopToggleBtn">Enable Auto-Loop</button>
-          <button id="loopStopBtn" style="display:none; background:#7f1d1d; border-color:#991b1b;">⏹ STOP</button>
-          <span id="loopStatus" class="hint" style="margin:0;">Loop: idle</span>
-        </div>
-        <div class="toolbar" style="margin-top:10px; font-size:13px; gap:14px;">
-          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" id="loopAutoParse" checked style="cursor:pointer;"> Auto-parse</label>
-          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" id="loopAutoExecute" checked style="cursor:pointer;"> Auto-execute</label>
-          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" id="loopRequireApproval" checked style="cursor:pointer;"> Require approval</label>
-          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" id="loopAutoReport" checked style="cursor:pointer;"> Auto-report</label>
-          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">Max retries: <input type="number" id="loopMaxRetries" value="2" min="0" max="10" style="width:55px; padding:3px 6px;"></label>
-        </div>
-        <div class="hint" style="margin-top:8px;">When armed, the loop auto-parses AI responses, executes actions, reports results, and retries on failure — stopping on DONE, NEED_INFO, repeated errors, or max retries.</div>
-      </div>
+        <label class="field-label" for="promptOut" style="margin-top: 12px;">Generated Prompt</label>
+        <textarea id="promptOut" placeholder="Click Build prompt. Then copy or send to chat."></textarea>
 
-      <details open class="collapsible" style="margin-top: 20px;">
-      <summary>3. AI Response & Action Dashboard</summary>
-        <div class="collapsible-content">
-          <label class="field-label" for="aiResponse">Paste AI answer here</label>
-          <textarea id="aiResponse" placeholder="Paste the full AI answer here."></textarea>
-          <div class="toolbar" style="margin-top: 10px;">
-            <button id="parseBtn">Parse response</button>
-            <button id="copyAiBtn">Copy AI answer</button>
+        <div
+          style="margin-top: 16px; padding: 14px; border: 1px solid #28406b; border-radius: 8px; background: #0a1324;">
+          <h3 style="margin:0 0 10px; font-size:14px; color:#9fb4d8; text-transform:uppercase; letter-spacing:0.5px;">🔄
+            Loop Runner (Phase 8)</h3>
+          <div class="toolbar">
+            <button id="loopToggleBtn">Enable Auto-Loop</button>
+            <button id="loopStopBtn" style="display:none; background:#7f1d1d; border-color:#991b1b;">⏹ STOP</button>
+            <span id="loopStatus" class="hint" style="margin:0;">Loop: idle</span>
           </div>
-
-                    <div style="margin-top: 14px; padding: 12px; border: 1px solid #28406b; border-radius: 8px; background: #0a1324;">
-            <h3 style="margin:0 0 10px; font-size:14px; color:#9fb4d8; text-transform:uppercase; letter-spacing:0.5px;">Execution Targets</h3>
-
-            <div class="field-label">Project path for commands (per workspace)</div>
-            <div class="toolbar">
-              <input id="projectPath" type="text" placeholder="/home/david/projects/my-game" style="flex:1; min-width:220px;" />
-              <button id="findPathBtn">Find by name</button>
-            </div>
-            <div class="hint">
-              Enter an absolute path directly, or use Find by name to search your
-              home folder for a directory matching its name. The folder for writing
-              files below must be the same directory. Empty = bridge's own folder.
-            </div>
-
-            <div class="toolbar" style="margin-top:10px;">
-              <button id="loadTreeBtn">🌲 Load Project Tree</button>
-              <span id="treeStatus" class="hint" style="margin:0;"></span>
-            </div>
-            <div class="hint">Loads the folder structure into FILE MANIFEST so the AI can see it and request specific files.</div>
-
-            <div class="field-label" style="margin-top:12px;">Folder for writing files (per workspace)</div>
-            <div class="toolbar">
-              <button id="selectDirBtn">Select Project Folder</button>
-              <span id="dirStatus" class="hint">No project folder linked.</span>
-            </div>
-            <div class="hint">These two should point at the SAME folder.</div>
-
-            <div class="field-label" style="margin-top:12px;">Bridge URL (global)</div>
-            <input id="bridgeUrl" type="text" value="http://127.0.0.1:4321" />
-
-            <div class="field-label" style="margin-top:12px;">Bridge token (global)</div>
-            <input id="bridgeToken" type="password" placeholder="cat ~/.config/qwen-cockpit/bridge-token" />
-
-            <div class="toolbar" style="margin-top:10px;">
-              <button id="testBridgeBtn">Test Bridge</button>
-              <span id="bridgeStatus" class="hint">Not tested.</span>
-            </div>
+          <div class="toolbar" style="margin-top:10px; font-size:13px; gap:14px;">
+            <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox"
+                id="loopAutoParse" checked style="cursor:pointer;"> Auto-parse</label>
+            <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox"
+                id="loopAutoExecute" checked style="cursor:pointer;"> Auto-execute</label>
+            <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox"
+                id="loopRequireApproval" checked style="cursor:pointer;"> Require approval</label>
+            <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox"
+                id="loopAutoReport" checked style="cursor:pointer;"> Auto-report</label>
+            <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">Max retries: <input type="number"
+                id="loopMaxRetries" value="2" min="0" max="10" style="width:55px; padding:3px 6px;"></label>
           </div>
-
-          <div class="toolbar" style="margin-top: 10px;">
-            <button id="writeAllFilesBtn">Write All Files to Disk</button>
-            <button id="applyAllPatchesBtn">Apply All Patches</button>
-          </div>
-
-          <div id="checklist"></div>
-        </div>
-      </details>
-
-      <details open class="collapsible" style="margin-top: 20px;">
-        <summary>4. Report Results (Next Loop)</summary>
-        <div class="collapsible-content">
-          <p class="hint" style="margin-bottom: 10px;">Execute the AI's step, then report what happened to continue the loop.</p>
-          <div class="toolbar" style="margin-bottom: 12px;">
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-              <input type="radio" name="stepStatus" value="success" checked style="cursor:pointer;"> Success
-            </label>
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-              <input type="radio" name="stepStatus" value="failed" style="cursor:pointer;"> Failed
-            </label>
-            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-              <input type="radio" name="stepStatus" value="partial" style="cursor:pointer;"> Partial
-            </label>
-          </div>
-          <label class="field-label" for="reportOutput">Terminal Output / Error / Notes</label>
-          <textarea id="reportOutput" placeholder="Paste output here, then click Build Report."></textarea>
-          <div class="toolbar" style="margin-top: 10px;">
-            <button id="buildReportBtn" style="background: #1d4ed8; border-color: #3b82f6;">Build & Load Report Prompt</button>
+          <div class="hint" style="margin-top:8px;">When armed, the loop auto-parses AI responses, executes actions,
+            reports results, and retries on failure — stopping on DONE, NEED_INFO, repeated errors, or max retries.
           </div>
         </div>
-      </details>
+
+        <details open class="collapsible" style="margin-top: 20px;">
+          <summary>3. AI Response & Action Dashboard</summary>
+          <div class="collapsible-content">
+            <label class="field-label" for="aiResponse">Paste AI answer here</label>
+            <textarea id="aiResponse" placeholder="Paste the full AI answer here."></textarea>
+            <div class="toolbar" style="margin-top: 10px;">
+              <button id="parseBtn">Parse response</button>
+              <button id="copyAiBtn">Copy AI answer</button>
+            </div>
+
+            <div
+              style="margin-top: 14px; padding: 12px; border: 1px solid #28406b; border-radius: 8px; background: #0a1324;">
+              <h3
+                style="margin:0 0 10px; font-size:14px; color:#9fb4d8; text-transform:uppercase; letter-spacing:0.5px;">
+                Execution Targets</h3>
+
+              <div class="field-label">Project path for commands (per workspace)</div>
+              <div class="toolbar">
+                <input id="projectPath" type="text" placeholder="/home/david/projects/my-game"
+                  style="flex:1; min-width:220px;" />
+                <button id="findPathBtn">Find by name</button>
+              </div>
+              <div class="hint">
+                Enter an absolute path directly, or use Find by name to search your
+                home folder for a directory matching its name. The folder for writing
+                files below must be the same directory. Empty = bridge's own folder.
+              </div>
+
+              <div class="toolbar" style="margin-top:10px;">
+                <button id="loadTreeBtn">🌲 Load Project Tree</button>
+                <span id="treeStatus" class="hint" style="margin:0;"></span>
+              </div>
+              <div class="hint">Loads the folder structure into FILE MANIFEST so the AI can see it and request specific
+                files.</div>
+
+              <div class="field-label" style="margin-top:12px;">Folder for writing files (per workspace)</div>
+              <div class="toolbar">
+                <button id="selectDirBtn">Select Project Folder</button>
+                <span id="dirStatus" class="hint">No project folder linked.</span>
+              </div>
+              <div class="hint">These two should point at the SAME folder.</div>
+
+              <div class="field-label" style="margin-top:12px;">Bridge URL (global)</div>
+              <input id="bridgeUrl" type="text" value="http://127.0.0.1:4321" />
+
+              <div class="field-label" style="margin-top:12px;">Bridge token (global)</div>
+              <input id="bridgeToken" type="password" placeholder="cat ~/.config/qwen-cockpit/bridge-token" />
+
+              <div class="toolbar" style="margin-top:10px;">
+                <button id="testBridgeBtn">Test Bridge</button>
+                <span id="bridgeStatus" class="hint">Not tested.</span>
+              </div>
+            </div>
+
+            <div class="toolbar" style="margin-top: 10px;">
+              <button id="writeAllFilesBtn">Write All Files to Disk</button>
+              <button id="applyAllPatchesBtn">Apply All Patches</button>
+            </div>
+
+            <div id="checklist"></div>
+          </div>
+        </details>
+
+        <details open class="collapsible" style="margin-top: 20px;">
+          <summary>4. Report Results (Next Loop)</summary>
+          <div class="collapsible-content">
+            <p class="hint" style="margin-bottom: 10px;">Execute the AI's step, then report what happened to continue
+              the loop.</p>
+            <div class="toolbar" style="margin-bottom: 12px;">
+              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                <input type="radio" name="stepStatus" value="success" checked style="cursor:pointer;"> Success
+              </label>
+              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                <input type="radio" name="stepStatus" value="failed" style="cursor:pointer;"> Failed
+              </label>
+              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                <input type="radio" name="stepStatus" value="partial" style="cursor:pointer;"> Partial
+              </label>
+            </div>
+            <!-- Live Terminal (appears during command execution) -->
+            <div id="liveTerminal"
+              style="display: none; margin-bottom: 12px; border: 1px solid #166534; border-radius: 8px; overflow: hidden;">
+              <div
+                style="display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: #0a1a0a; border-bottom: 1px solid #166534;">
+                <span id="terminalCommand"
+                  style="font-family: ui-monospace, monospace; font-size: 13px; color: #4ade80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"></span>
+                <button id="terminalCloseBtn"
+                  style="padding: 2px 10px; font-size: 12px; background: #1a2a1a; border-color: #166534;">✕</button>
+              </div>
+              <pre id="terminalOutput"
+                style="background: #0a0a0a; color: #4ade80; padding: 12px; margin: 0; max-height: 300px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-all;"></pre>
+            </div>
+
+            <label class="field-label" for="reportOutput">Terminal Output / Error / Notes</label>
+            <textarea id="reportOutput" placeholder="Paste output here, then click Build Report."></textarea>
+            <div class="toolbar" style="margin-top: 10px;">
+              <button id="buildReportBtn" style="background: #1d4ed8; border-color: #3b82f6;">Build & Load Report
+                Prompt</button>
+            </div>
+          </div>
+        </details>
     </section>
   </main>
 
   <div id="toast"></div>
 </body>
+
 </html>

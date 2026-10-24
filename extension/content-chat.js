@@ -13,6 +13,7 @@
   if (globalThis.__cockpitChatLoaded) return;
   globalThis.__cockpitChatLoaded = true;
 
+
   const D = globalThis.CockpitDOM;
   const adapters = globalThis.CockpitAdapters || [];
   const host = location.hostname;
@@ -145,6 +146,12 @@
   }
 
   function textOf(root) {
+    // FIX FOR BACKGROUND TABS: Qwen stops rendering DOM when hidden,
+    // but React state still updates via websocket. Read directly from Fiber if possible.
+    if (document.hidden && typeof D.extractRawMarkdown === 'function') {
+      const raw = D.extractRawMarkdown(root);
+      if (raw && raw.trim()) return raw;
+    }
     const c = contentOf(root);
     return c ? (c.innerText || '') : '';
   }
@@ -203,9 +210,10 @@
     if (fences % 2 !== 0) return false;
 
     // 2. Inline backticks must be balanced (e.g., `catsay` vs `catsay)
-    const totalBackticks = (text.match(/`/g) || []).length;
-    const inlineBackticks = totalBackticks - (fences * 3);
-    if (inlineBackticks % 2 !== 0) return false;
+    // Count inline backticks in PROSE only. Code inside fences legitimately contains
+    // lone backticks (regex literals, template strings).
+    const prose = text.replace(/```[\s\S]*?```/g, '');
+    if (((prose.match(/`/g) || []).length) % 2 !== 0) return false;
 
     // 3. Trailing Structural Headers (AI paused right after writing a header)
     const lines = text.trim().split('\n');
@@ -227,7 +235,13 @@
     // If the text doesn't contain these, the AI is still generating the middle sections.
     // This prevents the watcher from completing when the AI pauses between text paragraphs and code blocks.
     const upperText = text.toUpperCase();
-    const hasMachineBlock = upperText.includes('MACHINE BLOCK:') || upperText.includes('```JSON');
+    // A bare ```json fence is not enough (a package.json file block would satisfy it).
+    // Accept the header, or a last fence that is json and carries a "status" key.
+    const closeIdx = text.lastIndexOf('```');
+    const openIdx = closeIdx > 0 ? text.lastIndexOf('```', closeIdx - 1) : -1;
+    const lastBlock = openIdx >= 0 ? text.slice(openIdx, closeIdx + 3) : '';
+    const looksLikeMachineBlock = /^```json/i.test(lastBlock) && /"status"\s*:/.test(lastBlock);
+    const hasMachineBlock = upperText.includes('MACHINE BLOCK:') || looksLikeMachineBlock;
     const hasVerification = upperText.includes('VERIFICATION:');
 
     if (!hasMachineBlock && !hasVerification) return false;
@@ -263,6 +277,27 @@
 
     const roots = assistantRoots();
     const root = roots.length ? roots[roots.length - 1] : null;
+
+    // --- QWEN ERROR AUTO-RETRY ---
+    if (root) {
+      const errorHit = D.firstVisible(S.errorCard, root);
+      if (errorHit && errorHit.el) {
+        const retryHit = D.firstVisible(S.retryButton, errorHit.el);
+        if (retryHit && !D.isDisabled(retryHit.el)) {
+          log('Detected Qwen connection error. Auto-clicking Regenerate...');
+          retryHit.el.click();
+          // Reset baseline so we wait for the NEW response
+          pending.baselineText = '';
+          pending.startedAt = Date.now();
+          lastText = '';
+          lastChange = Date.now();
+          setPhase(Phase.AWAITING, 'Auto-retrying after Qwen error...');
+          return;
+        }
+      }
+    }
+    // -----------------------------
+
     const text = root ? textOf(root) : '';
     const elapsed = Date.now() - pending.startedAt;
     const sig = generationSignals();
@@ -562,6 +597,16 @@
 
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg) return;
+
+    if (msg.action === 'WAKE_UP') {
+      // This message receipt itself wakes the tab from suspension.
+      // Force a re-evaluation of the DOM state.
+      if (pending) {
+        try { tick(); } catch (e) { }
+      }
+      sendResponse({ ok: true });
+      return;
+    }
 
     if (msg.action === 'INJECT_PROMPT') {
       injectPrompt(msg, sendResponse);

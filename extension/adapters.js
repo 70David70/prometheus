@@ -14,7 +14,27 @@
     {
       id: 'qwen',
       name: 'Qwen',
-      hostTest: /(^|\.)(qwen|qwenlm)\.ai$/i,
+            hostTest: /(^|\.)(qwen|qwenlm)\.ai$/i,
+
+      // Dock window (driven by background.js + dock-manager.js).
+      dock: {
+        homeUrl: 'https://chat.qwen.ai/',
+        window: { width: 520, height: 780 },
+        sidebar: '.sidebar-side',
+        sidebarOpen: ['.sidebar-side-fold-container-open'],
+        project: {
+          item: '.project-item',
+          itemText: '.project-item-text',
+          createButton: [], // Handled via DOM walk in dock-manager.js
+          createText: /new\s+project/i,
+          nameInput: [
+            '.ant-modal input[type="text"]',
+            '[role="dialog"] input',
+            '.ant-modal input'
+          ],
+          confirmText: /create|confirm|ok|save|done|add/i
+        }
+      },
 
       selectors: {
         // The editable composer.
@@ -76,7 +96,7 @@
           '.qwen-chat-package-comp-new-action-control'
         ],
 
-                // Positive "still generating" markers.
+        // Positive "still generating" markers.
         generating: [
           '.qwen-chat-thinking-status-card:not(.qwen-chat-thinking-status-card-completed)',
           '.chat-detail-skeleton:not(.chat-detail-skeleton-loaded)',
@@ -89,6 +109,16 @@
           '.qwen-chat-message-select-turn-message',
           '[class*="response-choice"]',
           '[class*="select-turn-message"]'
+        ],
+
+        // Qwen error cards and auto-retry button
+        errorCard: [
+          '.qwen-messsage-status.qwen-alert',
+          '[class*="alert"][class*="error"]'
+        ],
+        retryButton: [
+          'button[aria-label="Regenerate"]',
+          'button[aria-label*="regenerate" i]'
         ],
 
         // Code block internals, used by the Markdown converter.
@@ -121,6 +151,7 @@
       id: 'claude',
       name: 'Claude',
       hostTest: /(^|\.)claude\.ai$/i,
+      dock: { homeUrl: 'https://claude.ai/new' },
       selectors: {
         composer: [
           'div[contenteditable="true"][data-lexical-editor]',
@@ -163,6 +194,7 @@
       id: 'chatgpt',
       name: 'ChatGPT',
       hostTest: /(^|\.)chatgpt\.com$/i,
+      dock: { homeUrl: 'https://chatgpt.com/' },
       selectors: {
         composer: [
           'textarea#prompt-textarea',

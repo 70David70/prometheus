@@ -429,8 +429,6 @@ const server = http.createServer(function (req, res) {
   }
 
   if (req.method === 'GET' && url.pathname === '/info') {
-    // TEST: Broadcast an event every time /info is called (via Test Bridge button)
-    broadcast('test_ping', { msg: 'Push spine is working!', time: Date.now() });
     return json(200, { cwd: process.cwd(), home: os.homedir(), platform: process.platform, port: PORT });
   }
 
@@ -463,7 +461,7 @@ const server = http.createServer(function (req, res) {
     return;
   }
 
-  if (req.method === 'POST' && url.pathname === '/run') {
+    if (req.method === 'POST' && url.pathname === '/run') {
     let body = '';
     req.on('data', function (chunk) { body += chunk; if (body.length > 1000000) req.destroy(); });
     req.on('end', function () {
@@ -476,6 +474,9 @@ const server = http.createServer(function (req, res) {
       const c = validateCwd(payload.cwd);
       if (!c.ok) return json(400, { error: c.reason });
 
+      // Client can send a jobId for SSE correlation; generate one if missing
+      const jobId = payload.jobId || 'job_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+
       let child;
       try {
         child = spawn(v.command, { shell: true, cwd: c.cwd, timeout: 120000 });
@@ -485,11 +486,33 @@ const server = http.createServer(function (req, res) {
 
       let stdout = '', stderr = '';
       const MAX = 200000;
-      child.stdout.on('data', function (d) { if (stdout.length < MAX) stdout += d.toString(); });
-      child.stderr.on('data', function (d) { if (stderr.length < MAX) stderr += d.toString(); });
-      child.on('error', function (err) { json(500, { error: err.message }); });
+
+      // Stream stdout chunks via SSE in real-time
+      child.stdout.on('data', function (d) {
+        const chunk = d.toString();
+        if (stdout.length < MAX) stdout += chunk;
+        broadcast('command_output', { jobId: jobId, stream: 'stdout', chunk: chunk });
+      });
+
+      // Stream stderr chunks via SSE in real-time
+      child.stderr.on('data', function (d) {
+        const chunk = d.toString();
+        if (stderr.length < MAX) stderr += chunk;
+        broadcast('command_output', { jobId: jobId, stream: 'stderr', chunk: chunk });
+      });
+
+      child.on('error', function (err) {
+        broadcast('command_complete', { jobId: jobId, code: -1, error: err.message });
+        json(500, { error: err.message, jobId: jobId });
+      });
+
       child.on('close', function (code) {
-        json(200, { code: code, stdout: stdout, stderr: stderr, cwd: c.cwd, command: v.command });
+        // Broadcast completion via SSE
+        broadcast('command_complete', {
+          jobId: jobId, code: code, command: v.command, cwd: c.cwd
+        });
+        // Still return full result via HTTP for backward compatibility (loop, plugins)
+        json(200, { code: code, stdout: stdout, stderr: stderr, cwd: c.cwd, command: v.command, jobId: jobId });
       });
     });
     return;
