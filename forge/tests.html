@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Prometheus — Frontend Tests</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "nanostores": "https://esm.sh/nanostores@0.10.3",
+      "idb-keyval": "https://esm.sh/idb-keyval@6.2.1",
+      "marked": "https://esm.sh/marked@12.0.2"
+    }
+  }
+  </script>
+  <style>
+    body { font-family: ui-monospace, monospace; background: #0b1220; color: #e5eefc; padding: 24px; max-width: 900px; margin: 0 auto; }
+    h1 { font-size: 20px; border-bottom: 1px solid #243454; padding-bottom: 12px; }
+    .pass { color: #4ade80; }
+    .fail { color: #f87171; }
+    .section { margin: 20px 0 8px; font-weight: bold; color: #9fb4d8; font-size: 14px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .test { padding: 3px 0; font-size: 13px; }
+    #summary { margin-top: 24px; padding: 14px; border: 1px solid #243454; border-radius: 8px; font-size: 15px; }
+  </style>
+</head>
+<body>
+  <h1>🧪 Prometheus Frontend Tests</h1>
+  <div id="output"></div>
+  <div id="summary">Running...</div>
+
+  <script type="module">
+    import { parseAgentResponse } from './js/parser.js';
+
+    const output = document.getElementById('output');
+    const summary = document.getElementById('summary');
+    let passed = 0, failed = 0;
+
+    function log(html) { output.innerHTML += `<div class="test">${html}</div>`; }
+    function section(name) { output.innerHTML += `<div class="section">${name}</div>`; }
+    function assert(cond, msg) { if (!cond) throw new Error(msg); }
+
+    async function test(name, fn) {
+      try {
+        await fn();
+        log(`<span class="pass">✅ ${name}</span>`);
+        passed++;
+      } catch (e) {
+        log(`<span class="fail">❌ ${name}: ${e.message}</span>`);
+        failed++;
+      }
+    }
+
+    // ── Parser: Section Extraction ───────────────────────────────
+    section('Parser — Section Extraction');
+
+    await test('Extracts STATUS, SUMMARY, PLAN STEP', () => {
+      const r = parseAgentResponse(
+        '### STATUS\nREADY\n\n### SUMMARY\nAll good.\n\n### PLAN STEP\nWrite the file.'
+      );
+      assert(r.status === 'READY', `status="${r.status}"`);
+      assert(r.summary === 'All good.', `summary="${r.summary}"`);
+      assert(r.plan === 'Write the file.', `plan="${r.plan}"`);
+    });
+
+    await test('Extracts QUESTIONS section', () => {
+      const r = parseAgentResponse('### STATUS\nNEED_INFO\n\n### QUESTIONS\nWhat engine?');
+      assert(r.status === 'NEED_INFO', `status="${r.status}"`);
+      assert(r.questions.includes('What engine?'), 'Missing question');
+    });
+
+    await test('Handles empty input gracefully', () => {
+      const r = parseAgentResponse('');
+      assert(r.status === '', 'Expected empty status');
+      assert(r.files.length === 0, 'Expected no files');
+      assert(r.commands.length === 0, 'Expected no commands');
+    });
+
+    // ── Parser: Code Blocks ──────────────────────────────────────
+    section('Parser — Code Blocks');
+
+    await test('Extracts file from fenced code block', () => {
+      const r = parseAgentResponse(
+        'FILES:\n```javascript\n// FILE: test.js\nconsole.log("hi");\n```'
+      );
+      assert(r.files.length === 1, `files.length=${r.files.length}`);
+      assert(r.files[0].filename === 'test.js', `filename="${r.files[0].filename}"`);
+      assert(r.files[0].code.includes('console.log'), 'Missing code');
+    });
+
+    await test('Extracts command from shell block', () => {
+      const r = parseAgentResponse(
+        'COMMANDS:\n```shell\n# COMMAND: run test\necho hello\n```'
+      );
+      assert(r.commands.length === 1, `commands.length=${r.commands.length}`);
+      assert(r.commands[0].text === 'echo hello', `text="${r.commands[0].text}"`);
+    });
+
+    await test('Parses expect metadata from command label', () => {
+      const r = parseAgentResponse(
+        '```shell\n# COMMAND: test failure (expect failure)\nexit 1\n```'
+      );
+      assert(r.commands.length === 1, `commands.length=${r.commands.length}`);
+      assert(r.commands[0].expect === -1, `expect=${r.commands[0].expect}`);
+    });
+
+    await test('Parses verify metadata from command label', () => {
+      const r = parseAgentResponse(
+        '```shell\n# COMMAND: run tests (verify "ALL PASSED")\nnode test.js\n```'
+      );
+      assert(r.commands.length === 1, `commands.length=${r.commands.length}`);
+      assert(r.commands[0].verify === 'ALL PASSED', `verify="${r.commands[0].verify}"`);
+    });
+
+    // ── Parser: Patches ──────────────────────────────────────────
+    section('Parser — Patches');
+
+    await test('Extracts FIND/REPLACE patch', () => {
+      const r = parseAgentResponse(
+        '```patch\nFILE: app.js\nFIND:\nconst x = 1;\nREPLACE:\nconst x = 2;\n```'
+      );
+      assert(r.patches.length === 1, `patches.length=${r.patches.length}`);
+      assert(r.patches[0].path === 'app.js', `path="${r.patches[0].path}"`);
+      assert(r.patches[0].find.includes('const x = 1'), 'Missing find');
+      assert(r.patches[0].replace.includes('const x = 2'), 'Missing replace');
+    });
+
+    // ── Parser: Machine Block ────────────────────────────────────
+    section('Parser — Machine Block');
+
+    await test('Extracts agent-state JSON from MACHINE BLOCK', () => {
+      const r = parseAgentResponse(
+        'STATUS: DONE\nMACHINE BLOCK:\n```agent-state\n{"status":"DONE","next_action":"none"}\n```'
+      );
+      assert(r.agentState !== null, 'agentState is null');
+      assert(r.agentState.status === 'DONE', `status="${r.agentState.status}"`);
+    });
+
+    await test('Extracts read_files from machine block', () => {
+      const r = parseAgentResponse(
+        '```json\n{"status":"READY","next_action":"read","read_files":["src/main.js","Makefile"]}\n```'
+      );
+      assert(r.readFiles.length === 2, `readFiles.length=${r.readFiles.length}`);
+      assert(r.readFiles[0] === 'src/main.js', `readFiles[0]="${r.readFiles[0]}"`);
+    });
+
+    // ── Parser: Multi-block Response ─────────────────────────────
+    section('Parser — Full Response');
+
+    await test('Parses a complete multi-section response', () => {
+      const input = [
+        '### STATUS',
+        'READY',
+        '### SUMMARY',
+        'Creating the module.',
+        '### PLAN STEP',
+        'Write the file and compile.',
+        '### FILES',
+        '```c',
+        '// FILE: hello.c',
+        '#include <stdio.h>',
+        'int main() { printf("hi"); return 0; }',
+        '```',
+        '### COMMANDS',
+        '```shell',
+        '# COMMAND: compile',
+        'gcc hello.c -o hello',
+        '```',
+        '### VERIFICATION',
+        'Run ./hello and see "hi".',
+        '### MACHINE BLOCK',
+        '```agent-state',
+        '{"status":"READY","next_action":"compile","files":["hello.c"],"commands":["gcc hello.c -o hello"]}',
+        '```'
+      ].join('\n');
+
+      const r = parseAgentResponse(input);
+      assert(r.status === 'READY', 'status');
+      assert(r.summary.includes('Creating'), 'summary');
+      assert(r.files.length === 1, 'files');
+      assert(r.files[0].filename === 'hello.c', 'filename');
+      assert(r.commands.length === 1, 'commands');
+      assert(r.commands[0].text === 'gcc hello.c -o hello', 'command text');
+      assert(r.agentState !== null, 'agentState');
+      assert(r.agentState.next_action === 'compile', 'next_action');
+    });
+
+    // ── Summary ──────────────────────────────────────────────────
+    const total = passed + failed;
+    summary.innerHTML = `<strong>Results: ${passed}/${total} passed, ${failed} failed</strong>`;
+    summary.style.borderColor = failed > 0 ? '#f87171' : '#4ade80';
+  </script>
+</body>
+</html>
