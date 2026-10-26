@@ -1,0 +1,15 @@
+{
+  "id": "example-tool",
+  "name": "Example System Tool",
+  "version": "1.0.0",
+  "description": "A dummy plugin to test the registry and loader.",
+  "dependencies": [],
+  "environments": {
+    "bridge": {
+      "entry": "server.js"
+    }
+  },
+  "capabilities": {
+    "provides": ["tools.system.time"]
+  }
+}

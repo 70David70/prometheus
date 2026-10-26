@@ -11,8 +11,11 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const { loadPlugins } = require('./plugin-loader');
+const { CapabilityRegistry } = require('./plugin-registry');
 
 const PORT = process.env.QWEN_BRIDGE_PORT ? Number(process.env.QWEN_BRIDGE_PORT) : 4321;
+const registry = new CapabilityRegistry();
 const TOKEN_FILE = path.join(os.homedir(), '.config', 'qwen-cockpit', 'bridge-token');
 
 // ---------- SAFETY LAYER 1: whitelist ----------
@@ -442,6 +445,27 @@ app.register(fastifyStatic, {
   decorateReply: false,
 });
 
+// ---------- PLUGIN API ROUTES ----------
+
+// Expose available tools to the Forge UI / AI
+app.get('/api/tools', async (request, reply) => {
+    return { tools: registry.getToolDefinitions() };
+});
+
+// Execute a tool (Protected by token auth hook)
+app.post('/api/tools/:name/execute', async (request, reply) => {
+    const toolName = request.params.name;
+    const args = request.body || {};
+    
+    try {
+        const result = await registry.executeTool(toolName, args);
+        return { success: true, result };
+    } catch (e) {
+        reply.code(400);
+        return { success: false, error: e.message };
+    }
+});
+
 // Fallback: serve index.html for unmatched GET routes (SPA behavior)
 app.setNotFoundHandler((request, reply) => {
   if (request.method === 'GET') {
@@ -453,6 +477,40 @@ app.setNotFoundHandler((request, reply) => {
   }
   reply.code(404).send({ error: 'Unknown endpoint' });
 });
+
+// ---------- PLUGIN INITIALIZATION ----------
+function initializePlugins() {
+    const manifests = loadPlugins();
+    console.log(`[Prometheus Bridge] Found ${manifests.length} valid plugin(s).`);
+
+    for (const manifest of manifests) {
+        registry.registerPlugin(manifest);
+
+        // If the plugin has a Bridge environment, load it
+        if (manifest.environments && manifest.environments.bridge) {
+            const entryPath = path.join(manifest._dir, manifest.environments.bridge.entry);
+            if (fs.existsSync(entryPath)) {
+                try {
+                    // Clear require cache to allow hot-reloading during dev
+                    delete require.cache[require.resolve(entryPath)];
+                    const pluginModule = require(entryPath);
+                    
+                    // The plugin must export an `init(app, registry, config)` function
+                    if (typeof pluginModule.init === 'function') {
+                        pluginModule.init(app, registry, manifest.config || {});
+                        console.log(`[Prometheus Bridge] Loaded bridge environment for: ${manifest.name}`);
+                    } else {
+                        console.warn(`[Prometheus Bridge] Plugin ${manifest.id} missing init() export.`);
+                    }
+                } catch (e) {
+                    console.error(`[Prometheus Bridge] Failed to load plugin ${manifest.id}:`, e.message);
+                }
+            }
+        }
+    }
+}
+
+initializePlugins();
 
 // ---------- START ----------
 app.listen({ port: PORT, host: '127.0.0.1' }, (err) => {
