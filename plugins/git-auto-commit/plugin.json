@@ -1,0 +1,9 @@
+{
+  "id": "git-auto-commit",
+  "name": "Git Auto-Commit",
+  "version": "1.0.0",
+  "description": "Automatically stages and commits files when Forge writes or patches them.",
+  "environments": {
+    "ui": { "entry": "client.js" }
+  }
+}
