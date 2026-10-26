@@ -62,7 +62,7 @@ const IDB_PREFIX = 'prometheus-idb-';
 export async function saveLargeFieldsToIDB(projectName, state) {
     try {
         for (const field of LARGE_FIELDS) {
-            if (state[field] && state[field].length > 2000) {
+            if (state[field] && state[field].length > 1000) {
                 await idbSet(`${IDB_PREFIX}${projectName}-${field}`, state[field]);
             }
         }

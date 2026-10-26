@@ -543,9 +543,9 @@ function renderProjectSelect() {
     });
 }
 
-function init() {
+async function init() {
     // CRITICAL FIX: Actually assign the loaded data to globalData
-    setGlobalData(migrateAndLoadGlobal());
+    setGlobalData(await migrateAndLoadGlobal());
 
     // Populate workspace dropdown
     renderProjectSelect();
@@ -565,8 +565,8 @@ function init() {
     bindElement('aiResponse', 'aiResponse');
     bindElement('template', 'template');
 
-    // Load the state into the store (which populates the DOM)
-    loadCurrentStateToUI();
+        // Load the state into the store (which populates the DOM and awaits IDB)
+    await loadCurrentStateToUI();
 
     populateTemplateSelect();
 

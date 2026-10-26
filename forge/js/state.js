@@ -44,9 +44,27 @@ if (typeof window !== "undefined") {
 export function getGlobalData() { return globalData; }
 export function setGlobalData(data) { globalData = data; }
 
+// Create a sanitized copy of globalData for localStorage (strips large fields to prevent quota exhaustion)
+function createLocalStoragePayload(data) {
+    const lsData = { ...data, projects: { ...data.projects } };
+    const LARGE_FIELDS = ['aiResponse', 'sessionLog', 'currentCode'];
+    
+    for (const name of Object.keys(lsData.projects)) {
+      const proj = { ...lsData.projects[name] };
+      for (const field of LARGE_FIELDS) {
+        if (proj[field] && typeof proj[field] === 'string' && proj[field].length > 1000) {
+          proj[field] = ''; // IDB is the authoritative source for large fields
+        }
+      }
+      lsData.projects[name] = proj;
+    }
+    return lsData;
+}
+
 export function saveGlobal(data) {
   try {
-    localStorage.setItem(GLOBAL_STORAGE_KEY, JSON.stringify(data));
+    const lsData = createLocalStoragePayload(data);
+    localStorage.setItem(GLOBAL_STORAGE_KEY, JSON.stringify(lsData));
   } catch (e) {
       console.error(
           "Prometheus failed to save workspace state. Storage may be full or unavailable.",
@@ -62,71 +80,66 @@ export function clearAllData() {
   } catch (e) {}
 }
 
-export function migrateAndLoadGlobal() {
+export async function migrateAndLoadGlobal() {
+  let parsed = null;
   try {
     const rawGlobal = localStorage.getItem(GLOBAL_STORAGE_KEY);
     if (rawGlobal) {
-      const parsed = JSON.parse(rawGlobal);
+      const temp = JSON.parse(rawGlobal);
       if (
-    parsed.projects &&
-    typeof parsed.projects === "object" &&
-    !Array.isArray(parsed.projects) &&
-    Object.keys(parsed.projects).length > 0
-) {
-    let changed = false;
-
-    const MAX_SESSION_LOG_CHARS = 60000;
-    const marker =
-        "[Earlier session history trimmed to protect browser performance]\n";
-
-    for (const project of Object.values(parsed.projects)) {
-        if (!project || typeof project !== "object") continue;
-
-        const log = project.sessionLog;
-
-        if (
-            typeof log === "string" &&
-            log.length > MAX_SESSION_LOG_CHARS
-        ) {
-            project.sessionLog =
-                marker + log.slice(
-                    -(MAX_SESSION_LOG_CHARS - marker.length)
-                );
-
-            changed = true;
-        }
-    }
-
-    const projectNames = Object.keys(parsed.projects);
-
-    if (
-        !parsed.currentProject ||
-        !parsed.projects[parsed.currentProject]
-    ) {
-        parsed.currentProject = projectNames[0];
-        changed = true;
-    }
-
-    if (changed) saveGlobal(parsed);
-
-    return parsed;
-}
+        temp.projects &&
+        typeof temp.projects === "object" &&
+        !Array.isArray(temp.projects) &&
+        Object.keys(temp.projects).length > 0
+      ) {
+        parsed = temp;
+      }
     }
   } catch (e) {}
 
-  let oldState = {};
+  if (!parsed) {
+      parsed = {
+          currentProject: "Default",
+          projects: { "Default": { ...defaultProjectState } }
+      };
+  }
+
+  let changed = false;
+
+  // Fix missing current project pointer
+  const projectNames = Object.keys(parsed.projects);
+  if (!parsed.currentProject || !parsed.projects[parsed.currentProject]) {
+      parsed.currentProject = projectNames[0] || "Default";
+      if (!parsed.projects["Default"]) parsed.projects["Default"] = { ...defaultProjectState };
+      changed = true;
+  }
+
+  // Migrate legacy single-workspace storage
   try {
     const rawOld = localStorage.getItem(STORAGE_KEY);
     if (rawOld) {
-      oldState = JSON.parse(rawOld);
+      const oldState = JSON.parse(rawOld);
+      parsed.projects["Default"] = { ...defaultProjectState, ...parsed.projects["Default"], ...oldState };
       localStorage.removeItem(STORAGE_KEY);
+      changed = true;
     }
   } catch (e) {}
 
-  return {
-    currentProject: "Default",
-    projects: { "Default": { ...defaultProjectState, ...oldState } }
-  };
+  // NEW: Migrate large fields from localStorage to IDB to clean up the payload
+  const LARGE_FIELDS = ['aiResponse', 'sessionLog', 'currentCode'];
+  for (const [name, proj] of Object.entries(parsed.projects)) {
+      for (const field of LARGE_FIELDS) {
+          if (proj[field] && typeof proj[field] === 'string' && proj[field].length > 1000) {
+              await saveLargeFieldsToIDB(name, proj);
+              proj[field] = '';
+              changed = true;
+          }
+      }
+  }
+
+  if (changed) saveGlobal(parsed);
+
+  return parsed;
 }
 
 export function getCurrentState() {
@@ -142,9 +155,13 @@ export function updateCurrentStateFromUI() {
     // Kept as a no-op so existing plugins or loop calls don't crash.
 }
 
-export function loadCurrentStateToUI() {
-    const state = globalData.projects[globalData.currentProject] || defaultProjectState;
+export async function loadCurrentStateToUI() {
+    const currentName = globalData.currentProject;
+    const state = globalData.projects[currentName] || defaultProjectState;
     
+    // Ensure large fields are hydrated from IDB before pushing to UI
+    await loadLargeFieldsFromIDB(currentName, state);
+
     // Push the state into the reactive store. 
     // The store's listeners will automatically update the DOM textareas.
     workspaceStore.set({
