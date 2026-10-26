@@ -146,12 +146,6 @@
   }
 
   function textOf(root) {
-    // FIX FOR BACKGROUND TABS: Qwen stops rendering DOM when hidden,
-    // but React state still updates via websocket. Read directly from Fiber if possible.
-    if (document.hidden && typeof D.extractRawMarkdown === 'function') {
-      const raw = D.extractRawMarkdown(root);
-      if (raw && raw.trim()) return raw;
-    }
     const c = contentOf(root);
     return c ? (c.innerText || '') : '';
   }
@@ -378,24 +372,13 @@
     let text = '';
 
     if (root) {
-      // PRIORITY 1: Extract raw markdown from React state (bypasses Monaco DOM virtualization entirely)
-      if (typeof D.extractRawMarkdown === 'function') {
-        const rawMd = D.extractRawMarkdown(root);
-        if (rawMd && rawMd.trim()) {
-          text = rawMd.trim();
-          log('Extracted full response via React state | length', text.length);
-        }
-      }
-
-      // PRIORITY 2: DOM walking fallback (will be truncated if Monaco virtualized and React extraction failed)
-      if (!text) {
-        const md = D.toMarkdown(contentOf(root), { selectors: S });
-        if (md && md.trim()) {
-          text = md.trim();
-          log('Extracted response via DOM walk | length', text.length);
-        } else {
-          text = String(rawText || '').trim();
-        }
+      // Extract via DOM walking (Monaco virtualization handled inside D.extractCodeBlock)
+      const md = D.toMarkdown(contentOf(root), { selectors: S });
+      if (md && md.trim()) {
+        text = md.trim();
+        log('Extracted response via DOM walk | length', text.length);
+      } else {
+        text = String(rawText || '').trim();
       }
     } else {
       text = String(rawText || '').trim();

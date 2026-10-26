@@ -14,20 +14,27 @@
     {
       id: 'qwen',
       name: 'Qwen',
-            hostTest: /(^|\.)(qwen|qwenlm)\.ai$/i,
+      hostTest: /(^|\.)(qwen|qwenlm)\.ai$/i,
 
       // Dock window (driven by background.js + dock-manager.js).
       dock: {
         homeUrl: 'https://chat.qwen.ai/',
         window: { width: 520, height: 780 },
         sidebar: '.sidebar-side',
-        sidebarOpen: ['.sidebar-side-fold-container-open'],
+        sidebarCollapsed: ['sidebar-hide-side', 'sidebar-floating-collapse'],
+        expandButton: '.sidebar-side-fold-container-open',
+        projectListWrapper: '.project-list-wrapper',
+        projectListHidden: 'project-list-hidden',
         project: {
           item: '.project-item',
           itemText: '.project-item-text',
-          createButton: [], // Handled via DOM walk in dock-manager.js
+          itemHeader: '.project-item-header',
+          itemLeft: '.project-item-left',
+          selectedClass: 'project-item-selected',
+          createButton: [],
           createText: /new\s+project/i,
           nameInput: [
+            '.pnn-edit__input',
             '.ant-modal input[type="text"]',
             '[role="dialog"] input',
             '.ant-modal input'

@@ -37,20 +37,18 @@
     } catch (e) { }
   }
 
-  async function ensureSidebarOpen() {
-    const sidebarExists = await waitFor(() => document.querySelector('.sidebar-side'), 15000);
+    async function ensureSidebarOpen() {
+    const sidebarExists = await waitFor(() => document.querySelector(DOCK.sidebar), 15000);
     if (!sidebarExists) return false;
 
     await humanSleep(800, 1500);
-    const sidebar = document.querySelector('.sidebar-side');
+    const sidebar = document.querySelector(DOCK.sidebar);
     const isCollapsed = sidebar && (
-      sidebar.classList.contains('sidebar-hide-side') ||
-      sidebar.classList.contains('sidebar-floating-collapse') ||
-      sidebar.closest('.sidebar-floating-collapse')
+      (DOCK.sidebarCollapsed || []).some(c => sidebar.classList.contains(c) || sidebar.closest('.' + c))
     );
 
     if (isCollapsed) {
-      const expandBtn = document.querySelector('.sidebar-side-fold-container-open');
+      const expandBtn = document.querySelector(DOCK.expandButton);
       if (expandBtn) {
         expandBtn.click();
         await humanSleep(1200, 2000);
@@ -58,9 +56,9 @@
     }
 
     const found = await waitFor(() => {
-      const listWrapper = document.querySelector('.project-list-wrapper');
-      if (listWrapper && listWrapper.classList.contains('project-list-hidden')) return false;
-      const items = document.querySelectorAll('.project-item-text');
+      const listWrapper = document.querySelector(DOCK.projectListWrapper);
+      if (listWrapper && listWrapper.classList.contains(DOCK.projectListHidden)) return false;
+      const items = document.querySelectorAll(PROJ.itemText);
       if (items.length > 0) {
         const rect = items[0].getBoundingClientRect();
         if (rect.width > 0 && rect.height > 0) return true;
@@ -72,9 +70,9 @@
 
   function findProjectItem(name) {
     const want = norm(name);
-    const items = document.querySelectorAll('.project-item');
+    const items = document.querySelectorAll(PROJ.item);
     for (const item of items) {
-      const textEl = item.querySelector('.project-item-text');
+      const textEl = item.querySelector(PROJ.itemText);
       if (textEl && norm(textEl.textContent) === want) return item;
     }
     return null;
@@ -82,12 +80,12 @@
 
   function isProjectSelected(name) {
     const want = norm(name);
-    const items = document.querySelectorAll('.project-item');
+    const items = document.querySelectorAll(PROJ.item);
     for (const item of items) {
-      const textEl = item.querySelector('.project-item-text');
-      const headerEl = item.querySelector('.project-item-header');
+      const textEl = item.querySelector(PROJ.itemText);
+      const headerEl = item.querySelector(PROJ.itemHeader);
       if (textEl && headerEl && norm(textEl.textContent) === want) {
-        return headerEl.classList.contains('project-item-selected');
+        return headerEl.classList.contains(PROJ.selectedClass);
       }
     }
     return false;
@@ -114,12 +112,12 @@
     return true;
   }
 
-  // Parts of a project row that can take the click, innermost first
+    // Parts of a project row that can take the click, innermost first
   function clickTargets(row) {
     const list = [
-      row.querySelector('.project-item-text'),
-      row.querySelector('.project-item-left'),
-      row.querySelector('.project-item-header'),
+      row.querySelector(PROJ.itemText),
+      row.querySelector(PROJ.itemLeft),
+      row.querySelector(PROJ.itemHeader),
       row
     ];
     return list.filter((el, i) => el && list.indexOf(el) === i);
@@ -154,27 +152,25 @@
     return out[0] || null;
   }
 
-  async function createProject(name) {
-    const sidebar = document.querySelector('.sidebar-side') || document;
+    async function createProject(name) {
+    const sidebar = document.querySelector(DOCK.sidebar) || document;
     await humanSleep(500, 1000);
     let trigger = null;
-    const items = D.queryAll('.project-item');
+    const items = D.queryAll(PROJ.item);
     for (const item of items) {
-      const textEl = item.querySelector('.project-item-text');
-      if (textEl && /new\s+project/i.test(textEl.textContent)) {
-        trigger = item.querySelector('.project-item-left') || item.querySelector('.project-item-header') || item;
+      const textEl = item.querySelector(PROJ.itemText);
+      if (textEl && (PROJ.createText || /new\s+project/i).test(textEl.textContent)) {
+        trigger = item.querySelector(PROJ.itemLeft) || item.querySelector(PROJ.itemHeader) || item;
         break;
       }
     }
-    if (!trigger) trigger = findByText(/new\s+project/i, sidebar);
+    if (!trigger) trigger = findByText(PROJ.createText || /new\s+project/i, sidebar);
     if (!trigger) return false;
 
     realClick(trigger);
     await humanSleep(1000, 1800);
 
     const input = await waitFor(() => {
-      const pnnInput = document.querySelector('.pnn-edit__input');
-      if (pnnInput && D.isVisible(pnnInput)) return pnnInput;
       for (const sel of (PROJ.nameInput || [])) {
         const hit = D.queryAll(sel).find(el => D.isVisible(el));
         if (hit) return hit;

@@ -111,110 +111,6 @@
     return null;
   }
 
-  // --- NEW: Extract raw markdown from React state ---
-  // Bypasses DOM virtualization by reading the raw string directly from React's internal state.
-  function extractRawMarkdown(rootEl) {
-    if (!rootEl) return null;
-
-    // Walk up the DOM to find the React fiber key (it's often on a parent wrapper)
-    let current = rootEl;
-    let fiberKey = null;
-    while (current && current !== document.documentElement) {
-      fiberKey = Object.keys(current).find(k => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
-      if (fiberKey) break;
-      current = current.parentElement;
-    }
-    if (!fiberKey) return null;
-
-    let fiber = current[fiberKey];
-    let depth = 0;
-    const seen = new Set();
-
-    while (fiber && depth < 150) {
-      if (seen.has(fiber)) break;
-      seen.add(fiber);
-
-      const props = fiber.memoizedProps || fiber.pendingProps || {};
-      for (const key of Object.keys(props)) {
-        const val = props[key];
-        if (typeof val === 'string' && val.length > 100) {
-          // Heuristic: if it contains markdown code fences or our expected headers, it's the raw message
-          if (val.includes('```') || val.includes('STATUS:') || val.includes('## ')) {
-            return val;
-          }
-        }
-        if (val && typeof val === 'object' && !Array.isArray(val)) {
-          for (const subKey of Object.keys(val)) {
-            const subVal = val[subKey];
-            if (typeof subVal === 'string' && subVal.length > 100) {
-              if (subVal.includes('```') || subVal.includes('STATUS:')) {
-                return subVal;
-              }
-            }
-          }
-        }
-      }
-      fiber = fiber.return;
-      depth++;
-    }
-    return null;
-  }
-
-  // --- ROBUST React Fiber Extraction ---
-  // Walks up the React tree from the <pre> tag to find the raw code string.
-  // It looks for the longest multi-line string that isn't the full markdown document.
-  function extractFullCodeFromFiber(preEl) {
-    let current = preEl;
-    let fiberKey = null;
-
-    while (current && current !== document.documentElement) {
-      fiberKey = Object.keys(current).find(k => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
-      if (fiberKey) break;
-      current = current.parentElement;
-    }
-    if (!fiberKey) return null;
-
-    let fiber = current[fiberKey];
-    let depth = 0;
-    let bestMatch = null;
-    let maxLen = 0;
-
-    while (fiber && depth < 60) {
-      const props = fiber.memoizedProps || fiber.pendingProps || {};
-
-      for (const key in props) {
-        const val = props[key];
-
-        // Handle string props
-        if (typeof val === 'string' && val.length > maxLen) {
-          // Must not be the full markdown document
-          if (!val.includes('```') && !val.includes('STATUS:') && !val.startsWith('<!DOCTYPE')) {
-            // Prefer multi-line, but accept long single-line if it's the only option
-            if (val.includes('\n') || val.length > 100) {
-              bestMatch = val;
-              maxLen = val.length;
-            }
-          }
-        }
-
-        // Handle array of strings (sometimes lines are passed as an array)
-        if (Array.isArray(val) && val.length > 0 && typeof val[0] === 'string') {
-          const joined = val.join('\n');
-          if (joined.length > maxLen) {
-            if (!joined.includes('```') && !joined.startsWith('<!DOCTYPE')) {
-              bestMatch = joined;
-              maxLen = joined.length;
-            }
-          }
-        }
-      }
-
-      fiber = fiber.return;
-      depth++;
-    }
-
-    return bestMatch;
-  }
 
   // --- UPDATED: Extract code block with Monaco virtualization bypass ---
   function extractCodeBlock(pre, selectors) {
@@ -236,16 +132,10 @@
       }
     }
 
-    // --- MONACO VIRTUALIZATION FIX ---
+        // --- MONACO VIRTUALIZATION FIX ---
     const monacoEl = pre.querySelector('.monaco-editor') || pre.closest('.qwen-markdown-code');
     if (monacoEl) {
-      // Method 1: Robust React Fiber Prop Extraction
-      const fullCode = extractFullCodeFromFiber(pre);
-      if (fullCode && fullCode.length > 10) {
-        return { lang: lang, code: fullCode.replace(/\s+$/, ''), gutterStripped: 0, usedBody: true };
-      }
-
-      // Method 2: Monaco Global API (Fallback)
+      // Monaco Global API (Fallback - works if Monaco is exposed to window)
       if (typeof window.monaco !== 'undefined' && window.monaco.editor) {
         const uriStr = monacoEl.getAttribute('data-uri');
         if (uriStr) {
@@ -422,11 +312,10 @@
     };
   }
 
-  globalThis.CockpitDOM = {
+    globalThis.CockpitDOM = {
     SKIP_TAGS, NOISE_CLASS,
     isVisible, queryAll, firstVisible, anyVisible, collectVisible, outermost,
     stripGutterNumbers, findCodeBody, extractCodeBlock, toMarkdown,
-    extractRawMarkdown, // <-- ADD THIS LINE
     setNativeValue, typeInto, pressEnter, isDisabled, scoreSendButton,
     describeTree
   };
