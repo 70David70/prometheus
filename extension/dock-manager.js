@@ -1,12 +1,7 @@
 // extension/dock-manager.js
-// Runs on supported AI sites (same bundle as content-chat.js). It does nothing unless the
-// background confirms THIS tab is the dock window. Then it drives the provider's project
-// sidebar: find project -> create it if missing -> open it -> report progress.
-// Provider specifics (selectors, button texts) live in adapter.dock in adapters.js.
-
 (() => {
+  if (window.top !== window) return;   // run only in the main page, not in iframes
   if (globalThis.__cockpitDockManagerLoaded) return;
-  globalThis.__cockpitDockManagerLoaded = true;
 
   const D = globalThis.CockpitDOM;
   const adapter = (globalThis.CockpitAdapters || []).find(a => a.hostTest && a.hostTest.test(location.hostname));
@@ -18,6 +13,8 @@
 
   const log = (...a) => console.log('%c[Prometheus Dock]', 'color:#10b981;font-weight:700', ...a);
   const warn = (...a) => console.warn('[Prometheus Dock]', ...a);
+
+  const humanSleep = (min, max) => new Promise(r => setTimeout(r, min + Math.random() * (max - min)));
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -37,22 +34,17 @@
     try {
       const p = chrome.runtime.sendMessage({ action: 'DOCK_PROGRESS', stage: stage, detail: detail || '' });
       if (p && p.catch) p.catch(() => { });
-    } catch (e) { /* extension context invalidated */ }
+    } catch (e) { }
   }
 
-  // ---------- project helpers ----------
-
   async function ensureSidebarOpen() {
-    // 1. Wait for the sidebar to actually exist in the DOM (page might still be loading)
     const sidebarExists = await waitFor(() => document.querySelector('.sidebar-side'), 15000);
-    if (!sidebarExists) {
-        log('Sidebar did not appear in DOM after 15s');
-        return false;
-    }
+    if (!sidebarExists) return false;
 
+    await humanSleep(800, 1500);
     const sidebar = document.querySelector('.sidebar-side');
     const isCollapsed = sidebar && (
-      sidebar.classList.contains('sidebar-hide-side') || 
+      sidebar.classList.contains('sidebar-hide-side') ||
       sidebar.classList.contains('sidebar-floating-collapse') ||
       sidebar.closest('.sidebar-floating-collapse')
     );
@@ -60,27 +52,21 @@
     if (isCollapsed) {
       const expandBtn = document.querySelector('.sidebar-side-fold-container-open');
       if (expandBtn) {
-        log('Expanding sidebar via fold button');
         expandBtn.click();
-        await sleep(1500); // Wait for CSS transition/animation
+        await humanSleep(1200, 2000);
       }
     }
 
-    // 2. Wait for the project list to be visible and populated
     const found = await waitFor(() => {
       const listWrapper = document.querySelector('.project-list-wrapper');
-      // If the wrapper explicitly has the hidden class, it's not ready
       if (listWrapper && listWrapper.classList.contains('project-list-hidden')) return false;
-      
       const items = document.querySelectorAll('.project-item-text');
       if (items.length > 0) {
-          // Verify it's actually visible on screen (not just in DOM but display:none)
-          const rect = items[0].getBoundingClientRect();
-          if (rect.width > 0 && rect.height > 0) return true;
+        const rect = items[0].getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) return true;
       }
       return false;
-    }, 8000);
-    
+    }, 10000);
     return !!found;
   }
 
@@ -89,18 +75,73 @@
     const items = document.querySelectorAll('.project-item');
     for (const item of items) {
       const textEl = item.querySelector('.project-item-text');
-      if (textEl) {
-        const text = norm(textEl.innerText || textEl.textContent);
-        if (text === want) {
-          // Return the safest click target: the left side (avoids the "..." menu on the right)
-          return item.querySelector('.project-item-left') || item.querySelector('.project-item-header') || item;
-        }
-      }
+      if (textEl && norm(textEl.textContent) === want) return item;
     }
     return null;
   }
 
-  // Innermost visible element whose (short) text matches `re`.
+  function isProjectSelected(name) {
+    const want = norm(name);
+    const items = document.querySelectorAll('.project-item');
+    for (const item of items) {
+      const textEl = item.querySelector('.project-item-text');
+      const headerEl = item.querySelector('.project-item-header');
+      if (textEl && headerEl && norm(textEl.textContent) === want) {
+        return headerEl.classList.contains('project-item-selected');
+      }
+    }
+    return false;
+  }
+
+  // Click like a real user. The events go to the element itself and bubble up to its parents,
+  // so it works no matter which parent (row, header, ...) owns the click handler.
+  // Only ONE click is sent, so a toggle can not be switched twice.
+  function realClick(el) {
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    const base = {
+      bubbles: true, cancelable: true, composed: true, view: window,
+      clientX: Math.round(r.left + r.width / 2),
+      clientY: Math.round(r.top + r.height / 2),
+      button: 0
+    };
+    const ptr = { pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    el.dispatchEvent(new PointerEvent('pointerdown', { ...base, ...ptr, buttons: 1 }));
+    el.dispatchEvent(new MouseEvent('mousedown', { ...base, buttons: 1, detail: 1 }));
+    el.dispatchEvent(new PointerEvent('pointerup', { ...base, ...ptr, buttons: 0 }));
+    el.dispatchEvent(new MouseEvent('mouseup', { ...base, buttons: 0, detail: 1 }));
+    el.dispatchEvent(new MouseEvent('click', { ...base, buttons: 0, detail: 1 }));
+    return true;
+  }
+
+  // Parts of a project row that can take the click, innermost first
+  function clickTargets(row) {
+    const list = [
+      row.querySelector('.project-item-text'),
+      row.querySelector('.project-item-left'),
+      row.querySelector('.project-item-header'),
+      row
+    ];
+    return list.filter((el, i) => el && list.indexOf(el) === i);
+  }
+
+  // "New Project" is also a .project-item, so the list can look ready while your real projects
+  // are still loading. Say "missing" only after the list has stopped changing for a while.
+  async function waitForProjectItem(name, timeoutMs) {
+    const start = Date.now();
+    let lastCount = -1;
+    let stableSince = start;
+    while (Date.now() - start < timeoutMs) {
+      const item = findProjectItem(name);
+      if (item) return item;
+      const count = document.querySelectorAll('.project-item').length;
+      if (count !== lastCount) { lastCount = count; stableSince = Date.now(); }
+      else if (Date.now() - start > 6000 && Date.now() - stableSince > 4000) return null;
+      await sleep(300);
+    }
+    return findProjectItem(name);
+  }
+
   function findByText(re, root) {
     const out = [];
     for (const el of D.queryAll('button, [role="button"], a, li, div, span', root || document)) {
@@ -113,45 +154,37 @@
     return out[0] || null;
   }
 
-  // BEST EFFORT: the create-project UI could not be inspected, so this uses adapter selectors
-  // first, then visible button text. If it fails, the DIAGNOSTICS lines say what to put in adapters.js.
   async function createProject(name) {
     const sidebar = document.querySelector('.sidebar-side') || document;
-
-    // 1. Find and click "New Project"
+    await humanSleep(500, 1000);
     let trigger = null;
     const items = D.queryAll('.project-item');
     for (const item of items) {
-        const textEl = item.querySelector('.project-item-text');
-        if (textEl && /new\s+project/i.test(textEl.textContent)) {
-            trigger = item.querySelector('.project-item-left') || item.querySelector('.project-item-header') || item;
-            break;
-        }
+      const textEl = item.querySelector('.project-item-text');
+      if (textEl && /new\s+project/i.test(textEl.textContent)) {
+        trigger = item.querySelector('.project-item-left') || item.querySelector('.project-item-header') || item;
+        break;
+      }
     }
-    
     if (!trigger) trigger = findByText(/new\s+project/i, sidebar);
-    if (!trigger) { warn('No "new project" control found'); return false; }
+    if (!trigger) return false;
 
-    log('Clicking new-project control:', (trigger.textContent || '').trim().slice(0, 40));
-    trigger.click();
-    await sleep(1000); // Wait for modal to render
+    realClick(trigger);
+    await humanSleep(1000, 1800);
 
-    // 2. Wait for the modal input (check specific Qwen class first)
     const input = await waitFor(() => {
       const pnnInput = document.querySelector('.pnn-edit__input');
       if (pnnInput && D.isVisible(pnnInput)) return pnnInput;
-      
       for (const sel of (PROJ.nameInput || [])) {
         const hit = D.queryAll(sel).find(el => D.isVisible(el));
         if (hit) return hit;
       }
       return null;
     }, 6000);
-    if (!input) { warn('Project name field did not appear'); return false; }
+    if (!input) return false;
 
     input.focus();
-    
-    // Aggressive React input setter
+    await humanSleep(300, 600);
     input.value = '';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
@@ -159,103 +192,86 @@
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
     input.dispatchEvent(new InputEvent('input', { bubbles: true, data: name, inputType: 'insertText' }));
-    
-    await sleep(800); // Wait for React state to update and enable the button
 
-    // 3. Wait for the "Create project" button to become ENABLED
+    await humanSleep(1000, 2000);
+
     const confirm = await waitFor(() => {
-        const btns = D.queryAll('button');
-        for (const b of btns) {
-            const text = (b.textContent || '').trim();
-            if (/create\s*project/i.test(text) && !D.isDisabled(b) && D.isVisible(b)) {
-                return b;
-            }
-        }
-        return null;
+      const btns = D.queryAll('button');
+      for (const b of btns) {
+        const text = (b.textContent || '').trim();
+        if (/create\s*project/i.test(text) && !D.isDisabled(b) && D.isVisible(b)) return b;
+      }
+      return null;
     }, 5000);
 
     if (confirm) {
-        confirm.click();
+      await humanSleep(200, 500);
+      confirm.click();
     } else {
-        warn('Confirm button did not enable, falling back to Enter');
-        D.pressEnter(input);
+      D.pressEnter(input);
     }
-
-    await sleep(1500);
+    await humanSleep(1500, 2500);
     return true;
   }
 
-  function dumpDiagnostics(why) {
-    try {
-      const sb = DOCK.sidebar ? document.querySelector(DOCK.sidebar) : null;
-      warn('DIAGNOSTICS (' + why + ')');
-      warn('sidebar tree:', JSON.stringify(sb ? D.describeTree(sb, 4) : null));
-      const texts = D.queryAll('button, [role="button"], a')
-        .filter(D.isVisible)
-        .map(b => (b.innerText || '').trim())
-        .filter(t => t && t.length < 40);
-      warn('visible button texts:', JSON.stringify(Array.from(new Set(texts)).slice(0, 60)));
-    } catch (e) { }
-  }
-
-  // ---------- setup flow ----------
-
   async function setupOnce(project) {
-    report('loading', 'Waiting for the chat page');
+    report('loading', 'Waiting for the chat page to settle');
     const composer = await waitFor(() => D.firstVisible(S.composer), 40000);
-    if (!composer) {
-      dumpDiagnostics('no composer');
-      report('failed', 'Chat input never appeared.');
-      return;
-    }
+    if (!composer) { report('failed', 'Chat input never appeared.'); return; }
     if (!project) { report('ready', 'No project selected in Forge'); return; }
     if (!PROJ) { report('ready', adapter.name + ' has no project automation'); return; }
 
+    await humanSleep(1500, 2500);
     report('selecting', 'Ensuring sidebar is open');
-    const sidebarOpen = await ensureSidebarOpen();
-    if (!sidebarOpen) {
-        report('failed', 'Could not open sidebar to find projects.');
-        return;
-    }
+    if (!(await ensureSidebarOpen())) { report('failed', 'Could not open sidebar.'); return; }
+    await humanSleep(1000, 2000);
 
     report('selecting', 'Looking for project "' + project + '"');
-    let item = findProjectItem(project);
-    
+    let item = await waitForProjectItem(project, 15000);
     if (!item) {
       report('creating', 'Creating project "' + project + '"');
-      const created = await createProject(project);
-      if (created) {
-          item = await waitFor(() => findProjectItem(project), 10000);
-      }
-      if (!item) {
-        dumpDiagnostics('create flow failed or project not listed');
-        report('failed', 'Could not create or find project "' + project + '".');
-        return;
-      }
+      if (await createProject(project)) item = await waitFor(() => findProjectItem(project), 10000);
+      if (!item) { report('failed', 'Could not create or find project.'); return; }
+    }
+
+    if (isProjectSelected(project)) {
+      report('ready', 'Project "' + project + '" is already open and ready');
+      return;
     }
 
     report('selecting', 'Opening project "' + project + '"');
-    const before = location.href;
-    // item is already the safe click target from findProjectItem
-    item.click();
-    
-    const verified = await waitFor(() => {
-      if (location.href !== before) return true;
-      const cur = findProjectItem(project) || item;
-      return /active|select|current|checked/i.test(String(cur.className || ''));
-    }, 6000);
+    await humanSleep(400, 800);
+    const beforeUrl = location.href;
 
-    if (!(await waitFor(() => D.firstVisible(S.composer), 15000))) {
-      dumpDiagnostics('no composer after project click');
-      report('failed', 'Project clicked, but no chat input appeared.');
+    // Click each part of the row (innermost first) until the project becomes active
+    let selected = false;
+    for (let i = 0; i < 4 && !selected; i++) {
+      const row = findProjectItem(project);            // look it up again, the list may re-render
+      const target = row && clickTargets(row)[i];
+      if (!target) break;
+      realClick(target);
+      selected = !!(await waitFor(() => isProjectSelected(project) || location.href !== beforeUrl, 3500, 150));
+      log('Click attempt ' + (i + 1) + ' on .' + String(target.className).split(' ')[0] + ' -> ' + (selected ? 'worked' : 'no effect'));
+    }
+
+    if (!selected) {
+      const row = findProjectItem(project) || item;
+      const box = row.getBoundingClientRect();
+      const covering = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      warn('Project row HTML:', row.outerHTML.slice(0, 1500));
+      warn('Element on top of the row:', covering ? covering.outerHTML.slice(0, 300) : null);
+      report('failed', 'Clicked the project but it did not become active (details in the page console).');
       return;
     }
-    report('ready', verified
-      ? 'Project "' + project + '" is open and ready'
-      : 'Clicked project "' + project + '" (composer ready)');
+
+    if (!(await waitFor(() => D.firstVisible(S.composer), 15000))) {
+      report('failed', 'Project selected, but no chat input appeared.');
+      return;
+    }
+    await humanSleep(500, 1000);
+    report('ready', 'Project "' + project + '" is open and ready');
   }
 
-  // Latest request wins; a request that arrives mid-run is executed right after.
   let running = false;
   let want = null;
 
@@ -268,24 +284,19 @@
         const w = want;
         want = null;
         try { await setupOnce(w.project); }
-        catch (e) { warn('Setup error', e); report('failed', 'Dock error: ' + e.message); }
+        catch (e) { report('failed', 'Dock error: ' + e.message); }
       }
     } finally { running = false; }
   }
 
-  // ---------- wiring ----------
-
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg && msg.action === 'DOCK_SETUP') {
       runSetup(String(msg.project || ''));
-      sendResponse({ ok: true }); // progress arrives later via DOCK_PROGRESS
+      sendResponse({ ok: true });
     }
   });
 
   (async () => {
-    let res = null;
-    try { res = await chrome.runtime.sendMessage({ action: 'DOCK_HELLO', provider: adapter.id }); }
-    catch (e) { return; }
-    if (res && res.isDock) runSetup(String(res.project || ''));
+    try { await chrome.runtime.sendMessage({ action: 'DOCK_HELLO', provider: adapter.id }); } catch (e) { }
   })();
 })();

@@ -27,6 +27,7 @@ let dockProject = '';
 let dockStatus = { stage: 'none', detail: '' };
 let dockBusy = null;
 let dockWanted = null;
+let pendingSyncProject = null; // Queue for sync requests that arrive before the tab is fully loaded
 
 // Everything that must survive a service-worker restart. Handlers await this first.
 const stateReady = (async () => {
@@ -443,27 +444,34 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
 
-      if (msg.action === 'DOCK_ENSURE' || msg.action === 'DOCK_ENSURE_AND_SYNC') {
-        const provider = msg.provider || dockProvider || 'qwen';
-        const projectName = msg.projectName || '';
-        const res = await ensureDock(provider, projectName, msg.force);
-        
-        // If ensureDock succeeded and this is a sync request, trigger the setup in the dock tab
-        if (res && res.ok && msg.action === 'DOCK_ENSURE_AND_SYNC' && dockTabId != null && projectName) {
-            dockProject = projectName;
-            persistDock();
-            setDockStatus('syncing', 'Syncing project "' + projectName + '"...');
-            // Send setup command to the dock tab
-            const setupRes = await send(dockTabId, { action: 'DOCK_SETUP', project: projectName });
-            if (!setupRes || setupRes.ok === false) {
-                setDockStatus('loading', 'Reloading dock page to attach content script');
-                await chrome.tabs.reload(dockTabId);
-            }
-        }
-        
-        sendResponse({ ok: !!(res && res.ok), error: res && res.error, dock: dockSnapshot() });
-        return;
+          if (msg.action === 'DOCK_ENSURE' || msg.action === 'DOCK_ENSURE_AND_SYNC') {
+      const provider = msg.provider || dockProvider || 'qwen';
+      const projectName = msg.projectName || '';
+      const res = await ensureDock(provider, projectName, msg.force);
+      
+      if (res && res.ok && msg.action === 'DOCK_ENSURE_AND_SYNC' && dockTabId != null) {
+          dockProject = projectName;
+          persistDock();
+          
+          // Queue the sync. If the tab is already loaded, we try to send it now.
+          // If the tab is brand new, the DOCK_HELLO handler will catch this flag and send it later.
+          pendingSyncProject = projectName;
+          setDockStatus('syncing', 'Syncing project "' + projectName + '"...');
+          
+          const setupRes = await send(dockTabId, { action: 'DOCK_SETUP', project: projectName });
+          if (!setupRes || setupRes.ok === false) {
+              // Only force a reload if it's an OLD tab that lost its context. 
+              // New tabs will naturally send DOCK_HELLO when they finish loading.
+              if (!res.created && !res.navigated) {
+                  setDockStatus('loading', 'Reloading dock page to attach content script');
+                  await chrome.tabs.reload(dockTabId);
+              }
+          }
       }
+      
+      sendResponse({ ok: !!(res && res.ok), error: res && res.error, dock: dockSnapshot() });
+      return;
+    }
 
       if (msg.action === 'DOCK_SYNC_PROJECT') {
         if (dockTabId == null) {
@@ -479,14 +487,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
 
-      // The dock page announces itself on every load. Only the tab we opened counts as the dock.
-      if (msg.action === 'DOCK_HELLO') {
-        if (dockBusy) { try { await dockBusy; } catch (e) { } }
-        const isDock = !!(sender.tab && sender.tab.id === dockTabId);
-        sendResponse({ ok: true, isDock: isDock, project: isDock ? dockProject : '' });
-        if (isDock) setDockStatus('loading', 'Dock page loaded');
-        return;
+          // The dock page announces itself on every load. Only the tab we opened counts as the dock.
+    if (msg.action === 'DOCK_HELLO') {
+      if (dockBusy) { try { await dockBusy; } catch (e) { } }
+      const isDock = !!(sender.tab && sender.tab.id === dockTabId);
+      sendResponse({ ok: true, isDock: isDock, project: isDock ? dockProject : '' });
+      
+      if (isDock) {
+          setDockStatus('loading', 'Dock page loaded');
+          // CRITICAL: If the user clicked "Sync" while the tab was still loading, trigger the setup NOW.
+          if (pendingSyncProject) {
+              const projectToSync = pendingSyncProject;
+              pendingSyncProject = null; // Clear the queue
+              setDockStatus('syncing', 'Syncing project "' + projectToSync + '"...');
+              // Small delay to ensure all content script listeners are fully attached
+              setTimeout(() => {
+                  send(dockTabId, { action: 'DOCK_SETUP', project: projectToSync });
+              }, 800);
+          }
       }
+      return;
+    }
 
       // Progress from dock-manager.js inside the dock tab.
       if (msg.action === 'DOCK_PROGRESS') {

@@ -1,9 +1,12 @@
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
+Revision: 4
+Updated: 2026-10-26
+Status: Core agent loop operational; Stage 1 modernization partially complete; Qwen Dock project synchronization now working.
 
 PURPOSE OF THIS FILE
 --------------------
-This is the continuity document for future AI sessions working on Prometheus. Read it before proposing or changing code. It records the project's origin, product goals, architectural history, decisions, current components, known defects, previous fixes, testing status, and the intended roadmap for making the application reliable and extensible.
+This is the continuity document for future AI sessions working on Prometheus. Read it before proposing or changing code. It records the project's origin, product goals, architectural history, decisions, current components, known defects, previous fixes, debugging lessons, testing status, and the intended roadmap.
 
 The goal is for a new session to resume work with as little loss of context as possible. It is not a substitute for the current source code. Whenever a statement here disagrees with the actual current files, the source files and observed test results are authoritative. Update this handoff whenever an important finding is confirmed, a fix lands, a test changes status, or an architectural decision is made.
 
@@ -11,12 +14,13 @@ The goal is for a new session to resume work with as little loss of context as p
 1. PRODUCT IDEA AND ORIGINAL MOTIVATION
 ===============================================================================
 
-Prometheus began as a practical workaround for a limitation: the user has access to free AI chat websites and wants to build real projects with agentic workflows, but cannot rely on paid model APIs or API credits. 
+Prometheus began as a practical workaround for a limitation: the user has access to free AI chat websites and wants to build real projects with agentic workflows, but cannot rely on paid model APIs or API credits.
 
-The foundational idea was:
+The foundational idea is:
+
     agentic work = plan -> act -> observe -> correct -> repeat
 
-When an AI service does not provide an agent API or automated tool loop, Prometheus provides local memory, structured requests/responses, bounded file access, command execution, verification, and a way to feed action results back into the chat. The AI supplies reasoning; Prometheus and the user supply the tools, environment, observation, and control loop.
+When an AI chat service does not provide an agent API or automated tool loop, Prometheus provides local memory, structured requests/responses, bounded file access, command execution, verification, and a way to feed action results back into the chat. The AI supplies reasoning; Prometheus and the user supply the tools, environment, observation, and control loop.
 
 The product evolved from a simple prompt helper into a general local development framework. It must remain a general tool, not something installed inside or tied to a single target project. Forge is the frontend/workbench; target projects are separate directories selected by the user.
 
@@ -26,7 +30,7 @@ The product evolved from a simple prompt helper into a general local development
 
 A. Reliability before new features
 ----------------------------------
-Do not expand capabilities while the current loop has unverified failure modes. A feature is not complete because the happy path works once. Define expected behavior, failure behavior, and regression tests.
+Do not expand capabilities while the current loop has unverified failure modes. A feature is not complete because the happy path worked once. Define expected behavior, failure behavior, and regression tests.
 
 B. Small, evidence-driven changes
 ---------------------------------
@@ -37,12 +41,29 @@ C. Extensibility through interfaces, not scattered special cases
 Provider-specific DOM selectors and state detection belong in provider adapters. Generic orchestration belongs in the core. Storage, parsing, execution, transport, and plugin features should communicate through explicit contracts.
 
 D. Explicit state and explicit failure
--------------------------------------
-Do not infer success from an empty error field or an AI-provided DONE status. Represent outcomes explicitly. Unknown status must not silently be treated as success.
+--------------------------------------
+Do not infer success from an empty error field, a visible composer, or an AI-provided DONE status. Represent outcomes explicitly. Unknown status must not silently be treated as success.
 
 E. Safe defaults and safety invariants
 --------------------------------------
 Keep command/path checks restrictive. Do not weaken bridge validation merely to let the AI use shell syntax that is blocked. A plugin loader using `new Function` is not a sandbox. Keep the local bridge bound to loopback.
+
+F. Deliberate diagnosis before code
+-----------------------------------
+This rule was added after the Qwen Dock debugging incident.
+
+For hard UI, extension, or provider-DOM bugs:
+
+1. Pause and identify the runtime environment before proposing a fix.
+2. Separate observed evidence from interpretation.
+3. State the competing hypotheses explicitly.
+4. Request or design the smallest diagnostic that can distinguish them.
+5. Change one mechanism at a time.
+6. Do not add speculative fallbacks that can mask the original failure.
+7. Do not emit a rapid sequence of increasingly complex patches without confirming why the previous one failed.
+8. If a diagnostic script is large, it must have node limits, time limits, cycle guards, and yielding so it cannot freeze the page.
+
+A slow, carefully reasoned answer is better than a fast circular one.
 
 ===============================================================================
 3. PROJECT HISTORY — HOW THE APP EVOLVED
@@ -50,192 +71,762 @@ Keep command/path checks restrictive. Do not weaken bridge validation merely to 
 
 Phase 0–7 — Foundation
 ----------------------
-Evolved from a single-file prompt helper to a modular ES-frontend, Manifest V3 extension transport, and local Node.js bridge. 
+Evolved from a single-file prompt helper into a modular ES-module frontend, Manifest V3 extension transport, and local Node.js bridge.
 
 Phase 8 — Agentic loop
 ----------------------
 Automation grew to include auto-parse, auto-execute, auto-report, approval gates, command execution, retry counts, failure signatures/circuit breaker, explicit STOP, and status-driven behavior.
 
-Phase 9 Steps 1–5a — Reliability Sprint (COMPLETED)
----------------------------------------------------
-- Expected command exit codes, output verification, error diagnosis.
-- Transport Rewrite: Explicit Target Selection, `requestId` correlation, Phase State Machine (`IDLE` -> `AWAITING` -> `STREAMING` -> `SETTLING` -> `COMPLETE`).
-- Context Reload: `agent_reload` template and `lastAgentState` persistence.
-- Monaco Virtualization Bypass: Qwen uses Monaco Editor for code blocks, which virtualizes the DOM (only rendering visible lines). Fixed by implementing `extractFullCodeFromFiber` in `dom-utils.js`, which walks the React internal state tree to extract the raw, unvirtualized code string directly from component props.
-- Watcher Stability (Pause Truncation): LLMs pause for 1-3 seconds between generating files. Fixed by increasing `SETTLE_MS` to 3000ms, adding a "missing send button" signal (guarded by empty-composer check), and adding an "unclosed code fence" heuristic to force the watcher to keep waiting if markdown is incomplete.
-- R4 Full Loop Regression: PASSED. Verified end-to-end with a multi-file front-end app (HTML/CSS/JS). The AI successfully diagnosed a blocked bridge command (`cd`), adapted its plan, and executed successfully.
+Phase 9 Steps 1–5a — Reliability Sprint
+---------------------------------------
+Completed:
+- Expected command exit codes, output verification, and error diagnosis.
+- Transport rewrite: explicit target selection, `requestId` correlation, and phase state machine.
+- Context reload support: `agent_reload` template and `lastAgentState` persistence.
+- Watcher stability improvements for LLM generation pauses.
+- Structural completion checking so the watcher does not finish while markdown/code promises are incomplete.
+- Full-loop regression with a multi-file frontend app.
+
+Important correction:
+The earlier claim that Monaco virtualization was solved by reading React fibers from the content script is not reliable under the current extension manifest. See Section 8F and Section 9.
+
+Phase 10 — Modernization and Dock Automation
+--------------------------------------------
+Completed:
+- Reactive workspace store using `nanostores`.
+- Partial IndexedDB persistence using `idb-keyval`.
+- AST-based response parsing using `marked.lexer()`.
+- Server-Sent Events push spine in the bridge.
+- Live terminal streaming for bridge command output.
+- Dedicated Qwen Dock popup workflow.
+- One-button Dock & Sync flow.
+- Stable project detection, project creation, and project selection in Qwen.
+- Guard to prevent sending prompts when the Dock is not verified to be on the correct project.
+
+Still incomplete:
+- Full removal of large-field duplication from `localStorage`.
+- Formal regression tests.
+- Fastify bridge migration.
+- WebSocket/bidirectional push spine.
+- Sandboxed plugins.
+- Capability-based tool registry.
+- Moving all newly discovered Qwen Dock selectors from `dock-manager.js` into `adapters.js`.
 
 ===============================================================================
 4. CURRENT REPOSITORY AND MODULE OWNERSHIP
 ===============================================================================
 
 qwen-manual-Harness/
-├── bridge-server/bridge.js      # Local Node HTTP server, command validation, FS APIs
+├── bridge-server/
+│   └── bridge.js              # Local Node HTTP server, auth, command validation, FS APIs, SSE push
 ├── extension/
-│   ├── adapters.js              # PURE DATA: Provider host regexes and DOM selectors
-│   ├── background.js            # Service worker, target routing, requestId correlation
-│   ├── content-chat.js          # Phase State Machine for response capture
-│   ├── content-cockpit.js       # Forge page <-> extension message bridge
-│   ├── dom-utils.js             # Shared DOM/Markdown logic, React Fiber extraction
+│   ├── adapters.js            # Provider host tests, chat selectors, dock metadata
+│   ├── background.js          # Service worker, tab routing, request correlation, dock lifecycle
+│   ├── content-chat.js        # AI-page transport, phase state machine, response capture
+│   ├── content-cockpit.js     # Forge page <-> extension message bridge
+│   ├── dock-manager.js        # Dedicated dock-window project synchronization
+│   ├── dom-utils.js           # Shared DOM, markdown, code-block, visibility utilities
 │   └── manifest.json
 ├── forge/
-│   ├── index.html, css/style.css
-│   └── js/ (main, state, prompts, parser, bridge, filesystem, loop, dom)
-├── plugins/git-auto-commit.js
+│   ├── index.html
+│   ├── css/style.css
+│   └── js/
+│       ├── main.js            # UI orchestration, workspace switching, dock guard, event wiring
+│       ├── store.js           # nanostores workspace store, DOM binding, IDB helpers
+│       ├── state.js           # Global project persistence and project switching
+│       ├── prompts.js         # Prompt templates and agent output contract
+│       ├── parser.js          # marked-based AST parser for AI responses
+│       ├── bridge.js          # Bridge settings, health, command execution, SSE terminal
+│       ├── filesystem.js      # File System Access API, safe writes, patch application
+│       ├── loop.js            # Auto-loop execution, reporting, retries, circuit breaker
+│       └── dom.js             # Small DOM helpers
+├── plugins/
+│   └── git-auto-commit.js
 ├── README.md
 └── masterHandOff.txt
 
 ===============================================================================
-5. RUNTIME DATA FLOW AND THE TRUST BOUNDARIES
+5. RUNTIME DATA FLOW AND TRUST BOUNDARIES
 ===============================================================================
 
-Typical prompt/response path:
-1. Forge builds prompt -> sends via `content-cockpit.js` -> `background.js` routes to target tab.
-2. `content-chat.js` injects prompt, watches Phase State Machine.
-3. On completion, scrapes markdown (using React Fiber bypass for code blocks).
-4. Forge parses response -> executes files (Browser FS API) and commands (Bridge).
-5. Loop builds `agent_report` and sends back to AI.
+Normal prompt/response path:
 
-Important boundaries:
-- AI output is untrusted input.
-- The bridge is not a shell sandbox. Command allowlists are guardrails.
-- Plugin source loaded via `new Function` runs as trusted code in the Forge page context.
+1. Forge builds a prompt from the reactive workspace store.
+2. Forge posts a message to `content-cockpit.js`.
+3. `content-cockpit.js` sends it to `background.js`.
+4. `background.js` routes it only to the explicitly selected AI tab or verified Dock tab.
+5. `content-chat.js` injects the prompt and watches the response phase state machine.
+6. On completion, it converts the assistant message to markdown and sends it back.
+7. Forge parses the response with `parser.js`.
+8. The loop writes files, applies patches, and runs bridge commands.
+9. The loop builds an `agent_report` prompt and sends results back to the AI.
 
-===============================================================================
-6. AGENT PROTOCOL & CONTRACTS
-===============================================================================
+Important trust/runtime boundaries:
 
-Mandatory Output Format (The 12 Rules):
-The AI is instructed to use exact section headers (STATUS, SUMMARY, FILES, COMMANDS, MACHINE BLOCK, etc.).
-- Command Metadata: `(expect <code>)`, `(verify "substring")`.
-- Bridge Limitation: Each command runs in a new, stateless shell process. `cd` does not persist.
+A. AI output is untrusted input
+-------------------------------
+Parsed files, patches, commands, and JSON envelopes must be validated before execution.
 
-===============================================================================
-7. CURRENT SOURCE SNAPSHOT: VISIBLE FIXES AND STATUS
-===============================================================================
+B. The bridge is not a full shell sandbox
+-----------------------------------------
+The command allowlist and dangerous-pattern blocklist are guardrails, not a security kernel. The bridge still spawns commands through a shell. Keep it bound to loopback and token-protected.
 
-A. React Fiber Code Extraction (`dom-utils.js`)
------------------------------------------------
-Monaco Editor virtualizes the DOM, deleting off-screen code lines. `extractFullCodeFromFiber()` walks up the DOM to find the React fiber key, then traverses the React component tree (`fiber.return`) to find the raw code string in `memoizedProps`. This completely bypasses DOM virtualization.
-
-B. Watcher Stability & Generation Signals (`content-chat.js`)
--------------------------------------------------------------
-- `SETTLE_MS` increased to 3000ms to survive LLM generation pauses.
-- `generationSignals()` now flags `missingSend` if the send button is disabled/missing, BUT only if the composer actually has text (to prevent false positives when the chat is empty and Qwen intentionally disables the send button).
-- `tick()` checks for an odd number of ``` fences. If found, it forces the watcher into `SETTLING` and refuses to call `finish()`, preventing mid-code-block truncation.
-
-C. Bridge Security & Allowlist
-------------------------------
-- `ALLOWED_PREFIXES` includes standard dev tools. **CRITICAL: Changes require `systemctl --user restart qwen-bridge`.**
-- The bridge runs commands in stateless shells. `cd` is blocked/ignored by design.
-
-===============================================================================
-8. MASTER ROADMAP v3 (THE PRODUCTION ARCHITECTURE)
-===============================================================================
-
-The roadmap has been restructured to eliminate technical debt early, adopt production-grade libraries, and build an "ambient" agent architecture inspired by OpenClaw, while keeping Multi-Account Pooling isolated as an extension.
-
-STAGE 1: The Foundation Overhaul (Technical Debt & Modernization)
+C. Extension content scripts live in an isolated JavaScript world
 -----------------------------------------------------------------
-Theme: Bulletproof the core. Eliminate fragile state, regex parsing, and monolithic routing.
-- 1.1 Reactive Event Store: Replace `state.js` and `updateCurrentStateFromUI()` with `nanostores`. The store becomes the single source of truth; UI binds to it.
-- 1.2 Async Persistence: Replace `localStorage` with `idb-keyval` (IndexedDB) for non-blocking persistence of large session logs.
-- 1.3 AST-Based Parser: Integrate `marked` or `markdown-it`. Walk the AST to extract headings/code blocks. Mandate a strict JSON envelope (`### PROMETHEUS_PAYLOAD`) for machine-readable data.
-- 1.4 Bridge Modernization: Migrate `bridge.js` from raw `http` to `Fastify` for production-grade routing and schema validation.
+This is now a first-class architectural rule.
 
-STAGE 2: Push Infrastructure & Safe Extensibility
--------------------------------------------------
-Theme: Build the central nervous system.
-- 2.1 WebSocket Push Spine: Add `@fastify/websocket`. Bridge can now push events (`job-due`, `gateway-message`) to the browser.
-- 2.2 Sandboxed Plugins: Load plugins into Web Workers or Sandboxed Iframes. Communicate via typed `postMessage` API.
-- 2.3 Capability-Based Tool Registry: AI requests structured intents (`{"tool": "compile_c", "args": {...}}`). Bridge maps to safe execution. Retires raw shell string parsing.
+An MV3 content script shares the DOM with the page but does not share the page's JavaScript heap. Therefore, from a standard content script:
 
-STAGE 3: Ambient Agent & Omnichannel Gateway
---------------------------------------------
-Theme: The agent watches, and meets you where you are.
-- 3.1 Heartbeat Scheduler: Generic `node-cron` engine in the bridge. Pluggable collectors (Node-native or browser-dispatched via WS). Local pre-filtering -> AI Triage -> Verdict.
-- 3.2 Omnichannel Gateway: New `gateway-server/` exposing Telegram/Discord bots. Routes messages through the WS spine to the Forge/Extension.
+- `__reactFiber$...` properties are not visible.
+- `__reactInternalInstance$...` properties are not visible.
+- React props, hooks, memoized state, and component instances are not directly visible.
+- Page globals such as `window.monaco`, `window.__STORE__`, or framework internals are not directly visible.
+- DevTools console output run in the page's main world does NOT prove that extension content-script code can access the same objects.
 
-STAGE 4: The "Reload the Gun" Extension (Isolated)
---------------------------------------------------
-Theme: Advanced agentic survival, strictly isolated from the core.
-- Implemented as a Plugin/Extension using the Stage 2 Sandbox and Tool Registry.
-- 4.1 Provider Limit Detection (`detectLimitState()`).
-- 4.2 Account Pooling, Cooldown Persistence, and Auto-Switching via `agent_reload`.
-- If uninstalled, the core app reverts to single-agent mode without breaking.
+Content scripts can dispatch DOM events, and page listeners will receive them, but those events have `isTrusted: false`. Some apps accept them; others may not.
 
-===============================================================================
-9. SPECIFIC CURRENT BUGS / RISKS TO KEEP VISIBLE
-===============================================================================
+To access page JavaScript internals, one must use a MAIN-world injection, `chrome.scripting.executeScript({ world: "MAIN" })`, or a debugger-based approach. Those require an explicit bridge back to the isolated content script and should not be added casually.
 
-P1 — DOM-as-State Anti-Pattern
-------------------------------
-`state.js` and `updateCurrentStateFromUI()` are fragile band-aids. Will be structurally eliminated in Stage 1.1 (nanostores).
-
-P1 — Regex Parser Fragility
----------------------------
-Markdown parsing relies on regex. Will be replaced by AST walking in Stage 1.3.
-
-P1 — Bridge Monolith & Shell Injection Risks
---------------------------------------------
-Raw `http` and string-matching allowlists. Will be replaced by Fastify and Capability-Based Tool Registry in Stages 1.4 and 2.3.
-
-===============================================================================
-10. COMPATIBILITY IDENTIFIERS — DO NOT MASS-RENAME
-===============================================================================
-(Keep legacy keys: `qwen-prompt-cockpit-global-v1`, `qwen-cockpit-settings`, `cockpit-fs`, `window.CockpitAPI`, `qwen-bridge`, etc. until formal migrations are built in Stage 1).
-
-===============================================================================
-11. SETUP, TESTING & REGRESSION CHECKLIST
-===============================================================================
-
-CRITICAL: Bridge Service Restart
+D. Plugins are not sandboxed yet
 --------------------------------
-Changes to `bridge-server/bridge.js` require: `systemctl --user restart qwen-bridge`
+Current plugin code loaded into Forge is trusted code in the page context. Stage 2.2 is required before third-party or AI-authored plugins can be treated as safe.
 
 ===============================================================================
-12. HOW A NEW SESSION SHOULD CONTINUE
+6. AGENT PROTOCOL AND CONTRACTS
 ===============================================================================
 
-1. Read this handoff first. The immediate objective is to begin **Stage 1.1 (Reactive Event Store & IndexedDB Migration)**.
-2. Do not reintroduce already fixed defects (Monaco truncation, watcher pause-truncation, stale DOM state).
-3. Follow the Master Roadmap v3 sequence.
+The AI is instructed to produce exact section headers:
+
+- STATUS
+- SUMMARY
+- ASSUMPTIONS / UNVERIFIED
+- PLAN STEP
+- FILES
+- FIND/REPLACE
+- COMMANDS
+- MANUAL ACTIONS
+- VERIFICATION
+- MACHINE BLOCK
+
+Command metadata:
+
+- `(expect <code>)`
+- `(expect failure)`
+- `(expect success)`
+- `(verify "substring")`
+
+Bridge command limitations:
+
+- Each command runs in a new stateless shell process.
+- `cd` does not persist between commands.
+- Shell chaining and redirection characters are blocked by the bridge validator.
+- The AI must use separate commands and explicit paths.
+
+Machine-readable state currently lives in a fenced `agent-state` or JSON block called MACHINE BLOCK. The previously proposed separate `### PROMETHEUS_PAYLOAD` envelope is deferred. Do not introduce a second envelope unless the existing MACHINE BLOCK contract is formally migrated.
 
 ===============================================================================
-13. DEFINITION OF DONE FOR A CHANGE
+7. CURRENT IMPLEMENTATION STATUS
+===============================================================================
+
+A. Reactive Event Store — Stage 1.1: COMPLETE
+---------------------------------------------
+`forge/js/store.js` provides:
+
+- `workspaceStore`, a `nanostores` map.
+- `bindElement()` for two-way binding between DOM fields and the store.
+- `saveLargeFieldsToIDB()` and `loadLargeFieldsFromIDB()`.
+- `window.workspaceStore` for debugging.
+
+`forge/js/state.js` now:
+
+- Keeps `globalData` as the multi-project persistence container.
+- Reads current workspace state by merging persisted project data with `workspaceStore.get()`.
+- Leaves `updateCurrentStateFromUI()` as a deprecated no-op for backward compatibility.
+- Loads UI state by pushing project data into the reactive store.
+- Uses a store listener to synchronize workspace fields back into in-memory `globalData`.
+
+Active UI flow no longer depends on scraping the DOM to reconstruct current state.
+
+B. Async Persistence — Stage 1.2: PARTIALLY COMPLETE
+----------------------------------------------------
+`idb-keyval` is used for large fields:
+
+- `aiResponse`
+- `sessionLog`
+- `currentCode`
+
+IDB key pattern:
+
+    prometheus-idb-${projectName}-${field}
+
+Current issue:
+The large fields are saved to IndexedDB, but they are not yet removed or truncated in the `localStorage` representation of `globalData`. Therefore duplication and storage bloat can still occur.
+
+Required completion:
+- Serialize `globalData` for localStorage without full large-field values, or with a small bounded preview plus metadata.
+- Preserve a safe migration path so existing workspaces are not lost.
+- Make IDB authoritative for large fields when both sources exist.
+- Handle unavailable IndexedDB gracefully.
+- Add a regression test for very large `sessionLog`, `aiResponse`, and `currentCode`.
+
+C. AST-Based Parser — Stage 1.3: CORE COMPLETE
+----------------------------------------------
+`forge/js/parser.js` uses `marked.lexer()` instead of fragile whole-response regex parsing.
+
+It currently extracts:
+
+- Status, summary, assumptions, plan, manual actions, verification, questions.
+- `agent-state` JSON machine blocks.
+- Shell command blocks.
+- Command `expect` and `verify` metadata.
+- FIND/REPLACE patches.
+- File code blocks.
+- Requested read files.
+
+Still incomplete:
+- No formal schema validation for MACHINE BLOCK.
+- No strict payload envelope.
+- Filename inference remains heuristic.
+- Parser tests are manual rather than automated.
+
+D. Bridge and SSE Push Spine — Stage 2.1a: COMPLETE
+---------------------------------------------------
+`bridge-server/bridge.js` still uses Node's raw `http` module, but now includes:
+
+- Token authentication.
+- Health and info endpoints.
+- Folder search.
+- Project tree generation.
+- Safe project-relative file reads.
+- Command validation and execution.
+- Job IDs.
+- Server-Sent Events at `/events`.
+- Real-time `command_output` streaming.
+- `command_complete` events.
+- Static serving of Forge.
+
+`forge/js/bridge.js` includes:
+
+- Bridge settings persistence.
+- Health/token validation.
+- EventSource connection.
+- Live terminal display.
+- stdout/stderr streaming.
+- Terminal finalization with exit code.
+
+This is one-way server push over SSE, not a full WebSocket spine.
+
+E. Dock Automation — COMPLETE, WITH REFACTOR DEBT
+-------------------------------------------------
+The Dock exists because Chrome throttles background tabs. A dedicated popup window is currently the best MV3-compatible way to keep the AI page responsive while Forge remains the operator console.
+
+Current working behavior:
+
+- Forge has a single Dock & Sync action.
+- The popup opens only when requested.
+- The dock page does not automatically begin project setup merely because it loaded.
+- Background queues a pending sync if the dock tab is still loading.
+- The dock tab announces itself with `DOCK_HELLO`.
+- Background then sends `DOCK_SETUP`.
+- `dock-manager.js` waits for the composer, opens the sidebar, waits for the project list to stabilize, finds the project, creates it only if missing, clicks it, verifies selection, and reports explicit progress.
+- Forge must not send prompts through the dock unless dock state is `ready` and the dock project matches the currently selected Forge workspace.
+
+Qwen project-selection evidence:
+
+- Project rows use `.project-item`.
+- Project names use `.project-item-text`.
+- Row headers use `.project-item-header`.
+- Selected state is indicated by `.project-item-header.project-item-selected`.
+- A selected project URL has the form `/p/<project-uuid>`.
+- The sidebar can be collapsed using `.sidebar-hide-side` and/or `.sidebar-floating-collapse`.
+- The collapsed project list wrapper can use `.project-list-hidden`.
+- The sidebar expand button is `.sidebar-side-fold-container-open`.
+- The project creation modal input is `.pnn-edit__input`.
+- The confirmation button text is `Create project`.
+
+Current debt:
+Several of these selectors are hardcoded in `dock-manager.js`. They should be moved into `adapters.js` under the Qwen dock adapter without changing behavior.
+
+F. DOM Extraction and Monaco Handling — CORRECTED STATUS
+--------------------------------------------------------
+`dom-utils.js` contains React Fiber extraction functions such as:
+
+- `extractRawMarkdown()`
+- `extractFullCodeFromFiber()`
+- Monaco global fallback logic using `window.monaco`
+
+Under the current manifest, these are not reliable from standard content scripts because content scripts run in an isolated JavaScript world. They may silently return `null` or fall back to DOM extraction.
+
+The currently reliable code-block extraction path is DOM-based:
+
+- Locate `<pre>` / code body.
+- Strip code-header chrome.
+- Read Monaco `.view-lines` when present.
+- Sort rendered `.view-line` nodes by visual position.
+- Strip numeric gutter artifacts.
+- Preserve language from code/header metadata when available.
+
+Do not claim React Fiber extraction works from the isolated content-script world without proving the script is running in MAIN world.
+
+===============================================================================
+8. CASE STUDY — QWEN DOCK PROJECT SELECTION
+===============================================================================
+
+This case is now part of the engineering handoff because it exposed several important debugging and architectural mistakes.
+
+Original symptom
+----------------
+The Dock popup could open and identify an existing Qwen project, but it did not reliably select it. At times it appeared to report success while the AI page remained in the wrong workspace.
+
+Incorrect approaches tried
+--------------------------
+1. Repeatedly changing CSS selectors without identifying the actual click handler or execution-world constraints.
+2. Calling `.click()` on the outer project row.
+3. Dispatching synthetic events without coordinates or a complete pointer/mouse lifecycle.
+4. Attempting to read `__reactFiber$...` from the extension content script.
+5. Attempting to invoke React `onClick` props directly.
+6. Attempting to extract a project UUID from React props and force navigation to `/p/<uuid>`.
+7. Running an unbounded recursive React Fiber traversal in the console, which froze the page.
+8. Treating manual page-console diagnostics as proof that extension content-script code could access the same JavaScript objects.
+
+Root causes
+-----------
+A. Extension isolated world
+Standard MV3 content scripts cannot read JavaScript properties added by the page, including React Fiber keys. Manual DevTools console execution often runs in the page's main world, so it can see objects that the content script cannot.
+
+B. Wrong click target/event model
+The outer `.project-item` row was not a reliable click target. The working interaction required a full mouse/pointer event sequence sent to an inner element, allowing the event to bubble through the actual handler hierarchy.
+
+C. False-positive readiness
+The earlier code could treat the presence of a composer as proof that the correct project was selected. The composer can remain visible even when the project did not change.
+
+D. Unsafe speculative fallback
+The hard-navigation fallback depended on React internals that were inaccessible from the content script. Even if an ID-like string had been found, it could have belonged to another entity and navigated to the wrong project.
+
+Final working solution
+----------------------
+The current `dock-manager.js` solution is intentionally simple and evidence-based:
+
+1. Run only in the top frame.
+2. Mark the script loaded only after required dependencies exist.
+3. Wait for the chat composer before starting project synchronization.
+4. Ensure the sidebar is open.
+5. Wait for the project list to stabilize before deciding that a project is missing.
+6. Find the exact project row by normalized `.project-item-text`.
+7. If missing, create the project through the Qwen modal.
+8. If present, attempt a real click sequence against inner-to-outer targets:
+   - `.project-item-text`
+   - `.project-item-left`
+   - `.project-item-header`
+   - `.project-item`
+9. Dispatch a full event sequence:
+   - `pointerdown`
+   - `mousedown`
+   - `pointerup`
+   - `mouseup`
+   - `click`
+10. Use real bounding-box coordinates.
+11. Verify success after each attempt using either:
+   - URL change, or
+   - `.project-item-header.project-item-selected`
+12. If selection fails, report failure and log the row HTML plus the element covering the row.
+13. Never report `ready` unless the project is actually verified or was already selected.
+
+Engineering lessons
+-------------------
+A. Identify the JavaScript world before using framework internals.
+B. Page-console evidence is not extension-content-script evidence.
+C. Prefer the simplest supported interaction before attempting framework surgery.
+D. Use explicit success signals, not incidental page state.
+E. Do not add fallbacks that guess IDs, URLs, or navigation targets.
+F. Diagnostic scripts must be bounded and non-freezing.
+G. When multiple attempts fail, stop and re-examine runtime assumptions instead of escalating complexity.
+
+===============================================================================
+9. MASTER ROADMAP — CURRENT STATUS
+===============================================================================
+
+STAGE 1: Foundation Overhaul
+----------------------------
+
+1.1 Reactive Event Store
+Status: COMPLETE
+- `nanostores` introduced.
+- Workspace fields bound through `store.js`.
+- `updateCurrentStateFromUI()` deprecated as a no-op.
+
+1.2 Async Persistence
+Status: PARTIALLY COMPLETE
+- `idb-keyval` introduced.
+- Large fields are copied to IndexedDB.
+- Remaining work: stop duplicating full large-field values in localStorage and make IDB authoritative.
+
+1.3 AST-Based Parser
+Status: CORE COMPLETE
+- `marked.lexer()` integrated.
+- Section, command, patch, file, and MACHINE BLOCK extraction implemented.
+- Remaining work: schema validation and automated parser regression tests.
+
+1.4 Bridge Modernization
+Status: NOT STARTED
+- Current bridge remains raw Node `http`.
+- Fastify migration is still desirable, but not before current reliability cleanup and regression tests.
+
+STAGE 2: Push Infrastructure and Safe Extensibility
+---------------------------------------------------
+
+2.1a SSE Push Spine
+Status: COMPLETE
+- Bridge can push command output and completion events.
+- Forge displays a live terminal.
+
+2.1b WebSocket / Fastify Push Spine
+Status: NOT STARTED
+- Upgrade only when bidirectional messaging, stronger auth, schema validation, backpressure, scheduler events, or gateway routing are required.
+
+2.2 Sandboxed Plugins
+Status: NOT STARTED
+- Plugins currently run as trusted Forge-page code.
+- Move to Web Workers or sandboxed iframes with a typed `postMessage` contract.
+
+2.3 Capability-Based Tool Registry
+Status: NOT STARTED
+- Replace raw shell-string interpretation with structured tool intents where practical.
+- Keep the existing bridge allowlist until the registry is mature.
+
+STAGE 3: Ambient Agent and Omnichannel Gateway
+----------------------------------------------
+Status: NOT STARTED
+- Heartbeat scheduler.
+- Pluggable collectors.
+- Local pre-filtering.
+- AI triage.
+- Telegram/Discord gateway.
+
+STAGE 4: Reload-the-Gun Extension
+---------------------------------
+Status: NOT STARTED
+- Provider limit detection.
+- Account pooling.
+- Cooldown persistence.
+- Auto-switching via `agent_reload`.
+- Must remain isolated and optional.
+
+===============================================================================
+10. SPECIFIC CURRENT BUGS / RISKS TO KEEP VISIBLE
+===============================================================================
+
+P1 — localStorage duplication despite IndexedDB
+-----------------------------------------------
+`store.js` saves large fields to IDB, but `state.js` still serializes those same large fields inside `globalData` to localStorage. This can cause quota pressure and defeats part of Stage 1.2.
+
+P1 — Dead or misleading React Fiber / Monaco globals in content script
+----------------------------------------------------------------------
+`dom-utils.js` still contains code that assumes access to page JavaScript internals. Under the current manifest, that code cannot reliably work from an isolated content script. It should be removed, clearly marked experimental, or moved behind a verified MAIN-world bridge.
+
+P1 — Qwen Dock selectors are partially hardcoded
+------------------------------------------------
+The working solution currently embeds Qwen-specific selectors in `dock-manager.js`. This violates the adapter pattern and will make provider drift harder to manage. Refactor carefully after the current behavior is regression-tested.
+
+P1 — No automated regression suite
+----------------------------------
+Critical flows are still validated manually: prompt send, response capture, parsing, file writes, patches, bridge commands, dock sync, and project switching.
+
+P2 — Bridge is still a raw HTTP monolith
+----------------------------------------
+It works, but routing, validation, SSE lifecycle, plugin serving, and command execution are all in one file.
+
+P2 — Synthetic events are not trusted events
+--------------------------------------------
+The current Qwen Dock click sequence works, but another provider or a future Qwen update may reject `isTrusted: false` events. If that happens, do not immediately invent complex hacks. Re-run evidence-based diagnostics and consider MAIN-world injection or debugger-based input only with explicit user approval.
+
+P2 — Plugin loader is not sandboxed
+-----------------------------------
+Do not treat current plugins as safe untrusted code.
+
+P2 — Bridge SSE token appears in query string
+---------------------------------------------
+This is acceptable for a local loopback tool but should be revisited during bridge modernization.
+
+===============================================================================
+11. COMPATIBILITY IDENTIFIERS — DO NOT MASS-RENAME
+===============================================================================
+
+Legacy persistence keys:
+
+- `qwen-prompt-cockpit-v1`
+- `qwen-prompt-cockpit-global-v1`
+- `qwen-cockpit-settings`
+- `cockpit-fs`
+- `prometheus-idb-`
+
+Runtime identifiers:
+
+- `window.CockpitAPI`
+- `window.workspaceStore`
+- `globalThis.CockpitDOM`
+- `globalThis.CockpitAdapters`
+- `globalThis.__cockpitChatLoaded`
+- `globalThis.__cockpitCockpitLoaded`
+- `globalThis.__cockpitDockManagerLoaded`
+- `globalThis.__cockpitDomUtils`
+- `global.bridgeBroadcast`
+
+Bridge/service identifiers:
+
+- `qwen-bridge`
+- `QWEN_BRIDGE_PORT`
+- `~/.config/qwen-cockpit/bridge-token`
+
+Dock message contract:
+
+- `DOCK_ENSURE`
+- `DOCK_ENSURE_AND_SYNC`
+- `DOCK_SETUP`
+- `DOCK_HELLO`
+- `DOCK_PROGRESS`
+- `DOCK_STATE`
+
+Transport message contract:
+
+- `PING`
+- `LIST_AI_TABS`
+- `SELECT_TARGET`
+- `PROMPT_READY`
+- `INJECT_PROMPT`
+- `RESPONSE_SCRAPED`
+- `INJECT_RESPONSE`
+- `SESSION_STATE_CHANGED`
+- `PROBE_REQUEST`
+- `PROBE_DOM`
+- `CANCEL_CAPTURE`
+- `WAKE_UP`
+
+Do not rename these without a migration plan.
+
+===============================================================================
+12. SETUP, TESTING, AND REGRESSION CHECKLIST
+===============================================================================
+
+A. Bridge changes
+-----------------
+After changing `bridge-server/bridge.js`:
+
+    systemctl --user restart qwen-bridge
+
+If not using systemd, restart the bridge process manually.
+
+B. Extension changes
+--------------------
+After changing any file under `extension/`:
+
+1. Reload the extension in `chrome://extensions`.
+2. Refresh the Forge page.
+3. Close any existing Dock popup.
+4. Reopen the Dock popup through Forge.
+5. Refresh any ordinary AI chat tabs used for transport.
+
+Old popups and old tabs keep running old content scripts.
+
+C. Dock regression checklist
+----------------------------
+Test each case:
+
+1. Fresh popup opens only after the user clicks Dock & Sync.
+2. Popup does not begin project setup before `DOCK_SETUP` is received.
+3. Existing project is detected and selected.
+4. Existing project is not duplicated.
+5. Missing project is created once.
+6. Newly created project is selected.
+7. Switching from one Forge workspace to another resynchronizes the Dock.
+8. Prompt sending is blocked when Dock stage is not `ready`.
+9. Prompt sending is blocked when Dock project does not match Forge project.
+10. Failed Dock sync reports failure instead of false success.
+11. Console shows the attempted click target and whether it worked.
+12. Autonomous loop does not send until Dock sync succeeds.
+
+Expected success evidence:
+
+- URL changes to `/p/<uuid>`, or
+- target row header gains `.project-item-selected`, and
+- Dock status reaches `ready`.
+
+D. Response-capture regression checklist
+----------------------------------------
+Test:
+
+1. Short answer.
+2. Long answer with pauses.
+3. Multi-file answer.
+4. Answer containing fenced code blocks.
+5. Answer containing inline backticks.
+6. Answer ending with MACHINE BLOCK.
+7. Incomplete answer that should time out as `partial`, not `complete`.
+8. Qwen error card and regenerate path.
+9. Response comparison UI requiring human selection.
+10. Background-tab throttling behavior with and without Dock.
+
+E. Bridge regression checklist
+------------------------------
+Test:
+
+1. Successful command.
+2. Expected nonzero command.
+3. `(expect failure)` command.
+4. `(verify "...")` success.
+5. `(verify "...")` failure.
+6. Blocked command.
+7. Dangerous pattern rejection.
+8. Statelessness: `cd` does not persist.
+9. SSE live stdout.
+10. SSE live stderr.
+11. Terminal exit code.
+12. `/tree` and `/read` project awareness.
+13. Invalid token rejection.
+
+F. State regression checklist
+-----------------------------
+Test:
+
+1. Editing a workspace field updates the store.
+2. Programmatic store updates refresh the UI.
+3. Project switch preserves each workspace.
+4. Large `sessionLog` survives reload.
+5. Large `aiResponse` survives reload.
+6. Large `currentCode` survives reload.
+7. Browser refresh restores current project.
+8. Existing legacy data migrates without loss.
+
+===============================================================================
+13. DEBUGGING PROTOCOL FOR FUTURE SESSIONS
+===============================================================================
+
+When a UI or extension bug appears:
+
+1. Reproduce with the smallest possible action.
+2. Record exact console output, DOM evidence, URL changes, and UI state.
+3. Ask whether the code is running in:
+   - Forge page,
+   - background service worker,
+   - isolated content script,
+   - MAIN-world page script,
+   - bridge server.
+4. Do not assume page-console visibility equals content-script visibility.
+5. Identify the exact success signal before writing a fix.
+6. Make one change.
+7. Retest.
+8. If the fix fails, collect new evidence before changing strategy.
+9. Do not stack multiple speculative mechanisms.
+10. Do not add a fallback that guesses IDs, URLs, selectors, or completion status.
+11. Do not mark a failure as success because part of the page still looks usable.
+
+For provider DOM automation, always distinguish:
+
+- element found,
+- element visible,
+- element clickable,
+- click received,
+- application state changed,
+- desired workspace/project/chat selected.
+
+These are six different facts.
+
+===============================================================================
+14. DEFINITION OF DONE FOR A CHANGE
 ===============================================================================
 
 A change is done only when:
+
 1. The failure path was understood.
 2. Happy and failure paths work and are visible.
-3. A regression test is added.
-4. No secret/token is leaked.
-5. Documentation/handoff is updated.
+3. The runtime world and trust boundary were verified.
+4. Success is checked using an explicit signal, not an incidental condition.
+5. A regression test or written regression checklist is added.
+6. No secret/token is leaked.
+7. No speculative fallback remains that can mask future failures.
+8. Documentation/handoff is updated.
 
 ===============================================================================
-14. IMMEDIATE NEXT SESSION INSTRUCTIONS
+15. IMMEDIATE NEXT SESSION INSTRUCTIONS
 ===============================================================================
 
 Priority sequence:
 
-STEP A — Begin Stage 1.1 (Reactive Store)
------------------------------------------
-- Introduce `nanostores` (via ESM import map or lightweight bundler setup).
-- Create `forge/js/store.js`.
-- Migrate `sessionLog` and `aiResponse` to the reactive store.
-- Delete `updateCurrentStateFromUI()` from the codebase once migration is complete.
+STEP A — Preserve and verify the working Dock flow
+--------------------------------------------------
+Do not refactor `dock-manager.js` before running the Dock regression checklist. The current implementation is known-good as of 2026-10-26.
 
-STEP B — IndexedDB Persistence
-------------------------------
-- Introduce `idb-keyval`.
-- Migrate large text fields away from `localStorage` to prevent main-thread blocking.
+Confirm:
+
+- One Dock & Sync action opens and synchronizes the popup.
+- The popup does not auto-create projects merely because it loaded.
+- Existing projects are selected, not duplicated.
+- Missing projects are created.
+- The send guard blocks prompts when Dock project does not match Forge project.
+- Failed synchronization produces an explicit failed state.
+
+STEP B — Correct invalid page-world assumptions
+-----------------------------------------------
+Audit `dom-utils.js` and `content-chat.js` for React Fiber and Monaco global access.
+
+Either:
+
+1. remove the dead code,
+2. clearly mark it experimental and bypassed under isolated content scripts, or
+3. move it behind a verified MAIN-world injection bridge.
+
+Do not leave misleading code that appears to solve Monaco virtualization when the current runtime cannot access the required internals.
+
+STEP C — Complete true IndexedDB offloading
+-------------------------------------------
+Update `state.js` serialization so large fields are not fully duplicated in localStorage.
+
+Requirements:
+
+- Existing workspaces must migrate safely.
+- IDB should win when newer/larger than localStorage.
+- If IDB is unavailable, the app should degrade predictably rather than silently lose work.
+- `getCurrentState()` must still reconstruct full runtime state for prompts.
+
+STEP D — Adapterize Qwen Dock selectors
+---------------------------------------
+Move the confirmed Qwen Dock selectors and state classes from `dock-manager.js` into `adapters.js` without changing behavior.
+
+Candidate adapter data:
+
+- row selector
+- text selector
+- header selector
+- selected class
+- sidebar selector
+- collapsed classes
+- expand-button selector
+- hidden project-list class
+- create-project text matcher
+- modal input selectors
+- create confirmation matcher
+
+Keep the final click sequence and verification logic generic.
+
+STEP E — Then resume roadmap work
+---------------------------------
+After A–D, the next major architecture choice is either:
+
+1. Complete Stage 1.4: migrate the bridge to Fastify while preserving existing endpoints and SSE behavior, or
+2. Complete Stage 2.2: sandbox plugins before expanding the plugin system.
+
+Do not start Stage 3 or Stage 4 until storage, parser validation, bridge structure, and plugin sandboxing are safer.
 
 ===============================================================================
-15. FINAL GUIDANCE TO THE NEXT AI
+16. FINAL GUIDANCE TO THE NEXT AI
 ===============================================================================
 
-Think like the engineer joining a project with real users and preserved data. The user's central goal is a dependable, extensible local tool that can use free chat interfaces for real development work without API credits.
+Think like an engineer joining a project with real user data, real provider drift, and a working but fragile automation surface.
 
-We are now transitioning from a "survival-driven monolith" to an enterprise-grade architecture. Focus on decoupling: decouple UI from State, Parser from Markdown quirks, and Bridge routing from execution.
+The user's central goal is a dependable, extensible local tool that can use free chat interfaces for real development work without API credits.
 
-Immediate objective: Begin Stage 1.1 (Reactive Event Store).
+The current system is much stronger than the original monolith, but it is still operating against third-party web UIs that can change at any time. Prefer explicit state, verified selectors, bounded diagnostics, native event behavior, and hard failure signals.
+
+Most importantly: slow down on hard bugs. The Qwen Dock issue was not solved by repeatedly adding more speculative automation. It was solved by identifying the extension isolated-world boundary, using the correct inner click target, sending a complete event sequence, waiting for the project list to stabilize, and verifying the exact selected-state signal.
+
+Do not go in circles. Gather evidence, reason carefully, change one mechanism, and prove the result.

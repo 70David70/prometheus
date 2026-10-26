@@ -1175,15 +1175,20 @@ $("dockBtn").addEventListener("click", () => {
 // Helper for the autonomous loop to ensure the dock is synced before sending
 async function ensureDockReady() {
     const currentProject = $("projectSelect") ? $("projectSelect").value : '';
-    if (dockState.tabId != null && dockState.stage !== 'ready' && dockState.project !== currentProject) {
+    
+    // CRITICAL FIX: Use OR (||). If the dock is open but synced to the WRONG project, 
+    // we must force a re-sync before allowing any prompts to be sent.
+    if (dockState.tabId != null && (dockState.stage !== 'ready' || dockState.project !== currentProject)) {
         window.postMessage({
             type: 'FROM_COCKPIT',
-            action: 'DOCK_SYNC_PROJECT',
-            projectName: currentProject
+            action: 'DOCK_ENSURE_AND_SYNC',
+            provider: dockProviderGuess(),
+            projectName: currentProject,
+            force: true
         }, '*');
         
-        // Wait up to 15 seconds for it to become ready
-        for (let i = 0; i < 30; i++) {
+        // Wait up to 20 seconds for it to become ready AND match the project
+        for (let i = 0; i < 40; i++) {
             await sleep(500);
             if (dockState.stage === 'ready' && dockState.project === currentProject) return true;
             if (dockState.stage === 'failed') return false;
