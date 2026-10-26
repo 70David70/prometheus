@@ -334,16 +334,24 @@ app.get('/plugin/:name', async (request, reply) => {
 
 // ---------- TOKEN AUTH HOOK (for protected routes) ----------
 app.addHook('preHandler', async (request, reply) => {
-  // Skip auth for open routes already handled above
+  const url = request.url.split('?')[0];
+  
+  // Open routes
   const openPaths = ['/health', '/events', '/plugins'];
-  if (openPaths.includes(request.url.split('?')[0])) return;
-  if (request.url.startsWith('/plugin/')) return;
+  if (openPaths.includes(url)) return;
+  if (url.startsWith('/plugin/')) return;
   if (request.method === 'OPTIONS') return;
 
-  // Static file requests (GET without API prefix) are open
-  if (request.method === 'GET') return;
+  // Protected API GET routes
+  const protectedGets = ['/info', '/find', '/tree'];
+  const isProtectedGet = request.method === 'GET' && protectedGets.includes(url);
+  
+  // All POST routes are protected API calls
+  const isProtectedPost = request.method === 'POST';
 
-  // Protected routes require token
+  // If it's not a protected API route, it's a static file request (allow without token)
+  if (!isProtectedGet && !isProtectedPost) return;
+
   const provided = String(request.headers['x-bridge-token'] || '');
   if (provided !== TOKEN) {
     reply.code(401).send({ error: 'Invalid or missing bridge token.' });
