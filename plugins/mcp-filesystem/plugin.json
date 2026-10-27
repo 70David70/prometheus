@@ -1,0 +1,16 @@
+{
+  "id": "mcp-filesystem",
+  "name": "MCP Filesystem",
+  "version": "1.0.0",
+  "description": "Connects Prometheus to the official MCP Filesystem server via stdio.",
+  "dependencies": [],
+  "environments": {
+    "bridge": { "entry": "server.js" }
+  },
+  "config": {
+    "allowedDir": "/home/David/prometheus-r4-test"
+  },
+  "capabilities": {
+    "provides": ["tools.mcp.filesystem"]
+  }
+}
