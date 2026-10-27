@@ -4,6 +4,7 @@
 
 import { $ } from './dom.js';
 import { getCurrentState } from './state.js';
+import { bridgeSettings, bridgeHeaders } from './bridge.js';
 
 function section(title, body) {
   const text = String(body || "").trim();
@@ -60,7 +61,9 @@ function agentOutputFormat() {
     "7. COMMANDS: if commands must be run, output each command in its own shell block. The first line must be: # COMMAND: short label. You can add (expect <code>) or (expect failure) for expected failures. You can also add (verify \"substring\") to ensure the command's stdout/stderr contains a specific success message. Example: # COMMAND: run tests (verify \"ALL TESTS PASSED\"). CRITICAL: Do NOT use shell operators like &&, ||, pipes |, or redirection >, <. The local bridge security filter blocks these characters. Use simple, separate commands. CRITICAL: Each command runs in a new, stateless shell process. Do NOT use `cd` to change directories, as it will not persist to the next command. Always use paths relative to the project root.",
     "8. MANUAL ACTIONS: if I must click, configure, install, or observe something, list exact steps.",
     "9. VERIFICATION: how I know the step worked.",
-    "10. MACHINE BLOCK: end with a fenced block named agent-state containing JSON with these keys: status, next_action, files, commands, questions, expected_verification, read_files.",
+        "10. MACHINE BLOCK: end with a fenced block named agent-state containing JSON with these keys: status, next_action, files, commands, questions, expected_verification, read_files, tool_calls.",
+    "    - tool_calls: Use this array to invoke registered plugins/tools. Format: [{\"name\": \"tool_name\", \"arguments\": { ... }}].",
+    "    - CRITICAL: If a registered tool exists for a task, use `tool_calls` INSTEAD of a shell command.",
     "11. FILE AWARENESS: the FILE MANIFEST above shows the project tree. If you must see the contents of specific existing files before acting, list their paths in the read_files array of the machine block, e.g. \"read_files\": [\"myCowsay.c\", \"Makefile\"]. I will load them and return them under RELEVANT CODE.",
     "12. AUTOMATED TESTING: When implementing complex logic, write a small test script (e.g. test.py or test.js) that verifies the feature. The script should exit with 0 on success and non-zero on failure. Run it with: `# COMMAND: run tests`. If it fails, I will return the test output for you to diagnose.",
     "",
@@ -222,13 +225,41 @@ const templates = {
   }
 };
 
-export function buildPrompt() {
+export async function buildPrompt() {
   const state = getCurrentState();
   const pluginTemplate = window.CockpitAPI.getTemplate(state.template);
   const template = pluginTemplate || templates[state.template] || templates.agent_start;
-  const promptText = template.build(state);
-  window.CockpitAPI.emit('promptBuilt', promptText);
-  return promptText;
+  let promptText = template.build(state);
+
+  // Fetch and inject registered tools
+  let toolsSection = "";
+  try {
+    const res = await fetch(bridgeSettings.url + "/api/tools", { headers: bridgeHeaders() });
+    if (res.ok) {
+      const data = await res.json();
+      const tools = data.tools || [];
+      if (tools.length > 0) {
+        toolsSection = "\n\n### REGISTERED TOOLS (Plugin Capabilities)\n";
+        toolsSection += "You have access to the following specialized tools. Use these INSTEAD of shell commands when applicable.\n";
+        toolsSection += "To use a tool, add it to the `tool_calls` array in your MACHINE BLOCK.\n\n";
+        for (const tool of tools) {
+          toolsSection += `- **${tool.name}**: ${tool.description}\n`;
+          if (tool.parameters && tool.parameters.properties) {
+            const args = Object.entries(tool.parameters.properties)
+              .map(([k, v]) => `  - ${k} (${v.type}${tool.parameters.required && tool.parameters.required.includes(k) ? ', required' : ''}): ${v.description || ''}`)
+              .join('\n');
+            if (args) toolsSection += args + '\n';
+          }
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('[Prometheus] Failed to load tools for prompt:', e);
+  }
+
+  const finalPrompt = promptText + toolsSection;
+  window.CockpitAPI.emit('promptBuilt', finalPrompt);
+  return finalPrompt;
 }
 
 export function populateTemplateSelect() {

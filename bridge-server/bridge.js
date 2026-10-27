@@ -308,30 +308,62 @@ app.get('/events', (request, reply) => {
   });
 });
 
-// Plugin list
+// Plugin list (Scans subdirectories for UI environment plugins declared in plugin.json)
 app.get('/plugins', async () => {
   const PLUGINS_DIR = path.join(__dirname, '..', 'plugins');
   try {
     if (!fs.existsSync(PLUGINS_DIR)) fs.mkdirSync(PLUGINS_DIR, { recursive: true });
-    const files = fs.readdirSync(PLUGINS_DIR).filter(f => f.endsWith('.js'));
-    return { plugins: files };
+
+    const uiPlugins = [];
+    const entries = fs.readdirSync(PLUGINS_DIR, { withFileTypes: true });
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue; // Ignore loose files
+
+      const manifestPath = path.join(PLUGINS_DIR, entry.name, 'plugin.json');
+      if (!fs.existsSync(manifestPath)) continue;
+
+      try {
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        // Only expose plugins that explicitly declare a UI environment
+        if (manifest.environments && manifest.environments.ui && manifest.environments.ui.entry) {
+          // Format: "plugin-id/entry-file.js" (e.g., "git-auto-commit/client.js")
+          uiPlugins.push(`${entry.name}/${manifest.environments.ui.entry}`);
+        }
+      } catch (e) {
+        console.warn(`[Prometheus Bridge] Failed to parse manifest for UI plugin ${entry.name}:`, e.message);
+      }
+    }
+
+    return { plugins: uiPlugins };
   } catch (e) {
     return { plugins: [] };
   }
 });
 
-// Plugin source
-app.get('/plugin/:name', async (request, reply) => {
-  const name = request.params.name;
-  if (!/^[a-zA-Z0-9_.-]+\.js$/.test(name)) {
-    return reply.code(400).send({ error: 'Invalid plugin name' });
+// Plugin source (Serves UI plugin entry files securely using Fastify wildcard)
+app.get('/plugin/*', async (request, reply) => {
+  // Fastify wildcard captures the rest of the path in request.params['*']
+  const relativePath = request.params['*'];
+
+  // Security: prevent path traversal and ensure it's a JS file
+  if (!relativePath || relativePath.includes('..') || !relativePath.endsWith('.js')) {
+    return reply.code(400).send({ error: 'Invalid plugin path' });
   }
+
   const PLUGINS_DIR = path.join(__dirname, '..', 'plugins');
-  const p = path.join(PLUGINS_DIR, name);
-  if (fs.existsSync(p)) {
-    reply.type('application/javascript').send(fs.readFileSync(p, 'utf8'));
+  const absolutePath = path.join(PLUGINS_DIR, relativePath);
+
+  // Defense in depth: ensure the resolved path is strictly inside the plugins directory
+  if (!absolutePath.startsWith(PLUGINS_DIR)) {
+    return reply.code(400).send({ error: 'Invalid plugin path' });
+  }
+
+  if (fs.existsSync(absolutePath) && fs.statSync(absolutePath).isFile()) {
+    reply.type('application/javascript').send(fs.readFileSync(absolutePath, 'utf8'));
     return;
   }
+
   return reply.code(404).send({ error: 'Plugin not found' });
 });
 

@@ -44,10 +44,10 @@ function extractAgentState(block) {
     const parsed = JSON.parse(jsonStr);
     if (!parsed || typeof parsed !== "object") return null;
     const hasStatus = parsed.status !== undefined;
-    const hasAgentKey = parsed.next_action !== undefined || parsed.questions !== undefined ||
+        const hasAgentKey = parsed.next_action !== undefined || parsed.questions !== undefined ||
       parsed.files !== undefined || parsed.commands !== undefined ||
       parsed.expected_verification !== undefined || parsed.memory !== undefined ||
-      parsed.read_files !== undefined;
+      parsed.read_files !== undefined || parsed.tool_calls !== undefined;
     if (hasStatus && hasAgentKey) return parsed;
   } catch (e) {
     console.warn('[Parser] Agent state JSON parse failed:', e.message);
@@ -123,13 +123,30 @@ export function parseAgentResponse(text) {
   }
 
   for (const token of tokens) {
-    // 1. Detect Section Headers
+        // 1. Detect Section Headers (Markdown Headings)
     if (token.type === 'heading') {
       const normalized = normalizeHeader(token.text);
       if (normalized) {
         currentSection = normalized;
         if (!sectionContent[currentSection]) sectionContent[currentSection] = [];
         continue;
+      }
+    }
+
+    // 1b. Detect Section Headers (Plain Text Paragraphs like "STATUS: READY")
+    // This handles cases where the AI omits the ### markdown prefix as instructed.
+    if (token.type === 'paragraph') {
+      const text = (token.text || token.raw || '').trim();
+      const match = text.match(/^([A-Z0-9\s\/]+?):\s*/);
+      if (match) {
+        const normalized = normalizeHeader(match[1]);
+        if (normalized) {
+          currentSection = normalized;
+          if (!sectionContent[currentSection]) sectionContent[currentSection] = [];
+          const remainingText = text.slice(match[0].length).trim();
+          if (remainingText) sectionContent[currentSection].push(remainingText);
+          continue;
+        }
       }
     }
 

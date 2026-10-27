@@ -300,11 +300,12 @@ function renderChecklist(parsed) {
     const container = $("checklist");
     container.innerHTML = "";
 
+        const hasToolCalls = parsed.agentState && parsed.agentState.tool_calls && parsed.agentState.tool_calls.length > 0;
     const hasContent =
         parsed.status || parsed.summary || parsed.plan ||
         parsed.manualActions || parsed.verification || parsed.questions ||
         parsed.files.length || parsed.commands.length || parsed.patches.length ||
-        (parsed.readFiles && parsed.readFiles.length);
+        (parsed.readFiles && parsed.readFiles.length) || hasToolCalls;
 
     if (!hasContent) {
         container.innerHTML = "<p class='hint'>Could not parse agent sections. Ensure AI uses the correct headers.</p>";
@@ -493,7 +494,8 @@ function renderChecklist(parsed) {
     if (parsed.readFiles && parsed.readFiles.length) addSection("REQUESTED FILES (auto-loading into CURRENT CODE)", parsed.readFiles, "list");
     if (parsed.files.length) addSection("FILES TO CREATE / EDIT", parsed.files, "files");
     if (parsed.patches.length) addSection("PATCHES TO APPLY", parsed.patches, "patches");
-    if (parsed.commands.length) addSection("COMMANDS TO RUN", parsed.commands, "commands");
+        if (parsed.commands.length) addSection("COMMANDS TO RUN", parsed.commands, "commands");
+    if (hasToolCalls) addSection("TOOLS TO INVOKE", parsed.agentState.tool_calls.map(t => `${t.name} -> ${JSON.stringify(t.arguments || {})}`), "list");
     if (parsed.manualActions) addSection("MANUAL ACTIONS", parsed.manualActions);
     if (parsed.verification) addSection("VERIFICATION", parsed.verification);
 
@@ -663,13 +665,13 @@ async function init() {
         }
     });
 
-    $("buildBtn").addEventListener("click", () => {
-        $("promptOut").value = buildPrompt();
+        $("buildBtn").addEventListener("click", async () => {
+        $("promptOut").value = await buildPrompt();
         toast("Prompt built");
     });
 
-    $("copyPromptBtn").addEventListener("click", () => {
-        const text = $("promptOut").value || buildPrompt();
+        $("copyPromptBtn").addEventListener("click", async () => {
+        const text = $("promptOut").value || await buildPrompt();
         $("promptOut").value = text;
         copyText(text);
     });
@@ -737,14 +739,14 @@ async function init() {
         await applyAllPatches(lastParsed);
     });
 
-    $("reloadContextBtn").addEventListener("click", () => {
+        $("reloadContextBtn").addEventListener("click", async () => {
         scheduleSave();
         if (lastParsed && lastParsed.agentState) {
             updateLastAgentState(JSON.stringify(lastParsed.agentState, null, 2));
         }
         $("template").value = "agent_reload";
         scheduleSave();
-        const prompt = buildPrompt();
+        const prompt = await buildPrompt();
         $("promptOut").value = prompt;
         copyText(prompt);
         toast("Reload prompt built and copied. Paste it into a new chat session.");
@@ -775,37 +777,102 @@ async function init() {
     $("terminalCloseBtn").addEventListener("click", () => {
         hideTerminal();
     });
-    async function loadPlugins() {
+        async function loadPlugins() {
         try {
-            const res = await fetch(bridgeSettings.url + "/plugins", { headers: bridgeHeaders() });
-            const data = await res.json();
-            if (!data.plugins || !data.plugins.length) {
-                $("pluginCount").textContent = "(0 loaded)";
-                return;
-            }
+            // 1. Load Registry Tools (Bridge Environment)
+            const toolsRes = await fetch(bridgeSettings.url + "/api/tools", { headers: bridgeHeaders() });
+            const toolsData = await toolsRes.json();
+            const tools = toolsData.tools || [];
 
-            let loaded = 0;
-            for (const file of data.plugins) {
+            // 2. Load Legacy/UI Plugins (UI Environment - kept for future UI-only plugins)
+            const legacyRes = await fetch(bridgeSettings.url + "/plugins", { headers: bridgeHeaders() });
+            const legacyData = await legacyRes.json();
+            const legacyFiles = legacyData.plugins || [];
+
+            let legacyLoaded = 0;
+            for (const file of legacyFiles) {
                 try {
                     const codeRes = await fetch(bridgeSettings.url + "/plugin/" + file, { headers: bridgeHeaders() });
                     const code = await codeRes.text();
-                    // Sandboxed execution
                     const fn = new Function('CockpitAPI', '$', code);
                     fn(window.CockpitAPI, $);
-                    loaded++;
+                    legacyLoaded++;
                 } catch (e) {
-                    window.CockpitAPI.log('core', `Failed to load ${file}: ${e.message}`);
+                    window.CockpitAPI.log('core', `Failed to load UI plugin ${file}: ${e.message}`);
                 }
             }
-            $("pluginCount").textContent = `(${loaded} loaded)`;
+
+            $("pluginCount").textContent = `(${tools.length} tools, ${legacyLoaded} UI plugins)`;
 
             const list = $("pluginList");
             list.innerHTML = "";
+
+            // Render Registry Tools
+            tools.forEach(tool => {
+                const div = document.createElement("div");
+                div.style.cssText = "background: #071021; padding: 12px; border-radius: 6px; border: 1px solid #28406b; font-size: 13px; flex: 1; min-width: 250px;";
+                div.innerHTML = `
+                    <strong>🛠️ ${tool.name}</strong>
+                    <p class="hint" style="margin: 4px 0 8px;">${tool.description}</p>
+                    <button class="run-tool-btn" data-tool="${tool.name}" style="padding: 4px 10px; font-size: 12px; background: #1d4ed8; border-color: #3b82f6;">Run Tool</button>
+                `;
+                list.appendChild(div);
+            });
+
+            // Render Legacy UI Plugins
             Object.values(window.CockpitAPI._plugins).forEach(p => {
                 const div = document.createElement("div");
-                div.style.cssText = "background: #071021; padding: 8px 12px; border-radius: 6px; border: 1px solid #28406b; font-size: 13px;";
-                div.innerHTML = `<strong>${p.name}</strong> <span class="hint">v${p.version}</span>`;
+                div.style.cssText = "background: #071021; padding: 12px; border-radius: 6px; border: 1px solid #28406b; font-size: 13px; flex: 1; min-width: 250px;";
+                div.innerHTML = `<strong>🧩 ${p.name}</strong> <span class="hint">v${p.version} (UI)</span>`;
                 list.appendChild(div);
+            });
+
+            // Wire up Run Tool buttons
+            document.querySelectorAll('.run-tool-btn').forEach(btn => {
+                btn.addEventListener('click', async (e) => {
+                    const toolName = e.target.dataset.tool;
+                    const toolDef = tools.find(t => t.name === toolName);
+                    
+                    let args = {};
+                    if (toolDef.parameters && toolDef.parameters.properties) {
+                        for (const [key, schema] of Object.entries(toolDef.parameters.properties)) {
+                            // Auto-fill 'cwd' from the Execution Targets UI to save time
+                            if (key === 'cwd') {
+                                args[key] = $("projectPath").value;
+                                if (!args[key]) {
+                                    toast("Please set a Project Path in Execution Targets first.");
+                                    return;
+                                }
+                                continue;
+                            }
+                            const val = prompt(`${toolName} -> ${key} (${schema.description})`);
+                            if (val === null) return; // User cancelled
+                            args[key] = val;
+                        }
+                    }
+
+                    e.target.textContent = "Running...";
+                    e.target.disabled = true;
+                    try {
+                        const res = await fetch(`${bridgeSettings.url}/api/tools/${toolName}/execute`, {
+                            method: 'POST',
+                            headers: bridgeHeaders(),
+                            body: JSON.stringify(args)
+                        });
+                        const result = await res.json();
+                        if (result.success) {
+                            toast(`✅ ${toolName} executed successfully`);
+                            window.CockpitAPI.log('core', `${toolName} result: ${JSON.stringify(result.result)}`);
+                        } else {
+                            toast(`❌ ${toolName} failed: ${result.error}`);
+                        }
+                    } catch (err) {
+                        toast(`❌ Network error: ${err.message}`);
+                    } finally {
+                        e.target.textContent = "Run Tool";
+                        e.target.disabled = false;
+                    }
+                });
             });
 
         } catch (e) {
@@ -900,9 +967,10 @@ async function handleResponseReceived() {
         return;
     }
 
+        const hasToolCalls = parsed.agentState && parsed.agentState.tool_calls && parsed.agentState.tool_calls.length > 0;
     const hasActions = (parsed.files && parsed.files.length) ||
         (parsed.patches && parsed.patches.length) ||
-        (parsed.commands && parsed.commands.length);
+        (parsed.commands && parsed.commands.length) || hasToolCalls;
 
     if (!hasActions) {
         stopLoop("No executable actions in response. Review manually.");
@@ -1137,7 +1205,7 @@ $("sendToChatBtn").addEventListener("click", async () => {
         }
     }
 
-    const promptText = $("promptOut").value || buildPrompt();
+    const promptText = $("promptOut").value || await buildPrompt();
     $("promptOut").value = promptText;
 
     // Mint a correlation id and remember it; RECEIVE_RESPONSE must match it.
