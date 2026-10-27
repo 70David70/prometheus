@@ -7,6 +7,7 @@ import { scheduleSave } from './state.js';
 import { workspaceStore } from './store.js';
 import { buildPrompt } from './prompts.js';
 import { ensureProjectDir, writeFileByPath, applyPatch } from './filesystem.js';
+import { bridgeSettings, bridgeHeaders } from './bridge.js';
 
 export const loopState = {
   enabled: false,
@@ -42,30 +43,30 @@ export function stopLoop(reason) {
 }
 
 function errorSignature(results) {
-    return results
-        .filter(r => !r.ok)
-        .map(r => {
-            const action = r.command || r.path || "unknown action";
-            const code = r.code === undefined || r.code === null
-                ? "n/a"
-                : String(r.code);
-            const detail = String(r.stderr || r.error || "")
-                .trim()
-                .slice(0, 150);
+  return results
+    .filter(r => !r.ok)
+    .map(r => {
+      const action = r.command || r.path || "unknown action";
+      const code = r.code === undefined || r.code === null
+        ? "n/a"
+        : String(r.code);
+      const detail = String(r.stderr || r.error || "")
+        .trim()
+        .slice(0, 150);
 
-            return `${action}|code:${code}|${detail}`;
-        })
-        .join(" | ");
+      return `${action}|code:${code}|${detail}`;
+    })
+    .join(" | ");
 }
 
 // Shared report builder (used by the manual button AND the loop)
-export function buildAndSendReport(status, output) {
+export async function buildAndSendReport(status, output) {
   if (!output || !output.trim()) {
     toast("Report is empty — nothing to send.");
     return false;
   }
   const clean = output.trim();
-    const errorLogVal = "ACTION REPORT:\nStatus: " + status.toUpperCase() + "\nOutput:\n" + clean;
+  const errorLogVal = "ACTION REPORT:\nStatus: " + status.toUpperCase() + "\nOutput:\n" + clean;
   workspaceStore.setKey('errorLog', errorLogVal);
 
   const previousLog = (workspaceStore.get().sessionLog || "").trim();
@@ -77,13 +78,13 @@ export function buildAndSendReport(status, output) {
   const TRUNCATION_MARKER = "[Earlier session history trimmed to keep Prometheus responsive]\n";
 
   const finalLog = combinedLog.length > MAX_SESSION_LOG_CHARS
-      ? TRUNCATION_MARKER + combinedLog.slice(-(MAX_SESSION_LOG_CHARS - TRUNCATION_MARKER.length))
-      : combinedLog;
-      
+    ? TRUNCATION_MARKER + combinedLog.slice(-(MAX_SESSION_LOG_CHARS - TRUNCATION_MARKER.length))
+    : combinedLog;
+
   workspaceStore.setKey('sessionLog', finalLog);
   workspaceStore.setKey('template', "agent_report");
 
-  $("promptOut").value = buildPrompt();
+  $("promptOut").value = await buildPrompt();
   $("reportOutput").value = "";
   const radio = document.querySelector('input[name="stepStatus"][value="' + status + '"]');
   if (radio) radio.checked = true;
@@ -120,12 +121,12 @@ async function loopRunCommands(commands) {
     const cmd = (typeof c === 'object' && c.text) ? c.text : c;
     const expect = (typeof c === 'object' && c.expect !== undefined) ? c.expect : 0;
     const verify = (typeof c === 'object' && c.verify) ? c.verify : null;
-    
+
     updateLoopStatus("Running: " + cmd);
     const res = await window.CockpitAPI.runCommand(cmd, { silent: true });
     const blocked = res.blocked === true;
     const failed = blocked || (res.error !== undefined && res.code === undefined);
-    
+
     let ok = false;
     let verifyFailed = false;
     if (!failed) {
@@ -134,7 +135,7 @@ async function loopRunCommands(commands) {
       } else {
         ok = res.code === expect;
       }
-      
+
       // Output verification
       if (ok && verify) {
         const output = (res.stdout || "") + "\n" + (res.stderr || "");
@@ -161,14 +162,43 @@ async function loopRunCommands(commands) {
   return { ok: results.every(r => r.ok), results };
 }
 
+async function loopExecuteTools(toolCalls) {
+  if (!toolCalls || !Array.isArray(toolCalls) || toolCalls.length === 0) {
+    return { ok: true, results: [] };
+  }
+  const results = [];
+  for (const call of toolCalls) {
+    if (!call.name) continue;
+    updateLoopStatus("Executing tool: " + call.name);
+    try {
+      const res = await fetch(`${bridgeSettings.url}/api/tools/${call.name}/execute`, {
+        method: 'POST',
+        headers: bridgeHeaders(),
+        body: JSON.stringify(call.arguments || {})
+      });
+      const data = await res.json();
+      results.push({
+        name: call.name,
+        args: call.arguments,
+        ok: data.success === true,
+        result: data.result !== undefined ? data.result : (data.error || "No result returned")
+      });
+    } catch (e) {
+      results.push({ name: call.name, args: call.arguments, ok: false, result: "Network error: " + e.message });
+    }
+    await sleep(200);
+  }
+  return { ok: results.every(r => r.ok), results };
+}
+
 function summarizeError(stdout, stderr) {
   const err = (stderr || stdout || "").trim();
   if (!err) return "(empty)";
-  
+
   const lines = err.split("\n");
   const hints = [];
-  
-    if (/command not found/i.test(err)) hints.push("Command not found. Check if it's installed or in the PATH.");
+
+  if (/command not found/i.test(err)) hints.push("Command not found. Check if it's installed or in the PATH.");
   if (/no such file or directory|ENOENT/i.test(err)) hints.push("File or directory not found. Verify the path or create it first.");
   if (/syntaxerror|syntax error|error:/i.test(err)) hints.push("Syntax or compile error. Fix the code based on the line number below.");
   if (/permission denied/i.test(err)) hints.push("Permission denied. Check file permissions.");
@@ -178,7 +208,7 @@ function summarizeError(stdout, stderr) {
 
   // Limit output to last 40 lines to avoid flooding the AI's context window
   const truncated = lines.slice(-40).join("\n");
-  
+
   if (hints.length > 0) {
     return "🤖 AI DIAGNOSIS HINTS:\n- " + hints.join("\n- ") + "\n\nTRUNCATED ERROR OUTPUT (last 40 lines):\n" + truncated;
   }
@@ -198,8 +228,8 @@ export async function executeLoopActions(parsed) {
     execResults.push(...wr.results);
     reportParts.push("FILES WRITTEN:\n" + wr.results.map(r => {
       if (r.ok) return "  ✓ " + r.path;
-      const hint = /no such file|ENOENT/i.test(r.error) ? " [HINT: Parent directory might not exist. Create it first.]" : 
-                   /permission/i.test(r.error) ? " [HINT: Permission denied.]" : "";
+      const hint = /no such file|ENOENT/i.test(r.error) ? " [HINT: Parent directory might not exist. Create it first.]" :
+        /permission/i.test(r.error) ? " [HINT: Permission denied.]" : "";
       return "  ✗ " + r.path + " — " + r.error + hint;
     }).join("\n"));
   }
@@ -216,6 +246,19 @@ export async function executeLoopActions(parsed) {
     }).join("\n"));
   }
 
+  // 3. Execute Registered Tools (from MACHINE BLOCK)
+  if (parsed.agentState && parsed.agentState.tool_calls && parsed.agentState.tool_calls.length) {
+    const tr = await loopExecuteTools(parsed.agentState.tool_calls);
+    if (!tr.ok) allOk = false;
+    execResults.push(...tr.results.map(r => ({ command: `TOOL:${r.name}`, ok: r.ok, error: r.result })));
+    reportParts.push("TOOLS EXECUTED:\n" + tr.results.map(r => {
+      const statusIcon = r.ok ? "✓" : "✗";
+      const argsStr = r.args ? JSON.stringify(r.args) : "{}";
+      const resultStr = typeof r.result === 'object' ? JSON.stringify(r.result) : String(r.result);
+      return `  ${statusIcon} ${r.name}(${argsStr})\n     -> ${resultStr}`;
+    }).join("\n"));
+  }
+
   if (parsed.commands && parsed.commands.length) {
     const cr = await loopRunCommands(parsed.commands);
     if (!cr.ok) allOk = false;
@@ -225,22 +268,22 @@ export async function executeLoopActions(parsed) {
       const errOutput = r.ok ? (r.stderr || "(empty)") : summarizeError(r.stdout, r.stderr);
       const expectStr = (r.expected !== undefined && r.expected !== 0) ? ` (expected: ${r.expected === -1 ? 'failure' : r.expected})` : "";
       const verifyStr = r.verify ? ` (verify: "${r.verify}")` : "";
-      
+
       let finalStderr = errOutput;
       if (!r.ok && r.verifyFailed) {
         finalStderr = "🤖 AI DIAGNOSIS HINTS:\n- Verification failed. The output did not contain the expected string: \"" + r.verify + "\"\n\n" + (r.stderr || "(empty)");
       }
-      
+
       return "COMMAND: " + r.command +
-      "\nEXIT CODE: " + r.code + (r.blocked ? " (BLOCKED)" : "") + expectStr + verifyStr +
-      "\nSTDOUT:\n" + output +
-      "\nSTDERR:\n" + finalStderr;
+        "\nEXIT CODE: " + r.code + (r.blocked ? " (BLOCKED)" : "") + expectStr + verifyStr +
+        "\nSTDOUT:\n" + output +
+        "\nSTDERR:\n" + finalStderr;
     }).join("\n\n"));
   }
 
   const reportOutput = reportParts.join("\n\n");
   const status = allOk ? "success" : "failed";
-  
+
   let finalReport = reportOutput;
   if (!allOk) {
     finalReport = "⚠️ DIAGNOSIS REQUIRED: The previous action failed. Analyze the STDERR/STDOUT below carefully. Do NOT repeat the exact same command without fixing the root cause. Fix the code or command and try again.\n\n" + reportOutput;
@@ -267,7 +310,7 @@ export async function executeLoopActions(parsed) {
     loopState.lastErrorSig = null;
   }
 
-   if (loopState.autoReport) {
+  if (loopState.autoReport) {
     updateLoopStatus("Sending report to AI...");
     buildAndSendReport(status, finalReport);
     updateLoopStatus("Waiting for AI response...");
@@ -288,7 +331,7 @@ export function showApprovalGate(parsed) {
   gate.innerHTML =
     '<h3 style="color:#3b82f6;">⏯ LOOP APPROVAL GATE</h3>' +
     '<p class="hint" style="margin-bottom:10px;">' +
-    (parsed.files.length || 0) + ' file(s), ' + (parsed.patches.length || 0) + ' patch(es), ' + (parsed.commands.length || 0) + ' command(s) ready. Review below, then continue.' +
+    (parsed.files.length || 0) + ' file(s), ' + (parsed.patches.length || 0) + ' patch(es), ' + (parsed.commands.length || 0) + ' command(s), ' + ((parsed.agentState && parsed.agentState.tool_calls ? parsed.agentState.tool_calls.length : 0) || 0) + ' tool(s) ready. Review below, then continue.' +
     '</p>' +
     '<div class="toolbar">' +
     '<button id="loopExecuteBtn" style="background:#166534; border-color:#15803d;">▶ Execute & Continue Loop</button>' +
@@ -301,8 +344,8 @@ export function showApprovalGate(parsed) {
     if (g) g.remove();
 
     if (!loopState.enabled) {
-        toast("Loop is stopped; pending actions were not executed.");
-        return;
+      toast("Loop is stopped; pending actions were not executed.");
+      return;
     }
 
     await executeLoopActions(parsed);
