@@ -35,26 +35,26 @@ const ALLOWED_PREFIXES = [
 
 // ---------- SAFETY LAYER 2: dangerous-pattern blocklist ----------
 const DANGEROUS_PATTERNS = [
-  { re: /\bsudo\b/i,                                    why: 'privilege escalation (sudo)' },
-  { re: /\bsu\s/i,                                      why: 'user switch (su)' },
-  { re: /\brm\s+(-\w+\s+)*-\w*r/i,                      why: 'recursive rm' },
-  { re: /\brm\s+(-\w+\s+)*(~|\$HOME)\b/i,               why: 'rm of home directory' },
-  { re: /\brm\s+(-\w+\s+)*\/(\s|$)/i,                   why: 'rm of root directory' },
-  { re: /\bmkfs/i,                                      why: 'filesystem format (mkfs)' },
-  { re: /\bdd\b/i,                                      why: 'raw disk tool (dd)' },
-  { re: /\b(shred|wipe|scrub)\b/i,                      why: 'secure erase tool' },
-  { re: /\b(shutdown|reboot|halt|poweroff)\b/i,         why: 'power control' },
-  { re: /\bchown\b/i,                                   why: 'ownership change (chown)' },
+  { re: /\bsudo\b/i, why: 'privilege escalation (sudo)' },
+  { re: /\bsu\s/i, why: 'user switch (su)' },
+  { re: /\brm\s+(-\w+\s+)*-\w*r/i, why: 'recursive rm' },
+  { re: /\brm\s+(-\w+\s+)*(~|\$HOME)\b/i, why: 'rm of home directory' },
+  { re: /\brm\s+(-\w+\s+)*\/(\s|$)/i, why: 'rm of root directory' },
+  { re: /\bmkfs/i, why: 'filesystem format (mkfs)' },
+  { re: /\bdd\b/i, why: 'raw disk tool (dd)' },
+  { re: /\b(shred|wipe|scrub)\b/i, why: 'secure erase tool' },
+  { re: /\b(shutdown|reboot|halt|poweroff)\b/i, why: 'power control' },
+  { re: /\bchown\b/i, why: 'ownership change (chown)' },
   { re: /\bchmod\s+(-\w+\s+)*\d{3,4}\s+(~|\$HOME|\*|\/)/, why: 'chmod on home/root/star' },
-  { re: /\b(useradd|userdel|usermod|passwd)\b/i,        why: 'account management' },
-  { re: /\bcrontab\b/i,                                 why: 'scheduled task (crontab)' },
-  { re: /(iptables|nftables|\bufw\b|firewall-cmd)/i,    why: 'firewall modification' },
+  { re: /\b(useradd|userdel|usermod|passwd)\b/i, why: 'account management' },
+  { re: /\bcrontab\b/i, why: 'scheduled task (crontab)' },
+  { re: /(iptables|nftables|\bufw\b|firewall-cmd)/i, why: 'firewall modification' },
   { re: /\/dev\/(sd[a-z]|nvme|hd[a-z]|disk|mmcblk|xvd)/i, why: 'raw block device' },
-  { re: /\/etc\/(passwd|shadow|sudoers|hosts)\b/i,      why: 'critical system file' },
-  { re: /\/boot\//i,                                    why: 'boot partition' },
-  { re: /\bkill(all)?\s+(-\w+\s+)*1\b/i,                why: 'kill PID 1 (init)' },
-  { re: /:\(\)\s*\{/,                                   why: 'fork bomb' },
-  { re: /\b(curl|wget)\b[^|]*\|\s*(ba|z|da)?sh/i,       why: 'piping remote script into a shell' }
+  { re: /\/etc\/(passwd|shadow|sudoers|hosts)\b/i, why: 'critical system file' },
+  { re: /\/boot\//i, why: 'boot partition' },
+  { re: /\bkill(all)?\s+(-\w+\s+)*1\b/i, why: 'kill PID 1 (init)' },
+  { re: /:\(\)\s*\{/, why: 'fork bomb' },
+  { re: /\b(curl|wget)\b[^|]*\|\s*(ba|z|da)?sh/i, why: 'piping remote script into a shell' }
 ];
 
 function checkDangerous(command) {
@@ -370,7 +370,7 @@ app.get('/plugin/*', async (request, reply) => {
 // ---------- TOKEN AUTH HOOK (for protected routes) ----------
 app.addHook('preHandler', async (request, reply) => {
   const url = request.url.split('?')[0];
-  
+
   // Open routes
   const openPaths = ['/health', '/events', '/plugins'];
   if (openPaths.includes(url)) return;
@@ -380,7 +380,7 @@ app.addHook('preHandler', async (request, reply) => {
   // Protected API GET routes
   const protectedGets = ['/info', '/find', '/tree'];
   const isProtectedGet = request.method === 'GET' && protectedGets.includes(url);
-  
+
   // All POST routes are protected API calls
   const isProtectedPost = request.method === 'POST';
 
@@ -481,21 +481,21 @@ app.register(fastifyStatic, {
 
 // Expose available tools to the Forge UI / AI
 app.get('/api/tools', async (request, reply) => {
-    return { tools: registry.getToolDefinitions() };
+  return { tools: registry.getToolDefinitions() };
 });
 
 // Execute a tool (Protected by token auth hook)
 app.post('/api/tools/:name/execute', async (request, reply) => {
-    const toolName = request.params.name;
-    const args = request.body || {};
-    
-    try {
-        const result = await registry.executeTool(toolName, args);
-        return { success: true, result };
-    } catch (e) {
-        reply.code(400);
-        return { success: false, error: e.message };
-    }
+  const toolName = request.params.name;
+  const args = request.body || {};
+
+  try {
+    const result = await registry.executeTool(toolName, args);
+    return { success: true, result };
+  } catch (e) {
+    reply.code(400);
+    return { success: false, error: e.message };
+  }
 });
 
 // Fallback: serve index.html for unmatched GET routes (SPA behavior)
@@ -511,50 +511,59 @@ app.setNotFoundHandler((request, reply) => {
 });
 
 // ---------- PLUGIN INITIALIZATION ----------
-function initializePlugins() {
+async function initializePlugins() {
     const manifests = loadPlugins();
     console.log(`[Prometheus Bridge] Found ${manifests.length} valid plugin(s).`);
 
     for (const manifest of manifests) {
         registry.registerPlugin(manifest);
 
-        // If the plugin has a Bridge environment, load it
         if (manifest.environments && manifest.environments.bridge) {
             const entryPath = path.join(manifest._dir, manifest.environments.bridge.entry);
             if (fs.existsSync(entryPath)) {
                 try {
-                    // Clear require cache to allow hot-reloading during dev
                     delete require.cache[require.resolve(entryPath)];
                     const pluginModule = require(entryPath);
                     
-                    // The plugin must export an `init(app, registry, config)` function
                     if (typeof pluginModule.init === 'function') {
-                        pluginModule.init(app, registry, manifest.config || {});
+                        // Correctly awaiting async tool/MCP plugin registers
+                        await pluginModule.init(app, registry, manifest.config || {});
                         console.log(`[Prometheus Bridge] Loaded bridge environment for: ${manifest.name}`);
                     } else {
                         console.warn(`[Prometheus Bridge] Plugin ${manifest.id} missing init() export.`);
                     }
                 } catch (e) {
-                    console.error(`[Prometheus Bridge] Failed to load plugin ${manifest.id}:`, e.message);
+                    // CHANGED: Log the full error object 'e' instead of just 'e.message' 
+                    // to see the stack trace when plugins fail to initialize.
+                    console.error(`[Prometheus Bridge] Failed to load plugin ${manifest.id}:`, e);
                 }
             }
         }
     }
 }
 
-initializePlugins();
+// Wrap startup in an async IIFE
+(async () => {
+    try {
+        // 1. Fully resolve plugin attachments
+        await initializePlugins();
 
-// ---------- START ----------
-app.listen({ port: PORT, host: '127.0.0.1' }, (err) => {
-  if (err) {
-    console.error('[Prometheus Bridge] Failed to start:', err.message);
-    process.exit(1);
-  }
-  console.log('');
-  console.log('[Prometheus Bridge v4 — Fastify] http://127.0.0.1:' + PORT);
-  console.log('  default cwd : ' + process.cwd());
-  console.log('  token file  : ' + TOKEN_FILE);
-  console.log('  token       : ' + (TOKEN || '(none)'));
-  console.log('');
-  console.log('Paste that token into Forge, then set a Project Path per workspace.');
-});
+        // 2. Await modern Fastify listen sequence 
+        // (Fastify v4 resolves to the address string on success)
+        const address = await app.listen({ port: PORT, host: '127.0.0.1' });
+        
+        // ---------- START SUCCESS ----------
+        console.log('');
+        console.log(`[Prometheus Bridge v4 — Fastify] ${address}`);
+        console.log('  default cwd : ' + process.cwd());
+        console.log('  token file  : ' + TOKEN_FILE);
+        console.log('  token       : ' + (TOKEN || '(none)'));
+        console.log('');
+        console.log('Paste that token into Forge, then set a Project Path per workspace.');
+
+    } catch (err) {
+        // Catch-all for both plugin failures and port/binding conflicts
+        console.error('[Prometheus Bridge] Failed to start:', err.stack || err.message);
+        process.exit(1);
+    }
+})();
