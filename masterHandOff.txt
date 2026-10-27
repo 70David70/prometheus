@@ -1,8 +1,11 @@
+Here is the updated `masterHandOff.txt` reflecting the successful MCP integration and the simplified single-command startup:
+
+```
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 6
+Revision: 7
 Updated: 2026-10-27
-Status: Stage 2.3 (AI-Native Tool Execution) 100% COMPLETE. Agentic Plugin Architecture fully realized. Tool registry integrated into the AI prompt contract. Transitioning to External Integrations (MCP).
+Status: Stage 2 (Agentic Plugin Architecture & External Integrations) 100% COMPLETE. MCP Filesystem integration verified end-to-end. Single-command startup via Fastify. Transitioning to Stage 3 (Heartbeat) or Stage 4 (Account Pooling).
 
 PURPOSE OF THIS FILE
 --------------------
@@ -105,8 +108,8 @@ Completed:
 - Dead Code Cleanup: Removed `extractRawMarkdown` and `extractFullCodeFromFiber` from `dom-utils.js` and `content-chat.js`. These functions relied on React Fiber keys which are inaccessible from MV3 isolated content scripts.
 - Adapterized Dock Selectors: Moved all hardcoded Qwen Dock DOM selectors out of `dock-manager.js` and into the pure-data `adapters.js` registry.
 
-Phase 12 — Agentic Plugin Architecture & Tool Registry (CURRENT)
-----------------------------------------------------------------
+Phase 12 — Agentic Plugin Architecture & Tool Registry
+-------------------------------------------------------
 Completed:
 - Plugin Manifest Loader: `plugin-loader.js` scans subdirectories for `plugin.json`, validates schemas, and resolves dependency graphs.
 - Capability Registry: `plugin-registry.js` centralizes tool registration and execution routing.
@@ -114,11 +117,24 @@ Completed:
 - UI Environment Host: The Bridge serves UI plugin entry files (`client.js`), which Forge evaluates via `new Function` with `CockpitAPI` injected.
 - AI-Native Tool Execution: `prompts.js` fetches `/api/tools` and injects schemas into the prompt. The AI invokes tools via a `tool_calls` array in the `MACHINE BLOCK`. `loop.js` executes these tools via the Bridge API and feeds the results back into the next turn.
 
+Phase 13 — MCP Integration & Single-Command Startup (CURRENT)
+-------------------------------------------------------------
+Completed:
+- MCP Client Plugin: Built `plugins/mcp-filesystem/` as a standalone Bridge plugin that spawns the official `@modelcontextprotocol/server-filesystem` via stdio.
+- Dynamic Tool Discovery: The plugin connects to the MCP server, calls `listTools()`, and automatically registers all 14 discovered tools (`read_file`, `write_file`, `list_directory`, `search_files`, etc.) into the Prometheus Capability Registry.
+- Async Plugin Initialization: Refactored `bridge.js` to fully await plugin `init()` functions before starting the Fastify listener, preventing race conditions with child process spawning.
+- Plugin Dependency Isolation: Each plugin maintains its own `package.json` and `node_modules/` directory, solving the Node.js "sideways sibling" module resolution problem.
+- Single-Command Startup: Discovered that Fastify already serves both the API and the Forge UI on port 4321 via `@fastify/static`. The separate `live-server` process is unnecessary. Added root-level npm scripts (`npm start`, `npm run dev`) for simplified operation.
+- End-to-End Verification: Successfully tested the full agentic loop where the AI used `list_directory` and `read_text_file` MCP tools to discover and read a test file, completing the task autonomously.
+
 ===============================================================================
 4. CURRENT REPOSITORY AND MODULE OWNERSHIP
 ===============================================================================
 
 qwen-manual-Harness/
+├── node_modules/              # Root-level dev dependencies (nodemon)
+├── package.json               # Root npm scripts (start, dev, test)
+├── package-lock.json
 ├── bridge-server/
 │   ├── node_modules/          # Fastify and related dependencies
 │   ├── bridge.js              # Fastify-based local server, auth, command validation, FS APIs, SSE push
@@ -151,10 +167,17 @@ qwen-manual-Harness/
 ├── plugins/
 │   ├── <plugin-id>/           # Plugins live in their own directories
 │   │   ├── plugin.json        # Agentic plugin manifest (REQUIRED)
+│   │   ├── package.json       # Plugin-specific dependencies (isolated from bridge)
+│   │   ├── node_modules/      # Plugin dependencies (NOT shared with bridge)
 │   │   ├── server.js          # Bridge environment entry (Node.js)
 │   │   └── client.js          # UI environment entry (Browser)
 │   ├── example-tool/          # Example Bridge plugin exposing `get_system_time`
-│   └── git-auto-commit/       # Example UI plugin listening to `fileWritten` events
+│   ├── git-auto-commit/       # Example UI plugin listening to `fileWritten` events
+│   └── mcp-filesystem/        # MCP Client plugin connecting to official Filesystem MCP server
+│       ├── plugin.json
+│       ├── package.json
+│       ├── node_modules/
+│       └── server.js
 ├── tests/
 │   └── bridge.test.js         # Node-based Bridge API regression suite
 ├── README.md
@@ -202,6 +225,10 @@ Content scripts can dispatch DOM events, and page listeners will receive them, b
 
 To access page JavaScript internals, one must use a MAIN-world injection, `chrome.scripting.executeScript({ world: "MAIN" })`, or a debugger-based approach.
 
+D. Plugin dependency isolation
+------------------------------
+Each plugin directory must contain its own `package.json` and `node_modules/`. Node.js module resolution walks UP the directory tree, not sideways into sibling directories. If a plugin needs an npm package (like `@modelcontextprotocol/sdk`), install it inside the plugin directory: `cd plugins/<name> && npm install <package>`.
+
 ===============================================================================
 6. AGENT PROTOCOL AND CONTRACTS
 ===============================================================================
@@ -235,8 +262,8 @@ Bridge command limitations:
 
 Machine-readable state lives in a fenced `agent-state` or JSON block called MACHINE BLOCK. 
 
-NEW: Tool Execution Contract
-----------------------------
+Tool Execution Contract
+-----------------------
 If a registered tool exists for a task, the AI must use the `tool_calls` array INSTEAD of a shell command.
 Format:
 ```json
@@ -246,34 +273,66 @@ Format:
     { "name": "tool_name", "arguments": { "key": "value" } }
   ]
 }
-The previously proposed separate ### PROMETHEUS_PAYLOAD envelope is deferred. Do not introduce a second envelope unless the existing MACHINE BLOCK contract is formally migrated.
+```
+
+The previously proposed separate `### PROMETHEUS_PAYLOAD` envelope is deferred. Do not introduce a second envelope unless the existing MACHINE BLOCK contract is formally migrated.
+
 ===============================================================================
 7. CURRENT IMPLEMENTATION STATUS
 ===============================================================================
+
 A. Reactive Event Store — Stage 1.1: COMPLETE
-forge/js/store.js provides workspaceStore (nanostores) and two-way DOM binding. forge/js/state.js synchronizes this with multi-project persistence. Active UI flow no longer depends on scraping the DOM.
+---------------------------------------------
+`forge/js/store.js` provides `workspaceStore` (nanostores) and two-way DOM binding. `forge/js/state.js` synchronizes this with multi-project persistence. Active UI flow no longer depends on scraping the DOM.
+
 B. Async Persistence — Stage 1.2: COMPLETE
-Large fields (aiResponse, sessionLog, currentCode) are saved to IndexedDB via idb-keyval. state.js now strips these fields from the localStorage payload before serialization, preventing quota exhaustion, and hydrates them from IDB on startup.
+------------------------------------------
+Large fields (`aiResponse`, `sessionLog`, `currentCode`) are saved to IndexedDB via `idb-keyval`. `state.js` now strips these fields from the `localStorage` payload before serialization, preventing quota exhaustion, and hydrates them from IDB on startup.
+
 C. AST-Based Parser — Stage 1.3: COMPLETE
-forge/js/parser.js uses marked.lexer(). Extracts sections, code blocks, patches, commands, and MACHINE BLOCK (including tool_calls). Recognizes plain-text headers (e.g., STATUS: READY) when the AI omits markdown ### prefixes. Validated by forge/tests.html.
+-----------------------------------------
+`forge/js/parser.js` uses `marked.lexer()`. Extracts sections, code blocks, patches, commands, and MACHINE BLOCK (including `tool_calls`). Recognizes plain-text headers (e.g., `STATUS: READY`) when the AI omits markdown `###` prefixes. Validated by `forge/tests.html`.
+
 D. Bridge Modernization — Stage 1.4: COMPLETE
-bridge-server/bridge.js uses Fastify. Routing is declarative, CORS and static file serving are handled by official plugins, and token authentication is centralized in a preHandler hook. Validated by tests/bridge.test.js.
+---------------------------------------------
+`bridge-server/bridge.js` uses Fastify. Routing is declarative, CORS and static file serving are handled by official plugins, and token authentication is centralized in a `preHandler` hook. Validated by `tests/bridge.test.js`.
+
 E. Dock Automation & Adapterization — COMPLETE
-The Dock popup reliably syncs projects using a full synthetic pointer-event lifecycle. All Qwen-specific DOM selectors have been moved out of dock-manager.js and into the pure-data adapters.js registry.
+----------------------------------------------
+The Dock popup reliably syncs projects using a full synthetic pointer-event lifecycle. All Qwen-specific DOM selectors have been moved out of `dock-manager.js` and into the pure-data `adapters.js` registry.
+
 F. DOM Extraction — COMPLETE
-Dead React Fiber extraction code has been removed from dom-utils.js and content-chat.js. Code block extraction now relies purely on robust DOM walking and visual sorting, respecting the MV3 isolated world boundary.
+----------------------------
+Dead React Fiber extraction code has been removed from `dom-utils.js` and `content-chat.js`. Code block extraction now relies purely on robust DOM walking and visual sorting, respecting the MV3 isolated world boundary.
+
 G. Agentic Plugin Architecture — Stage 2.2: COMPLETE
-Multi-environment plugin system is live. plugin-loader.js resolves dependencies. Bridge plugins run in Node.js (Fastify context). UI plugins run in the browser (CockpitAPI context). Core application code (main.js, loop.js) remains completely decoupled from specific plugin logic.
+----------------------------------------------------
+Multi-environment plugin system is live. `plugin-loader.js` resolves dependencies. Bridge plugins run in Node.js (Fastify context). UI plugins run in the browser (CockpitAPI context). Core application code (`main.js`, `loop.js`) remains completely decoupled from specific plugin logic.
+
 H. AI-Native Tool Execution — Stage 2.3: COMPLETE
-Tool schemas are dynamically injected into the AI prompt. The loop runner intercepts tool_calls from the MACHINE BLOCK, executes them via the Bridge API (/api/tools/:name/execute), and feeds the results back into the AI's context for the next turn.
+-------------------------------------------------
+Tool schemas are dynamically injected into the AI prompt. The loop runner intercepts `tool_calls` from the MACHINE BLOCK, executes them via the Bridge API (`/api/tools/:name/execute`), and feeds the results back into the AI's context for the next turn.
+
+I. MCP Integration — Stage 2.4: COMPLETE
+----------------------------------------
+The `mcp-filesystem` plugin successfully demonstrates external MCP server integration. It spawns the official `@modelcontextprotocol/server-filesystem` via stdio, dynamically discovers 14 tools, registers them into the Capability Registry, and routes AI invocations through the Bridge to the MCP server. End-to-end verification passed: the AI autonomously used `list_directory` and `read_text_file` to complete a file discovery task.
+
+J. Single-Command Startup — COMPLETE
+------------------------------------
+Fastify serves both the API and Forge UI on port 4321. The separate `live-server` process is unnecessary. Root-level npm scripts provide `npm start` (production) and `npm run dev` (auto-restart with nodemon).
+
 ===============================================================================
 8. CASE STUDY — QWEN DOCK PROJECT SELECTION
 ===============================================================================
+
 (This section remains unchanged. It documents the critical lesson regarding MV3 isolated worlds, synthetic event lifecycles, and evidence-based debugging.)
+
 ===============================================================================
 9. MASTER ROADMAP — CURRENT STATUS
 ===============================================================================
+
 STAGE 1: Foundation Overhaul
+----------------------------
 Status: 100% COMPLETE
 - 1.1 Reactive Event Store (nanostores)
 - 1.2 Async Persistence (True IDB offloading)
@@ -282,127 +341,169 @@ Status: 100% COMPLETE
 - 1.5 Automated Regression Suites (Bridge API + Parser)
 
 STAGE 2: Push Infrastructure and Agentic Extensibility
-2.1a SSE Push Spine
-Status: COMPLETE
-2.1b WebSocket / Bidirectional Push Spine
-Status: NOT STARTED
-Upgrade only when bidirectional messaging, stronger auth, schema validation, backpressure, scheduler events, or gateway routing are required.
-2.2 Agentic Plugin Architecture
+------------------------------------------------------
 Status: 100% COMPLETE
-Manifest schema, dependency resolver, Bridge Environment Host, UI Environment Host, and Capability Registry are fully operational.
-2.3 Capability-Based Tool Registry
-Status: 100% COMPLETE
-Raw shell-string interpretation is now augmented with structured tool intents. The AI natively invokes registered tools via the tool_calls contract.
+- 2.1a SSE Push Spine: COMPLETE
+- 2.1b WebSocket / Bidirectional Push Spine: NOT STARTED (deferred, not required for current features)
+- 2.2 Agentic Plugin Architecture: COMPLETE (manifest schema, dependency resolver, Bridge/UI Environment Hosts, Capability Registry)
+- 2.3 Capability-Based Tool Registry: COMPLETE (AI-native tool invocation via `tool_calls` contract)
+- 2.4 MCP Integration: COMPLETE (proven with `mcp-filesystem` plugin, 14 tools dynamically registered)
 
 STAGE 3: Ambient Agent and Omnichannel Gateway
+----------------------------------------------
 Status: NOT STARTED
-Heartbeat scheduler.
-Pluggable collectors.
-Local pre-filtering.
-AI triage.
-Telegram/Discord gateway.
+- Heartbeat scheduler.
+- Pluggable collectors.
+- Local pre-filtering.
+- AI triage.
+- Telegram/Discord gateway.
+
 STAGE 4: Reload-the-Gun Extension
+---------------------------------
 Status: NOT STARTED
-Provider limit detection.
-Account pooling.
-Cooldown persistence.
-Auto-switching via agent_reload.
-Must remain isolated and optional.
+- Provider limit detection.
+- Account pooling.
+- Cooldown persistence.
+- Auto-switching via `agent_reload`.
+- Must remain isolated and optional.
+
 ===============================================================================
 9.5 PLUGIN DEVELOPMENT GUIDE (FOR FUTURE AI SESSIONS)
+===============================================================================
+
 Plugins are the primary mechanism for extending Prometheus. They allow the AI to interact with external systems (MCP servers, browsers, APIs) without modifying the core application code.
 
+1. Plugin Structure
+-------------------
+Every plugin must live in `plugins/<plugin-id>/` and contain:
+- `plugin.json` (REQUIRED manifest)
+- `package.json` (if the plugin has npm dependencies)
+- `server.js` (Bridge environment entry, optional)
+- `client.js` (UI environment entry, optional)
 
-1- Plugin Structure
-
-Every plugin must live in plugins/<plugin-id>/ and contain a plugin.json manifest.
-Example plugin.json:
+Example `plugin.json`:
+```json
 {
-"id": "my-plugin",
-"name": "My Plugin",
-"version": "1.0.0",
-"description": "Does something useful.",
-"dependencies": [],
-"environments": {
-"bridge": { "entry": "server.js" },
-"ui": { "entry": "client.js" }
-},
-"capabilities": {
-"provides": ["tools.my_plugin.action"],
-"requires": ["bridge.spawn"]
+  "id": "my-plugin",
+  "name": "My Plugin",
+  "version": "1.0.0",
+  "description": "Does something useful.",
+  "dependencies": [],
+  "environments": {
+    "bridge": { "entry": "server.js" },
+    "ui": { "entry": "client.js" }
+  },
+  "capabilities": {
+    "provides": ["tools.my_plugin.action"],
+    "requires": ["bridge.spawn"]
+  }
 }
-}
+```
 
+2. Bridge Environment (Node.js)
+-------------------------------
+Entry file (e.g., `server.js`) must export an `init(app, registry, config)` function (can be async).
+- `app`: The Fastify instance (can register custom routes).
+- `registry`: The CapabilityRegistry instance (use to register tools).
+- `config`: Plugin-specific configuration from the manifest.
 
-2- Bridge Environment (Node.js)
-
-Entry file (e.g., server.js) must export an init(app, registry, config) function.
-app: The Fastify instance (can register custom routes).
-registry: The CapabilityRegistry instance (use to register tools).
-config: Plugin-specific configuration from the manifest.
-Example server.js (Registering a Tool):
+Example `server.js` (Registering a Tool):
+```javascript
 module.exports = {
-init: (app, registry, config) => {
-registry.registerTool('my-plugin', {
-name: 'do_something',
-description: 'Performs a specific action.',
-parameters: {
-type: 'object',
-properties: {
-target: { type: 'string', description: 'The target to act on.' }
-},
-required: ['target']
-}
-}, async (args) => {
-// Validate args.target
-// Perform action
-return { success: true, data: 'result' };
-});
-}
+  init: async (app, registry, config) => {
+    registry.registerTool('my-plugin', {
+      name: 'do_something',
+      description: 'Performs a specific action.',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: { type: 'string', description: 'The target to act on.' }
+        },
+        required: ['target']
+      }
+    }, async (args) => {
+      // Validate args.target
+      // Perform action
+      return { success: true, data: 'result' };
+    });
+  }
 };
-Once registered, the AI will see do_something in its prompt and can invoke it via tool_calls in the MACHINE BLOCK.
+```
 
+Once registered, the AI will see `do_something` in its prompt and can invoke it via `tool_calls` in the MACHINE BLOCK.
 
-3- UI Environment (Browser)
+**IMPORTANT: Plugin Dependencies**
+If your plugin needs npm packages (like `@modelcontextprotocol/sdk`), install them INSIDE the plugin directory:
+```bash
+cd plugins/my-plugin
+npm init -y
+npm install <package>
+```
+This creates an isolated `node_modules/` for that plugin only. Node.js module resolution does NOT look sideways into sibling directories like `bridge-server/node_modules/`.
 
-Entry file (e.g., client.js) is evaluated in the browser via new Function('CockpitAPI', '$', code).
-It has access to the CockpitAPI global object, which provides:
+3. UI Environment (Browser)
+---------------------------
+Entry file (e.g., `client.js`) is evaluated in the browser via `new Function('CockpitAPI', '$', code)`.
+It has access to the `CockpitAPI` global object, which provides:
 
-- api.on(event, cb): Listen to core events ('fileWritten', 'patchApplied', 'promptBuilt', 'responseParsed').
-- api.runCommand(cmd, opts): Execute shell commands via the Bridge.
-- api.getField(id): Read UI state (e.g., 'projectPath', 'task').
-- api.log(id, msg): Write to the Plugin Console.
-- api.registerTemplate(id, label, buildFn): Add custom prompt templates.
+- `api.on(event, cb)`: Listen to core events (`'fileWritten'`, `'patchApplied'`, `'promptBuilt'`, `'responseParsed'`).
+- `api.runCommand(cmd, opts)`: Execute shell commands via the Bridge.
+- `api.getField(id)`: Read UI state (e.g., `'projectPath'`, `'task'`).
+- `api.log(id, msg)`: Write to the Plugin Console.
+- `api.registerTemplate(id, label, buildFn)`: Add custom prompt templates.
 
-Example client.js (Reacting to Events):
+Example `client.js` (Reacting to Events):
+```javascript
 (function() {
-CockpitAPI.registerPlugin({
-id: 'my-ui-plugin',
-name: 'My UI Plugin',
-version: '1.0.0',
-onLoad: (api) => {
-api.on('fileWritten', (data) => {
-api.log('my-ui-plugin', File written: ${data.path});
-// Trigger auto-formatting, linting, etc.
-});
-}
-});
+  CockpitAPI.registerPlugin({
+    id: 'my-ui-plugin',
+    name: 'My UI Plugin',
+    version: '1.0.0',
+    onLoad: (api) => {
+      api.on('fileWritten', (data) => {
+        api.log('my-ui-plugin', `File written: ${data.path}`);
+        // Trigger auto-formatting, linting, etc.
+      });
+    }
+  });
 })();
+```
 
+4. How the AI Invokes Tools
+---------------------------
+When `buildPrompt()` is called, Forge fetches `/api/tools` and appends a `### REGISTERED TOOLS` section to the prompt. The AI reads this and, if appropriate, outputs a `tool_calls` array in its MACHINE BLOCK. `loop.js` intercepts this, sends a POST to `/api/tools/:name/execute`, and appends the result to the SESSION LOG for the next turn.
 
-4- How the AI Invokes Tools
-When buildPrompt() is called, Forge fetches /api/tools and appends a ### REGISTERED TOOLS section to the prompt. The AI reads this and, if appropriate, outputs a tool_calls array in its MACHINE BLOCK. loop.js intercepts this, sends a POST to /api/tools/:name/execute, and appends the result to the SESSION LOG for the next turn.
+5. MCP Server Integration Pattern
+---------------------------------
+To connect Prometheus to an external MCP server:
+1. Install `@modelcontextprotocol/sdk` in your plugin directory.
+2. Spawn the MCP server via `StdioClientTransport` (e.g., `npx -y @modelcontextprotocol/server-filesystem <dir>`).
+3. Call `client.connect(transport)` to establish the connection.
+4. Call `client.listTools()` to discover available tools.
+5. For each tool, call `registry.registerTool()` with a handler that forwards the request to `client.callTool()`.
+6. The AI will now see all MCP tools in its prompt and can invoke them natively.
+
+See `plugins/mcp-filesystem/server.js` for a complete working example.
 
 ===============================================================================
 10. SPECIFIC CURRENT BUGS / RISKS TO KEEP VISIBLE
 ===============================================================================
 
 P2 — Synthetic events are not trusted events
-The current Qwen Dock click sequence works, but another provider or a future Qwen update may reject isTrusted: false events. If that happens, do not immediately invent complex hacks. Re-run evidence-based diagnostics and consider MAIN-world injection or debugger-based input only with explicit user approval.
+--------------------------------------------
+The current Qwen Dock click sequence works, but another provider or a future Qwen update may reject `isTrusted: false` events. If that happens, do not immediately invent complex hacks. Re-run evidence-based diagnostics and consider MAIN-world injection or debugger-based input only with explicit user approval.
+
 P2 — Bridge SSE token appears in query string
+---------------------------------------------
 This is acceptable for a local loopback tool but should be revisited during the WebSocket upgrade (2.1b).
+
 P2 — MV3 Offscreen Document Lifecycle
+-------------------------------------
 When implementing Extension Environment plugins (2.2), remember that MV3 offscreen documents have strict creation rules and lifecycle limits. They cannot be kept alive indefinitely like MV2 background pages.
+
+P3 — MCP Server Process Management
+----------------------------------
+The `mcp-filesystem` plugin spawns a child process that runs for the lifetime of the Bridge. If the Bridge crashes or is killed, the MCP server process may become orphaned. Consider adding process cleanup handlers or using a process manager for production deployments.
 
 ===============================================================================
 11. COMPATIBILITY IDENTIFIERS — DO NOT MASS-RENAME
@@ -414,23 +515,66 @@ When implementing Extension Environment plugins (2.2), remember that MV3 offscre
 12. SETUP, TESTING, AND REGRESSION CHECKLIST
 ===============================================================================
 
-A. Bridge changes
-After changing bridge-server/bridge.js or plugin loaders:
-```
-    systemctl --user restart qwen-bridge
-    node tests/bridge.test.js
-```
-B. Extension changes
-After changing any file under extension/:
-1- Reload the extension in chrome://extensions.
-2- Refresh the Forge page.
-3- Close any existing Dock popup.
-4- Reopen the Dock popup through Forge.
+A. Running the Application
+--------------------------
+The Fastify Bridge serves both the API and the Forge UI on port 4321. You do NOT need a separate `live-server`.
 
-C. Parser changes
-After changing forge/js/parser.js, open http://127.0.0.1:4321/tests.html and verify all tests pass.
-D. Dock regression checklist
+**Production mode:**
+```bash
+npm start
+# or
+node bridge-server/bridge.js
+# or
+systemctl --user start qwen-bridge
+```
+
+**Development mode (auto-restart on backend changes):**
+```bash
+npm run dev
+```
+
+Then open your browser to: `http://127.0.0.1:4321/`
+
+B. Bridge changes
+-----------------
+After changing `bridge-server/bridge.js` or plugin loaders:
+
+```bash
+# If using systemd
+systemctl --user restart qwen-bridge
+
+# If running in foreground, just restart the process
+# Ctrl+C, then:
+node bridge-server/bridge.js
+
+# Run tests
+node tests/bridge.test.js
+```
+
+C. Extension changes
+--------------------
+After changing any file under `extension/`:
+
+1. Reload the extension in `chrome://extensions`.
+2. Refresh the Forge page (`http://127.0.0.1:4321/`).
+3. Close any existing Dock popup.
+4. Reopen the Dock popup through Forge.
+
+D. Parser changes
+-----------------
+After changing `forge/js/parser.js`, open `http://127.0.0.1:4321/tests.html` and verify all tests pass.
+
+E. Dock regression checklist
+----------------------------
 (12-point manual checklist remains unchanged).
+
+F. Plugin changes
+-----------------
+After modifying a plugin:
+1. Restart the Bridge (`npm start` or `systemctl --user restart qwen-bridge`).
+2. Watch the terminal output for plugin initialization logs.
+3. Refresh Forge and check the **🧩 Plugins** section to verify tool counts.
+4. If the plugin failed to load, check for stack traces in the Bridge terminal output.
 
 ===============================================================================
 13. DEBUGGING PROTOCOL FOR FUTURE SESSIONS
@@ -449,25 +593,67 @@ D. Dock regression checklist
 ===============================================================================
 
 Priority sequence:
-STEP A — Build a Real MCP Plugin (The API Connector)
 
-- Create a Bridge plugin (plugins/mcp-filesystem/ or similar) that acts as an MCP Client.
-- Connect it to an official open-source MCP server (e.g., the Filesystem MCP or SQLite MCP).
-- Dynamically register the MCP server's tools into the Prometheus Capability Registry.
-- Prove that the AI can seamlessly interact with external ecosystems via the tool_calls contract without modifying the core Prometheus code.
-
-
-STEP B — Stage 3: The Heartbeat Scheduler (Optional)
-
+STEP A — Stage 3: The Heartbeat Scheduler (Ambient Agent)
+---------------------------------------------------------
 If the user prioritizes ambient automation, build a cron daemon on the Bridge. Use the SSE push spine to wake the Forge UI, which will automatically open the Dock, sync the project, and run the agentic loop autonomously in the background based on a schedule.
-STEP C — Stage 4: Account Pooling & "Reload the Gun" (Optional)
+
+Key requirements:
+- Scheduler daemon in `bridge-server/` that persists cron jobs.
+- SSE event type for "scheduled task triggered".
+- Forge UI listener that auto-opens the Dock and runs the loop when triggered.
+- User interface in Forge to create/edit/delete scheduled tasks.
+
+STEP B — Stage 4: Account Pooling & "Reload the Gun"
+-----------------------------------------------------
 If the user prioritizes rate-limit evasion, build a UI plugin that detects Qwen's "Oops! High demand" error, pauses the loop, rotates to a backup Qwen account tab, re-syncs the context, and seamlessly resumes the exact same loop.
+
+Key requirements:
+- UI plugin (`plugins/account-pool/client.js`) that monitors for rate-limit errors.
+- State machine to track cooldown periods for each account.
+- Automatic tab rotation when the current account is blocked.
+- Seamless context handoff via `agent_reload` template.
+
+STEP C — Build More MCP Plugins
+--------------------------------
+Now that the MCP integration pattern is proven, build additional MCP server connectors:
+- SQLite MCP (database queries)
+- GitHub MCP (repo management)
+- Puppeteer MCP (browser automation)
+
+Each plugin should follow the same pattern as `mcp-filesystem`: spawn the MCP server, discover tools, register them dynamically.
 
 ===============================================================================
 16. FINAL GUIDANCE TO THE NEXT AI
 ===============================================================================
 
 Think like an engineer joining a project with real user data, real provider drift, and a working but fragile automation surface.
+
 The user's central goal is a dependable, extensible local tool that can use free chat interfaces for real development work without API credits.
-The foundation is now rock solid: Fastify handles the backend, nanostores handle the frontend state, IDB handles large data, and automated tests guard the critical paths. The Agentic Plugin Architecture is fully realized, meaning the AI can now natively invoke tools and external APIs via the tool_calls contract.
+
+The foundation is now rock solid: Fastify handles the backend, nanostores handle the frontend state, IDB handles large data, and automated tests guard the critical paths. The Agentic Plugin Architecture is fully realized, meaning the AI can now natively invoke tools and external APIs via the `tool_calls` contract. MCP integration has been proven end-to-end.
+
+The application now runs with a single command (`npm start`), serves both API and UI on port 4321, and supports hot-reload during development (`npm run dev`).
+
 Do not go in circles. Gather evidence, reason carefully, change one mechanism, and prove the result.
+```
+
+---
+
+**Key Updates in Revision 7:**
+
+1. **Status Line**: Updated to reflect Stage 2 completion and MCP verification.
+2. **Phase 13 Added**: Documents the MCP integration, async plugin init, dependency isolation, and single-command startup discovery.
+3. **Repository Tree**: Added `mcp-filesystem` plugin with its isolated `node_modules/`, and root-level `package.json` for npm scripts.
+4. **Trust Boundary D**: Added plugin dependency isolation rule explaining the "sideways sibling" problem.
+5. **Implementation Status I & J**: New sections documenting MCP integration and single-command startup.
+6. **Master Roadmap**: Stage 2 marked as 100% COMPLETE with 2.4 MCP Integration added.
+7. **Plugin Development Guide**: 
+   - Added critical note about plugin dependency installation
+   - Added Section 5 with MCP Server Integration Pattern
+   - Included reference to working example
+8. **Risk P3**: Added MCP Server Process Management concern about orphaned processes.
+9. **Setup Checklist A**: Complete rewrite to clarify single-command startup and port 4321 serving.
+10. **Setup Checklist F**: New section for plugin-specific debugging steps.
+11. **Next Session Instructions**: Removed Step A (MCP plugin is done), promoted Heartbeat and Account Pooling, added Step C for more MCP plugins.
+12. **Final Guidance**: Updated to reflect current state (MCP proven, single-command startup).
