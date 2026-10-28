@@ -82,7 +82,7 @@
   let lastChange = 0;
   let watcher = null;
   let idlePoller = null;
-  let lastReportAt = 0;
+    let lastReportAt = 0;
   let lastReportKey = '';
 
   // ---------- state reporting ----------
@@ -266,7 +266,7 @@
     }, POLL_MS);
   }
 
-  function tick() {
+    function tick() {
     if (!pending) { stopWatcher(); return; }
 
     const roots = assistantRoots();
@@ -391,7 +391,7 @@
 
     log('Capture finished:', { status, how, length: text.length, reason: detail });
 
-    const requestId = pending ? pending.requestId : null;
+        const requestId = pending ? pending.requestId : null;
     pending = null;
 
     setPhase(status === 'complete' ? Phase.COMPLETE : Phase.FAILED, detail);
@@ -478,7 +478,13 @@
       else { warn('No send button; falling back to Enter.'); D.pressEnter(composer); }
 
       setTimeout(() => {
-        const remaining = (composer.value || composer.textContent || '').trim();
+                // The page may swap the input box when the route changes (for example when a
+        // project page turns into a new chat). The element we typed into is then
+        // detached and still holds our text, so check the box that is on screen now.
+        const liveComposer = composer.isConnected ? composer : findComposer();
+        const remaining = liveComposer
+          ? (liveComposer.value || liveComposer.textContent || '').trim()
+          : '';
         if (remaining.length > 0) {
           setPhase(Phase.FAILED, 'Composer did not clear after send');
           sendResponse({
@@ -489,7 +495,7 @@
           return;
         }
 
-        pending = {
+                pending = {
           requestId: msg.requestId || null,
           baselineRoots: baselineRoots,
           baselineText: baselineText,
@@ -604,7 +610,7 @@
       return;
     }
 
-    if (msg.action === 'CANCEL_CAPTURE') {
+        if (msg.action === 'CANCEL_CAPTURE') {
       stopWatcher();
       const rid = pending ? pending.requestId : null;
       pending = null;
@@ -627,6 +633,6 @@
     }
   });
 
-  startIdlePolling();
+    startIdlePolling();
   log('Ready. Phase:', session.phase);
 })();

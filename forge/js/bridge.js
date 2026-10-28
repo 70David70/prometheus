@@ -3,7 +3,7 @@
 // path discovery, project tree loading, and file read API calls.
 // NOTE: SETTINGS_KEY is a legacy identifier and must NOT be renamed.
 
-import { $, toast, autoGrow } from './dom.js';
+import { $, toast, autoGrow, askUser } from './dom.js';
 import { scheduleSave } from './state.js';
 
 const SETTINGS_KEY = "qwen-cockpit-settings";
@@ -300,7 +300,7 @@ export async function findProjectPath(dirNameGuess) {
     }
 
     const guess = dirNameGuess || "";
-    const name = prompt("Search your home folder for a directory named:", guess);
+    const name = await askUser("Search your home folder for a directory named:", guess);
     if (!name || !name.trim()) return;
 
     toast("Searching for " + name.trim() + " ...");
@@ -343,7 +343,7 @@ export async function findProjectPath(dirNameGuess) {
         }
 
         const list = matches.map(function (m, i) { return (i + 1) + ". " + m; }).join("\n");
-        const choice = prompt("Multiple matches. Type a number:\n\n" + list, "1");
+        const choice = await askUser("Multiple matches. Type a number:\n\n" + list, "1");
         const idx = parseInt(choice, 10) - 1;
 
         if (matches[idx]) {

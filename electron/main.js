@@ -1,6 +1,6 @@
 // electron/main.js
 // Phase 5.1: thin shell. Starts the existing bridge unchanged, then loads Forge.
-const { app, BrowserWindow, WebContentsView, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, shell, dialog } = require('electron');
 const PROVIDERS = require('./providers');
 const { registerTransport } = require('./transport');
 const { buildAiPreload } = require('./build-ai-preload');
@@ -29,6 +29,20 @@ async function waitForBridge(timeoutMs = 20000) {
 }
 
 async function createWindow() {
+    // If something already answers on the bridge port (for example the old systemd
+  // service), starting a second bridge would crash. Say so clearly instead.
+  try {
+    const existing = await fetch(`http://127.0.0.1:${PORT}/health`);
+    if (existing.ok) {
+      dialog.showErrorBox(
+        'Prometheus',
+        'Another bridge is already running on port ' + PORT + '.\n\nStop it, then start Prometheus again:\n\nsystemctl --user disable --now qwen-bridge'
+      );
+      app.quit();
+      return;
+    }
+  } catch (e) { /* nothing is listening on the port: good */ }
+
   // bridge.js starts itself on require (async IIFE) and calls process.exit(1) on failure.
   require(path.join(__dirname, '..', 'bridge-server', 'bridge.js'));
 
