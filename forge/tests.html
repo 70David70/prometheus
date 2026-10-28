@@ -185,6 +185,55 @@
     });
 
     // ── Summary ──────────────────────────────────────────────────
+        // ── Parser: consecutive plain-text headers (regression) ──────
+    section('Parser — Consecutive Plain Headers');
+
+    await test('Splits headers written on consecutive lines (real Qwen reply)', () => {
+      const input = [
+        'STATUS: READY',
+        'SUMMARY: I will write a simple C program.',
+        'ASSUMPTIONS / UNVERIFIED: GCC is installed.',
+        'PLAN STEP: Create the C source file, then compile it.',
+        'FILES: None',
+        'FIND/REPLACE: None',
+        'COMMANDS:',
+        '',
+        '```shell',
+        '# COMMAND: compile hello.c',
+        'gcc hello.c -o hello',
+        '```',
+        '',
+        '```shell',
+        '# COMMAND: run hello executable (verify "Hello, World!")',
+        './hello',
+        '```',
+        '',
+        'MANUAL ACTIONS: None',
+        'VERIFICATION: The compilation step completes without errors.',
+        'MACHINE BLOCK:',
+        '',
+        '```agent-state',
+        '{"status":"READY","next_action":"x","tool_calls":[{"name":"write_file","arguments":{"path":"hello.c"}}]}',
+        '```',
+        '',
+        'FILE AWARENESS: No files need to be read for this task.',
+        'AUTOMATED TESTING: Not required.'
+      ].join('\n');
+
+      const r = parseAgentResponse(input);
+      assert(r.status === 'READY', `status="${r.status}"`);
+      assert(r.summary.startsWith('I will write'), `summary="${r.summary}"`);
+      assert(r.assumptions.includes('GCC'), `assumptions="${r.assumptions}"`);
+      assert(r.plan.includes('Create the C source file'), `plan="${r.plan}"`);
+      assert(r.manualActions === 'None', `manualActions="${r.manualActions}"`);
+      assert(r.verification.includes('compilation step'), `verification="${r.verification}"`);
+      assert(!r.verification.includes('MACHINE'), 'verification swallowed later text');
+      assert(r.commands.length === 2, `commands.length=${r.commands.length}`);
+      assert(r.commands[0].text === 'gcc hello.c -o hello', `cmd0="${r.commands[0].text}"`);
+      assert(r.commands[1].text === './hello', `cmd1="${r.commands[1].text}"`);
+      assert(r.agentState && r.agentState.tool_calls[0].name === 'write_file', 'tool_calls');
+    });
+
     const total = passed + failed;
     summary.innerHTML = `<strong>Results: ${passed}/${total} passed, ${failed} failed</strong>`;
     summary.style.borderColor = failed > 0 ? '#f87171' : '#4ade80';

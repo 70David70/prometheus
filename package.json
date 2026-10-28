@@ -11,16 +11,19 @@
     "url": "git+https://github.com/70David70/qwen-manual-Harness.git"
   },
   "type": "commonjs",
-  "main": "index.js",
+  "main": "electron/main.js",
   "directories": {
     "test": "tests"
   },
   "scripts": {
     "start": "node bridge-server/bridge.js",
     "dev": "nodemon bridge-server/bridge.js",
+    "electron:dev": "electron .",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "devDependencies": {
+    "electron": "^45.0.0",
+    "electron-builder": "^26.18.0",
     "nodemon": "^3.1.14"
   }
 }

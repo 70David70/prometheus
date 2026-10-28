@@ -44,7 +44,7 @@ function extractAgentState(block) {
     const parsed = JSON.parse(jsonStr);
     if (!parsed || typeof parsed !== "object") return null;
     const hasStatus = parsed.status !== undefined;
-        const hasAgentKey = parsed.next_action !== undefined || parsed.questions !== undefined ||
+    const hasAgentKey = parsed.next_action !== undefined || parsed.questions !== undefined ||
       parsed.files !== undefined || parsed.commands !== undefined ||
       parsed.expected_verification !== undefined || parsed.memory !== undefined ||
       parsed.read_files !== undefined || parsed.tool_calls !== undefined;
@@ -58,27 +58,27 @@ function extractAgentState(block) {
 function inferFilename(code, lang, index) {
   const lines = String(code || "").split(/\r?\n/).slice(0, 10);
   const joined = lines.join('\n');
-  
+
   const fileMatch = joined.match(/(?:\/\/|#|\/\*|<!--)\s*(?:FILE|PATH|FILENAME)\s*[:=]\s*["']?([^"'\r\n]+)["']?/i);
   if (fileMatch && fileMatch[1]) return { filename: fileMatch[1].trim().replace(/^[\/\\]+/, ""), isFallback: false };
-  
+
   const firstLine = lines[0] || "";
   const trimmed = firstLine.trim().replace(/^\u003C!--\s*/, "").replace(/\s*--\u003E$/, "");
   const pathMatch = trimmed.match(/^[\s\/\*#;<>-]*([A-Za-z0-9_\-.\/\\]+\.[A-Za-z0-9]{1,10})[\s*\/]*$/);
   if (pathMatch && pathMatch[1]) return { filename: pathMatch[1].replace(/^[\/\\]+/, ""), isFallback: false };
-  
+
   const fileInComment = joined.match(/(?:file|path|name)\s*[:=]\s*["']?([A-Za-z0-9_\-.]+\.[A-Za-z0-9]{1,10})["']?/i);
   if (fileInComment && fileInComment[1]) return { filename: fileInComment[1], isFallback: false };
-  
+
   const classMatch = joined.match(/class\s+([A-Za-z_][A-Za-z0-9_]*)/);
   const moduleMatch = joined.match(/module\s+([A-Za-z_][A-Za-z0-9_]*)/);
-  
+
   const extMap = { js: "js", ts: "ts", py: "py", gd: "gd", cs: "cs", html: "html", css: "css", json: "json", md: "md", sh: "sh", c: "c", cpp: "cpp", h: "h", java: "java", rb: "rb", php: "php" };
   const ext = extMap[String(lang || "").toLowerCase()] || "txt";
-  
+
   if (classMatch && classMatch[1]) return { filename: classMatch[1].toLowerCase() + '.' + ext, isFallback: false };
   if (moduleMatch && moduleMatch[1]) return { filename: moduleMatch[1].toLowerCase() + '.' + ext, isFallback: false };
-  
+
   return { filename: "code-" + (index + 1) + "." + ext, isFallback: true };
 }
 
@@ -100,14 +100,17 @@ export function parseAgentResponse(text) {
 
   // Generate the Abstract Syntax Tree
   const tokens = marked.lexer(text);
-  
+
   let currentSection = null;
   const sectionContent = {};
 
   const knownHeaders = [
     "STATUS", "SUMMARY", "ASSUMPTIONS", "UNVERIFIED", "PLAN STEP",
     "PLAN", "FILES", "COMMANDS", "MANUAL ACTIONS", "VERIFICATION",
-    "QUESTIONS", "MACHINE BLOCK", "PATCHES", "READ FILES"
+    "QUESTIONS", "MACHINE BLOCK", "PATCHES", "READ FILES",
+    // Headers from the output contract that carry no data for the app. Listing
+    // them only stops their text being swallowed by the section before them.
+    "FIND/REPLACE", "FILE AWARENESS", "AUTOMATED TESTING"
   ];
 
   function normalizeHeader(rawText) {
@@ -123,7 +126,7 @@ export function parseAgentResponse(text) {
   }
 
   for (const token of tokens) {
-        // 1. Detect Section Headers (Markdown Headings)
+    // 1. Detect Section Headers (Markdown Headings)
     if (token.type === 'heading') {
       const normalized = normalizeHeader(token.text);
       if (normalized) {
@@ -136,18 +139,21 @@ export function parseAgentResponse(text) {
     // 1b. Detect Section Headers (Plain Text Paragraphs like "STATUS: READY")
     // This handles cases where the AI omits the ### markdown prefix as instructed.
     if (token.type === 'paragraph') {
-      const text = (token.text || token.raw || '').trim();
-      const match = text.match(/^([A-Z0-9\s\/]+?):\s*/);
-      if (match) {
-        const normalized = normalizeHeader(match[1]);
+      // A paragraph can hold several header lines (no blank lines between them),
+      // so check EVERY line, not just the first one.
+      const lines = (token.text || token.raw || '').split(/\r?\n/);
+      for (const line of lines) {
+        const m = line.trim().match(/^([A-Z0-9\s\/]+?):\s*(.*)$/);
+        const normalized = m ? normalizeHeader(m[1]) : null;
         if (normalized) {
           currentSection = normalized;
           if (!sectionContent[currentSection]) sectionContent[currentSection] = [];
-          const remainingText = text.slice(match[0].length).trim();
-          if (remainingText) sectionContent[currentSection].push(remainingText);
-          continue;
+          if (m[2].trim()) sectionContent[currentSection].push(m[2].trim());
+        } else if (currentSection) {
+          sectionContent[currentSection].push(line);
         }
       }
+      continue;
     }
 
     // 2. Process Code Blocks (Files, Commands, Patches, JSON)
