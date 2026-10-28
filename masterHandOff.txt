@@ -1,9 +1,9 @@
 ```text
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 8
+Revision: 9
 Updated: 2026-10-28
-Status: Stage 2 (Agentic Plugin Architecture & External Integrations) 100% COMPLETE. Transitioning to Stage 5: Electron Desktop Application Migration to eliminate window throttling and enable unified multi-tab workspace.
+Status: Stage 5 in progress (5.1 to 5.3 built; see Section 17)
 
 PURPOSE OF THIS FILE
 --------------------
@@ -833,3 +833,232 @@ Do not go in circles. Gather evidence, reason carefully, change one mechanism, a
 8. **Final Guidance**: Updated to explain the architectural evolution from browser extension to Electron desktop app
 
 The document now provides a clear, actionable roadmap for the next AI session to execute the Electron migration while preserving all the work completed in Stages 1-2.
+
+===============================================================================
+17. STAGE 5 PROGRESS LOG AND AUTHORITATIVE PLAN (Revision 9, 2026-10-28)
+===============================================================================
+
+This section SUPERSEDES the step order in Section 15 and the 5.x list in
+Section 9. Where they disagree, follow this section. Always read the current
+source files first; they win over this document.
+
+17.1 WORKING AGREEMENT WITH THE USER
+------------------------------------
+- The user is an absolute beginner. Use plain language, one small step at a
+  time, and exact instructions. Do not dump several mechanisms at once.
+- Code changes must be given as "Find [exact existing code] / Replace with
+  [new code]". Brand-new files are given in full.
+- Follow Section 2F: separate evidence from guesses, test one mechanism at a
+  time, ask for real console/terminal output, never chain speculative patches.
+- Mark anything unverified as unverified.
+
+17.2 ENVIRONMENT
+----------------
+- Arch Linux, KDE Plasma, Wayland. Electron version in package.json: ^45.0.0.
+- UNKNOWN: whether Electron runs native Wayland or XWayland on this machine.
+  Test with `npx electron . --ozone-platform=wayland` and `=x11` only if a
+  display-related bug appears.
+- The systemd service `qwen-bridge` must be STOPPED before `npm run electron:dev`,
+  because Electron starts the bridge itself on port 4321.
+
+17.3 WHAT IS DONE (all confirmed by the user unless marked otherwise)
+---------------------------------------------------------------------
+5.1 Electron shell: COMPLETE
+- Root package.json: "main": "electron/main.js"; script "electron:dev": "electron .".
+  electron and electron-builder are in devDependencies. There is NO
+  "electron:build" script and NO "build" config block yet (deferred to 5.8).
+- electron/main.js starts the EXISTING bridge-server/bridge.js unchanged via
+  require() (bridge.js starts itself and calls process.exit(1) on failure),
+  waits for GET /health, then opens the window. Forge is still served over
+  HTTP from http://127.0.0.1:4321/. The bridge was deliberately NOT merged into
+  the main process or converted to IPC in this step (smaller change, easier to
+  verify). Do not redo this.
+- Verified: plugin logs and 14 MCP tools appear, Test Bridge shows
+  "Connected (authenticated)", Plugins panel shows the same tool count, same
+  token file works.
+
+5.2 Anti-throttling for the Forge window: COMPLETE for the Forge view only
+- main.js sets before ready: disable-renderer-backgrounding,
+  disable-background-timer-throttling, disable-backgrounding-occluded-windows.
+  Every view is created with webPreferences.backgroundThrottling = false.
+- Test method: a 100 ms setInterval timer logger in DevTools that records any
+  gap above 300 ms with document.visibilityState (window.__gaps).
+- Results: first ad-hoc test showed 9345 ms worst drift. UNEXPLAINED; the test
+  conditions were not recorded. The clean rerun (visible 30 s, window fully
+  covered by a maximized program for 30 s, then minimized for 30 s) produced
+  EMPTY gap tables in all cases. Conclusion: the Forge view is not throttled
+  here. The 9345 ms reading is not reproduced; revisit only if it returns.
+
+5.3 Multi-tab workspace: BUILT, BASIC BEHAVIOR VERIFIED
+New files (do not recreate):
+- electron/providers.js: array of { id, label, url }. This is the ONLY place AI
+  sites are defined. Qwen and DeepSeek are listed. "id" must be unique and must
+  not be "forge". Each site's login lives in partition "persist:<id>".
+- electron/tabbar.html: static page for the tab strip (inline CSS, strict CSP).
+- electron/tabbar-preload.js: listens for IPC 'tabs:state', renders buttons,
+  sends IPC 'tabs:select' with the tab id.
+- electron/preload.js: minimal; exposes window.prometheusElectron = { isElectron: true }
+  to Forge. Used by the Forge view only.
+electron/main.js architecture (createWindow):
+- BrowserWindow has no content of its own. Everything is a WebContentsView
+  (BrowserView is deprecated; do not use it): a tab bar view (40 px high, top),
+  a Forge view (loads FORGE_URL), and one view per provider.
+- Provider views are created LAZILY on first click, then kept alive. Only the
+  active view is visible (view.setVisible). layout() runs on resize.
+- 'tabs:select' is accepted only if event.sender is the tab bar's webContents,
+  and the id must be 'forge' or a known provider id.
+- window.open / popups in AI views are denied and sent to the system browser
+  via shell.openExternal. Forge view also blocks navigation away from Forge.
+- All views: contextIsolation true, nodeIntegration false, sandbox true,
+  backgroundThrottling false.
+Verified by the user: tab bar shows Forge/Qwen/DeepSeek; Forge is not covered;
+Qwen and DeepSeek load; logins persist after restart; Forge state is intact
+after switching tabs.
+
+17.4 KNOWN ISSUES (carry forward)
+---------------------------------
+K1. "Sign in with Google" inside an AI tab FREEZES the app. Cause NOT diagnosed.
+    Hypotheses: (a) popup is denied, so the login page waits for a popup that
+    never opens; (b) Google blocks sign-in from embedded browsers; (c) a real
+    hang in the main process. Not yet distinguished.
+    Workaround: email/password login on the AI sites (logins persist).
+    Planned diagnostic (not yet applied): add a console.log of the blocked URL
+    inside the AI view's setWindowOpenHandler, and ask the user (1) does the
+    system browser open, (2) can they still click the Forge tab or does the
+    whole window hang, (3) what the terminal prints. Do not change popup
+    handling before this evidence exists.
+K2. Forge shows "Transport: extension not attached". EXPECTED. The old
+    extension transport does not exist in Electron yet (step 5.5).
+K3. Hidden AI view throttling: VERIFIED OK for Qwen on KDE Wayland. Timers
+    (step 5.4) and a full send/capture/parse round trip with the Qwen tab
+    hidden (step 5.5c) both worked, faster than the old browser version.
+    Not tested: other providers, other OSes.
+K4. Forge's index.html imports nanostores, idb-keyval and marked from esm.sh,
+    so the app needs internet at startup. Vendor locally before packaging (5.8).
+K5. Packaging risks to handle in 5.8: bridge.js locates plugins/ and forge/
+    relative to __dirname (breaks inside an asar archive; plugins also need
+    their own node_modules and must be real files); the bridge token lives at
+    ~/.config/qwen-cockpit/bridge-token.
+K6. Single-instance lock: a second launch quits. If port 4321 is occupied
+    (systemd service or npm start), bridge.js exits with code 1 and the app
+    closes. Check the terminal for EADDRINUSE.
+K7. SSE token in query string remains acceptable on loopback (revisit in 5.7).
+
+17.5 AUTHORITATIVE REMAINING PLAN
+---------------------------------
+Rule: finish and verify one step before starting the next.
+
+5.4 Hidden-view throttling test: DONE (timers only)
+- Result: with Qwen hidden behind the Forge tab (about 85 s) and with the whole
+  app covered by another window (40 s), the in-page timer logger reported no
+  gaps above 300 ms and the page always replied within 3 s. No throttling.
+- Kept in electron/main.js as a dev diagnostic: attachThrottleTest(), enabled
+  only with env PROMETHEUS_THROTTLE_TEST=1 (prints [throttle-test] lines).
+- Not proven: rendering/DOM updates while hidden, other providers (DeepSeek),
+  other desktops/OSes.
+- (Original plan text follows for reference.)
+- Goal: prove an AI view that is hidden behind the Forge tab keeps normal timer
+  speed, and learn whether setVisible(false) hurts it.
+- Method: open an AI tab, run the same gap logger inside THAT view (DevTools for
+  that view, opened from main.js with webContents.openDevTools({mode:'detach'})
+  temporarily), switch to the Forge tab for 30 s, switch back, read gaps.
+  Compare with the AI tab left visible.
+- If gaps appear: change one mechanism only (keep the view visible but 0-size or
+  offscreen instead of setVisible(false); then the silent-audio fallback from
+  Section 5E). Do not add fallbacks before there is evidence.
+- Also confirm what the Wayland backend is if display issues show up.
+
+5.5 Replace the extension transport: IN PROGRESS (a, b, c, d DONE)
+- DONE and verified: (a) target list/selection, (b) send prompt, (c) capture
+  reply (also with the Qwen tab hidden), (d) session state reporting.
+- Built files: electron/transport.js (main-process replacement for
+  background.js, IPC channels transport:request / transport:to-forge /
+  transport:from-view / transport:to-view / transport:view-reply),
+  electron/preload.js (Forge-side shim replacing content-cockpit.js, keeps the
+  FROM_COCKPIT / TO_COCKPIT window.postMessage contract unchanged),
+  electron/ai-preload-shim.js (fake chrome.runtime for AI pages),
+  electron/build-ai-preload.js (glues the shim + extension/adapters.js +
+  extension/dom-utils.js + extension/content-chat.js into
+  electron/ai-preload.generated.js on every start; the generated file is
+  gitignored, never edit it).
+- DEPENDENCY: build-ai-preload.js reads files from extension/. Do NOT delete or
+  move extension/ until step 5.9 moves those files and updates the paths.
+- Tab ids are numbers = position in electron/providers.js, starting at 1.
+- Known gaps: (1) the dock/project guard is currently BYPASSED because
+  transport.js reports dock.tabId = null, so prompts go to whatever Qwen
+  project is open (remaining sub-step e fixes this); (2) DeepSeek has no entry
+  in extension/adapters.js, so it reports "Unsupported provider host";
+  (3) Forge still shows leftover "Dock" and "extension" wording; (4) a test
+  prompt whose last line is a section header (e.g. "VERIFICATION: ok") never
+  completes, because content-chat.js requires a structurally complete reply.
+  That is intended, not a bug.
+- FIXED (parser): marked groups consecutive plain-text header lines into one
+  paragraph, and parser.js only checked the first line of each paragraph, so
+  SUMMARY/PLAN/VERIFICATION etc. were swallowed into STATUS or MANUAL ACTIONS.
+  parseAgentResponse now checks every line of a paragraph. Added known headers
+  FIND/REPLACE, FILE AWARENESS and AUTOMATED TESTING so they stop swallowing
+  text. Regression test: forge/tests.html "Splits headers written on
+  consecutive lines (real Qwen reply)".
+- Remaining sub-steps: (e) port dock-manager.js (project select inside Qwen)
+  and report dock state so Forge's guard works again; (f) tidy leftover UI.
+- (Original plan text follows for reference.)
+- Proposed design (not yet implemented): keep Forge's existing message contract
+  so forge/js/main.js changes as little as possible. The Forge preload exposes
+  a small contextBridge API and re-emits window.postMessage events of type
+  'TO_COCKPIT' (TRANSPORT_READY, PING_RESULT, SEND_RESULT, RECEIVE_RESPONSE,
+  SESSION_STATE_CHANGED, SELECT_RESULT, TARGET_CHANGED, CANCEL_RESULT,
+  DOCK_STATE) and accepts 'FROM_COCKPIT' actions (PING, SEND_PROMPT,
+  SELECT_TARGET, CANCEL_CAPTURE, DOCK_*). requestId correlation must be kept.
+  This is a compatibility shim replacing extension/content-cockpit.js.
+- Main process gets a transport module (new file, e.g. electron/transport.js)
+  replacing extension/background.js: it knows which provider views exist, which
+  is the target, and routes SEND_PROMPT to that view's webContents.
+- AI-page logic (extension/content-chat.js, dom-utils.js, adapters.js) must be
+  ported to a per-view preload. OPEN DECISION: a sandboxed preload cannot
+  require() local files. Options: (1) bundle content-chat.js + dom-utils.js +
+  adapters.js into one preload with esbuild; (2) set sandbox:false on AI views
+  (less safe, not preferred). Decide with the user; prefer (1).
+- Content scripts used an isolated world, and a preload with contextIsolation
+  true is also isolated, so DOM-only extraction (no React Fiber) still applies
+  (Section 5C). Reuse adapters.js as is (pure data).
+- Do NOT delete extension/ yet. Keep it as the working reference until 5.9.
+- dock-manager.js logic (selecting the project inside Qwen's sidebar with a
+  full synthetic pointer-event sequence) is still needed; port it after basic
+  send/receive works. The separate dock popup is no longer needed.
+- Sub-steps: (a) PING/target list from the provider views; (b) SEND_PROMPT
+  injects text and submits; (c) response capture with the phase state machine;
+  (d) session state reporting; (e) dock/project sync port; (f) cancel capture.
+  Test each against Qwen with the existing regression checklist (Section 12E).
+
+5.6 Fix Google login (K1), using the diagnostic in K1 first.
+
+5.7 Optional: merge the bridge into the main process / IPC
+- Handoff Step B proposed this. Defer it until the transport is stable.
+  Reasons: the Forge UI, plugin UI loading, SSE and tests/bridge.test.js all use
+  HTTP today; changing it breaks several things at once. If done, do it as its
+  own step with tests/bridge.test.js still passing.
+- Also consider destroying idle provider views to save memory on low-end PCs.
+
+5.8 Packaging with electron-builder
+- Add "electron:build" script and a "build" block (appId, files, icons).
+- Vendor esm.sh dependencies locally (K4); solve asar/plugin paths (K5).
+- Test on Linux first; Windows/macOS only if the user can test them.
+
+5.9 End-to-end regression and deprecation of the extension
+- File plan: create a git tag first. Move extension/adapters.js, dom-utils.js,
+  content-chat.js and dock-manager.js to electron/ai-page/ and update
+  build-ai-preload.js. Delete extension/background.js, content-cockpit.js and
+  manifest.json (git history is the archive). Merge providers.js and
+  adapters.js into one provider list.
+- Run tests/bridge.test.js, forge/tests.html in Electron, a full agentic loop
+  with a multi-file app, MCP tools, project switching, 30-minute run with the
+  window covered. Then update README, archive extension/.
+
+STAGE 6 (unchanged): heartbeat scheduler, account pooling, Android viewer,
+more MCP servers.
+
+17.6 SECTION 10 UPDATE
+----------------------
+P1 (window throttling): RESOLVED for Qwen on KDE Wayland (see K3). Re-check
+with the PROMETHEUS_THROTTLE_TEST diagnostic in step 5.9 and on other
+providers/OSes.

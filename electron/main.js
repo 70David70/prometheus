@@ -1,0 +1,162 @@
+// electron/main.js
+// Phase 5.1: thin shell. Starts the existing bridge unchanged, then loads Forge.
+const { app, BrowserWindow, WebContentsView, ipcMain, shell } = require('electron');
+const PROVIDERS = require('./providers');
+const { registerTransport } = require('./transport');
+const { buildAiPreload } = require('./build-ai-preload');
+const path = require('path');
+
+// Anti-throttling switches must be set before app is ready.
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+
+const PORT = process.env.QWEN_BRIDGE_PORT || 4321;
+const FORGE_URL = `http://127.0.0.1:${PORT}/`;
+
+if (!app.requestSingleInstanceLock()) app.quit();
+
+async function waitForBridge(timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${PORT}/health`);
+      if (r.ok) return true;
+    } catch (e) { /* not up yet */ }
+    await new Promise(r => setTimeout(r, 250));
+  }
+  return false;
+}
+
+async function createWindow() {
+  // bridge.js starts itself on require (async IIFE) and calls process.exit(1) on failure.
+  require(path.join(__dirname, '..', 'bridge-server', 'bridge.js'));
+
+  if (!(await waitForBridge())) {
+    console.error('[Electron] Bridge did not become healthy in time.');
+    app.quit();
+    return;
+  }
+
+    const TABBAR_HEIGHT = 40;
+  const win = new BrowserWindow({
+    width: 1400,
+    height: 900,
+    webPreferences: { backgroundThrottling: false }
+  });
+
+  // Every view (Forge, tab bar, AI sites) is created with these safe settings.
+  function makeView(extra) {
+    return new WebContentsView({
+      webPreferences: Object.assign({
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        backgroundThrottling: false
+      }, extra || {})
+    });
+  }
+
+  // --- Tab bar (top strip) ---
+  const tabbar = makeView({ preload: path.join(__dirname, 'tabbar-preload.js') });
+  win.contentView.addChildView(tabbar);
+  tabbar.webContents.loadFile(path.join(__dirname, 'tabbar.html'));
+
+  // --- Forge tab ---
+  const bodyViews = new Map(); // tab id -> view
+  const forge = makeView({ preload: path.join(__dirname, 'preload.js') });
+  bodyViews.set('forge', forge);
+  win.contentView.addChildView(forge);
+
+  // Keep the Forge view on Forge only; send other links to the system browser.
+  forge.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  forge.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith(FORGE_URL)) { e.preventDefault(); shell.openExternal(url); }
+  });
+      const AI_PRELOAD = buildAiPreload();
+  const transport = registerTransport({
+    forgeContents: forge.webContents,
+    providers: PROVIDERS,
+    hasView: (id) => bodyViews.has(id)
+  });
+  forge.webContents.loadURL(FORGE_URL);
+
+  // --- Tab switching ---
+  let activeId = 'forge';
+
+  function layout() {
+    const { width, height } = win.getContentBounds();
+    tabbar.setBounds({ x: 0, y: 0, width, height: TABBAR_HEIGHT });
+    const body = { x: 0, y: TABBAR_HEIGHT, width, height: Math.max(0, height - TABBAR_HEIGHT) };
+    for (const [id, view] of bodyViews) {
+      view.setBounds(body);
+      view.setVisible(id === activeId);
+    }
+  }
+
+  function sendTabState() {
+    const tabs = [{ id: 'forge', label: 'Forge' }]
+      .concat(PROVIDERS.map(p => ({ id: p.id, label: p.label })));
+    tabbar.webContents.send('tabs:state', { tabs, active: activeId });
+  }
+
+      // DEV DIAGNOSTIC (kept on purpose): measures timer gaps inside AI views.
+  // Only runs when started with PROMETHEUS_THROTTLE_TEST=1. Used in step 5.4 and for the 5.9 long run.
+  function attachThrottleTest(id, view) {
+    const injected = `if (!window.__gapTest) { window.__gapTest = true; window.__gaps = []; window.__last = performance.now();
+      setInterval(() => { const n = performance.now(), gap = n - window.__last;
+        if (gap > 300) window.__gaps.push({ gapMs: Math.round(gap), vis: document.visibilityState });
+        window.__last = n; }, 100); }`;
+    view.webContents.on('did-finish-load', () => {
+      view.webContents.executeJavaScript(injected).catch(() => {});
+    });
+    setInterval(async () => {
+      if (view.webContents.isDestroyed()) return;
+      const result = await Promise.race([
+        view.webContents
+          .executeJavaScript('JSON.stringify(window.__gaps ? window.__gaps.splice(0) : "no logger")')
+          .catch(e => 'error ' + e.message),
+        new Promise(r => setTimeout(() => r('NO REPLY IN 3s'), 3000))
+      ]);
+      console.log(`[throttle-test] ${new Date().toLocaleTimeString()} view=${id} active=${activeId} gaps=${result}`);
+    }, 5000);
+  }
+
+  function selectTab(id) {
+    if (id !== 'forge' && !bodyViews.has(id)) {
+      const provider = PROVIDERS.find(p => p.id === id);
+      if (!provider) return;
+      // Created only when first clicked, to save memory.
+      // Each site keeps its own saved login in its own partition.
+            const view = makeView({ partition: 'persist:' + provider.id, preload: AI_PRELOAD });
+      transport.registerView(provider.id, view.webContents);
+            view.webContents.setWindowOpenHandler(({ url }) => {
+        console.log('[Electron] AI view tried to open a window:', url);
+        shell.openExternal(url);
+        return { action: 'deny' };
+      });
+            bodyViews.set(id, view);
+      win.contentView.addChildView(view);
+      if (process.env.PROMETHEUS_THROTTLE_TEST) attachThrottleTest(id, view);
+      view.webContents.loadURL(provider.url);
+    }
+    activeId = id;
+    layout();
+    sendTabState();
+  }
+
+  ipcMain.on('tabs:select', (event, id) => {
+    if (event.sender !== tabbar.webContents) return; // only the tab bar may switch tabs
+    selectTab(String(id));
+  });
+
+  tabbar.webContents.once('did-finish-load', sendTabState);
+  win.on('resize', layout);
+  layout();
+}
+
+app.whenReady().then(createWindow);
+app.on('window-all-closed', () => app.quit());
