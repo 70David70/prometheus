@@ -939,9 +939,12 @@ K5. Packaging risks to handle in 5.8: bridge.js locates plugins/ and forge/
     relative to __dirname (breaks inside an asar archive; plugins also need
     their own node_modules and must be real files); the bridge token lives at
     ~/.config/qwen-cockpit/bridge-token.
-K6. Single-instance lock: a second launch quits. If port 4321 is occupied
-    (systemd service or npm start), bridge.js exits with code 1 and the app
-    closes. Check the terminal for EADDRINUSE.
+K6. RESOLVED (cause confirmed): the old systemd user service "qwen-bridge"
+    auto-started at boot and held port 4321, so Electron's bridge.js exited with
+    EADDRINUSE and the app closed. Fix: `systemctl --user disable --now qwen-bridge`
+    (reversible with `enable --now`). main.js shows an error dialog if a bridge
+    is already answering on the port. Any other process using 4321 (npm start,
+    nodemon) causes the same crash.
 K7. SSE token in query string remains acceptable on loopback (revisit in 5.7).
 
 17.5 AUTHORITATIVE REMAINING PLAN
@@ -1062,3 +1065,66 @@ more MCP servers.
 P1 (window throttling): RESOLVED for Qwen on KDE Wayland (see K3). Re-check
 with the PROMETHEUS_THROTTLE_TEST diagnostic in step 5.9 and on other
 providers/OSes.
+
+===============================================================================
+18. TARGET ARCHITECTURE: AGENTS (user-defined design, NOT yet built)
+===============================================================================
+
+18.1 What the user wants (his words, summarised)
+- Replace the static per-site tabs with a MODEL PICKER + "Connect agent"
+  buttons. Connecting opens a tab for that agent and docks it automatically.
+- Docking depends on the site: some have a project system (Qwen), some only
+  have a "new chat" button (DeepSeek).
+- Two tab rows. Row 1 = active agents. Row 2 = what the selected agent is
+  operating on (e.g. the web pages it controls).
+- A MAIN AGENT can work alone or coordinate other agents coherently.
+- MODE 1 (default): same account. Connect agent opens the main agent; spawning
+  more opens agent 2, 3... on the same site. If the site has projects, all
+  agents dock to the SAME project but each starts its OWN new chat, so each
+  chat gets its own prompts and replies. The main agent collects the replies
+  and continues (like the agent-swarm features in Claude Code).
+- MODE 2: a plugin with ACCOUNT POOLING. Each agent uses a different account.
+  Manual login first; login automation can come later.
+- Same-account mode: agent tabs share the login. Multi-account mode: agent
+  tabs are separated.
+
+18.2 Design notes (proposals, UNVERIFIED until built)
+- Same vs separate account = Electron session partitions. Views using the same
+  "persist:<name>" partition share cookies/logins; different names are isolated.
+  Today the partition is "persist:<provider.id>". Multi-account mode needs a
+  per-agent/per-account partition name.
+- CENTRAL REFACTOR (do first, no visible change): electron/transport.js is
+  keyed by PROVIDER id (viewContents, senderToProvider, dockStates, one
+  selectedTabId, numeric tab id = position in providers.js). Change it to key
+  by AGENT INSTANCE: { agentId, providerId, partition/account, role:
+  main|worker, label, projectDocked }. Use a monotonic agent id, not an array
+  position.
+- Provider capabilities: describe each site as data (has projects? new-chat
+  control? selectors). Merge electron/providers.js and extension/adapters.js
+  into one list (also planned in 5.9). DeepSeek has NO adapter yet; its
+  selectors must come from the real page, with evidence.
+- Docking: with projects, select the project, then start a NEW chat inside it.
+  Without projects, just start a new chat. Every agent's first prompt in a new
+  chat changes the route, so the first-prompt fix (K8) is a prerequisite.
+- Orchestration: use the existing tool_calls contract with new calls such as
+  spawn_agent / send_to_agent / read_agent_reply. OPEN DECISION: where they
+  run. A bridge plugin cannot reach Electron views unless the bridge runs
+  inside Electron (it does today, but not under `npm start`). Safer proposal:
+  loop.js handles agent.* calls by sending transport messages, keeping the
+  core generic.
+- Worker agents need their own prompt template (task + required reply format),
+  and Forge's loop needs one request id per agent so replies are not mixed.
+- Row 2 ("what the agent operates on") needs a SURFACE concept: extra views
+  owned by an agent (e.g. a controlled web page), shown in the second row.
+  Relates to the Stage 6 Puppeteer MCP idea.
+
+18.3 Suggested build order (one verified step at a time)
+ 1. Fix the first-prompt bug (K8).
+ 2. Refactor transport.js to agent instances (behaviour identical, tested).
+ 3. "Connect agent" + model picker replaces the static tabs (single row).
+ 4. Provider capabilities + docking: project select or plain new chat.
+ 5. Second agent on the same account/project, separate chat (swarm mode 1).
+ 6. Orchestration tool calls and worker prompt template.
+ 7. Second tab row (surfaces).
+ 8. Multi-account mode (per-agent partitions); manual login first.
+ 9. Account-pooling plugin and login automation (last, highest risk).

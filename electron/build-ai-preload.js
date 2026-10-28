@@ -14,7 +14,8 @@ function buildAiPreload() {
     'function __prometheusRunContent() {',
     read(extDir, 'adapters.js'),
     read(extDir, 'dom-utils.js'),
-    read(extDir, 'content-chat.js'),
+        read(extDir, 'content-chat.js'),
+    read(extDir, 'dock-manager.js'),  // 5.5(e): port project sync into the Qwen view
     '}',
     "if (document.readyState === 'loading') { window.addEventListener('DOMContentLoaded', __prometheusRunContent); } else { __prometheusRunContent(); }"
   ];

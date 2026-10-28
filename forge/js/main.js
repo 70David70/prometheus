@@ -1,4 +1,4 @@
-import { $, toast, copyText, downloadText, autoGrow, sleep, setTransport, updateLoopStatus } from './dom.js';
+import { $, toast, copyText, downloadText, autoGrow, sleep, setTransport, updateLoopStatus, askUser } from './dom.js';
 import { bindElement, saveLargeFieldsToIDB } from './store.js';
 import {
     stateFields, defaultProjectState,
@@ -300,7 +300,7 @@ function renderChecklist(parsed) {
     const container = $("checklist");
     container.innerHTML = "";
 
-        const hasToolCalls = parsed.agentState && parsed.agentState.tool_calls && parsed.agentState.tool_calls.length > 0;
+    const hasToolCalls = parsed.agentState && parsed.agentState.tool_calls && parsed.agentState.tool_calls.length > 0;
     const hasContent =
         parsed.status || parsed.summary || parsed.plan ||
         parsed.manualActions || parsed.verification || parsed.questions ||
@@ -494,7 +494,7 @@ function renderChecklist(parsed) {
     if (parsed.readFiles && parsed.readFiles.length) addSection("REQUESTED FILES (auto-loading into CURRENT CODE)", parsed.readFiles, "list");
     if (parsed.files.length) addSection("FILES TO CREATE / EDIT", parsed.files, "files");
     if (parsed.patches.length) addSection("PATCHES TO APPLY", parsed.patches, "patches");
-        if (parsed.commands.length) addSection("COMMANDS TO RUN", parsed.commands, "commands");
+    if (parsed.commands.length) addSection("COMMANDS TO RUN", parsed.commands, "commands");
     if (hasToolCalls) addSection("TOOLS TO INVOKE", parsed.agentState.tool_calls.map(t => `${t.name} -> ${JSON.stringify(t.arguments || {})}`), "list");
     if (parsed.manualActions) addSection("MANUAL ACTIONS", parsed.manualActions);
     if (parsed.verification) addSection("VERIFICATION", parsed.verification);
@@ -567,7 +567,7 @@ async function init() {
     bindElement('aiResponse', 'aiResponse');
     bindElement('template', 'template');
 
-        // Load the state into the store (which populates the DOM and awaits IDB)
+    // Load the state into the store (which populates the DOM and awaits IDB)
     await loadCurrentStateToUI();
 
     populateTemplateSelect();
@@ -586,7 +586,7 @@ async function init() {
     });
 
     $("addProjectBtn").addEventListener("click", async () => {
-        const name = prompt("Enter new project workspace name:");
+        const name = await askUser("Enter new project workspace name:");
         if (name && name.trim()) {
             const trimmed = name.trim();
             if (getGlobalData().projects[trimmed]) {
@@ -665,12 +665,12 @@ async function init() {
         }
     });
 
-        $("buildBtn").addEventListener("click", async () => {
+    $("buildBtn").addEventListener("click", async () => {
         $("promptOut").value = await buildPrompt();
         toast("Prompt built");
     });
 
-        $("copyPromptBtn").addEventListener("click", async () => {
+    $("copyPromptBtn").addEventListener("click", async () => {
         const text = $("promptOut").value || await buildPrompt();
         $("promptOut").value = text;
         copyText(text);
@@ -739,7 +739,7 @@ async function init() {
         await applyAllPatches(lastParsed);
     });
 
-        $("reloadContextBtn").addEventListener("click", async () => {
+    $("reloadContextBtn").addEventListener("click", async () => {
         scheduleSave();
         if (lastParsed && lastParsed.agentState) {
             updateLastAgentState(JSON.stringify(lastParsed.agentState, null, 2));
@@ -777,7 +777,7 @@ async function init() {
     $("terminalCloseBtn").addEventListener("click", () => {
         hideTerminal();
     });
-        async function loadPlugins() {
+    async function loadPlugins() {
         try {
             // 1. Load Registry Tools (Bridge Environment)
             const toolsRes = await fetch(bridgeSettings.url + "/api/tools", { headers: bridgeHeaders() });
@@ -832,7 +832,7 @@ async function init() {
                 btn.addEventListener('click', async (e) => {
                     const toolName = e.target.dataset.tool;
                     const toolDef = tools.find(t => t.name === toolName);
-                    
+
                     let args = {};
                     if (toolDef.parameters && toolDef.parameters.properties) {
                         for (const [key, schema] of Object.entries(toolDef.parameters.properties)) {
@@ -845,7 +845,7 @@ async function init() {
                                 }
                                 continue;
                             }
-                            const val = prompt(`${toolName} -> ${key} (${schema.description})`);
+                            const val = await askUser(`${toolName} -> ${key} (${schema.description})`);
                             if (val === null) return; // User cancelled
                             args[key] = val;
                         }
@@ -967,7 +967,7 @@ async function handleResponseReceived() {
         return;
     }
 
-        const hasToolCalls = parsed.agentState && parsed.agentState.tool_calls && parsed.agentState.tool_calls.length > 0;
+    const hasToolCalls = parsed.agentState && parsed.agentState.tool_calls && parsed.agentState.tool_calls.length > 0;
     const hasActions = (parsed.files && parsed.files.length) ||
         (parsed.patches && parsed.patches.length) ||
         (parsed.commands && parsed.commands.length) || hasToolCalls;
@@ -1020,7 +1020,7 @@ window.addEventListener('message', (event) => {
     if (!d || d.type !== 'TO_COCKPIT') return;
 
     if (d.action === 'TRANSPORT_READY') {
-        setTransport('Transport: extension v' + d.version + ' attached', '#4ade80');
+        setTransport('Transport: ' + d.version + ' attached', '#4ade80');
         pingTransport();
     }
 
@@ -1035,7 +1035,7 @@ window.addEventListener('message', (event) => {
         renderTargetTabs(d.tabs || [], d.selectedTabId);
         if (d.aiTabs > 0) {
             setTransport('Transport: ready (' + d.aiTabs + ' AI tab' + (d.aiTabs > 1 ? 's' : '') + ')', '#4ade80');
-            
+
         } else {
             setTransport('Transport: no AI tab open', '#facc15');
             updateSessionStatus('unknown', 'No AI chat tab found', '', null);
@@ -1200,7 +1200,7 @@ $("sendToChatBtn").addEventListener("click", async () => {
     if (dockState.tabId != null && selectedTabId === dockState.tabId) {
         const ready = await ensureDockReady();
         if (!ready) {
-            toast('Dock failed to sync project. Check dock window.');
+            toast('Dock failed to sync project. Check the AI tab.');
             return;
         }
     }
@@ -1237,13 +1237,13 @@ $("dockBtn").addEventListener("click", () => {
         projectName: projectName,
         force: true
     }, '*');
-    toast('Opening dock & syncing project...');
+    toast('Syncing project to AI tab...');
 });
 
 // Helper for the autonomous loop to ensure the dock is synced before sending
 async function ensureDockReady() {
     const currentProject = $("projectSelect") ? $("projectSelect").value : '';
-    
+
     // CRITICAL FIX: Use OR (||). If the dock is open but synced to the WRONG project, 
     // we must force a re-sync before allowing any prompts to be sent.
     if (dockState.tabId != null && (dockState.stage !== 'ready' || dockState.project !== currentProject)) {
@@ -1254,7 +1254,7 @@ async function ensureDockReady() {
             projectName: currentProject,
             force: true
         }, '*');
-        
+
         // Wait up to 20 seconds for it to become ready AND match the project
         for (let i = 0; i < 40; i++) {
             await sleep(500);
@@ -1277,7 +1277,7 @@ $("cancelCaptureBtn").addEventListener("click", () => {
 setTimeout(() => {
     const el = $("transportStatus");
     if (el && /checking/.test(el.textContent)) {
-        setTransport('Transport: extension not attached — enable "Allow access to file URLs"', '#f87171');
+        setTransport('Transport: not attached — reload Forge (Ctrl+R) or restart the app.', '#f87171');
     }
 }, 1500);
 

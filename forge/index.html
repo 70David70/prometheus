@@ -109,7 +109,7 @@
         <label class="field-label" for="targetTabSelect" style="margin: 0;">Target AI tab</label>
         <select id="targetTabSelect" style="min-width: 260px; max-width: 420px;"></select>
         <button id="cancelCaptureBtn" title="Abandon the in-flight response capture">✖ Cancel capture</button>
-        <button id="dockBtn" title="Open dock window and sync current workspace">🪟 Dock & Sync</button>
+                <button id="dockBtn" title="Sync the AI tab to the current workspace">🔄 Dock & Sync</button>
         <span id="dockStatus" class="hint" style="margin: 0;">Dock: not open</span>
         <span id="sessionStatus" class="hint" style="margin: 0;">Session: unknown</span>
         <span id="transportStatus" class="hint" style="margin: 0;">Transport: checking…</span>
@@ -247,7 +247,20 @@
     </section>
   </main>
 
-  <div id="toast"></div>
-</body>
+    <div id="toast"></div>
 
+  <!-- Prometheus: replacement for window.prompt(), which Electron does not support. -->
+  <dialog id="askDialog"
+    style="background: #0e1730; color: #e5eefc; border: 1px solid #28406b; border-radius: 8px; padding: 20px; min-width: 320px; max-width: 480px; font-family: inherit;">
+    <label id="askDialogLabel"
+      style="display: block; font-size: 14px; font-weight: bold; margin-bottom: 10px;">Enter value</label>
+    <input id="askDialogInput" type="text"
+      style="display: block; width: 100%; box-sizing: border-box; padding: 8px; background: #071021; color: #e5eefc; border: 1px solid #28406b; border-radius: 6px; font-size: 14px;" />
+    <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px;">
+      <button id="askDialogCancelBtn" type="button" style="padding: 6px 14px;">Cancel</button>
+      <button id="askDialogOkBtn" type="button"
+        style="padding: 6px 14px; background: #1d4ed8; border-color: #3b82f6;">OK</button>
+    </div>
+  </dialog>
+</body>
 </html>
