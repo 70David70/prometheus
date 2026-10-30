@@ -19,6 +19,7 @@
     "start": "node bridge-server/bridge.js",
     "dev": "nodemon bridge-server/bridge.js",
     "electron:dev": "electron .",
+    "test:transport": "node tests/transport.test.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "devDependencies": {
