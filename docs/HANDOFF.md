@@ -1,9 +1,11 @@
 ```text
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 9
-Updated: 2026-10-28
-Status: Stage 5 in progress (5.1 to 5.3 built; see Section 17)
+Revision: 10
+Updated: 2026-10-30
+Status: Stage 5 in progress. 5.1–5.5 complete; steps 3 and 4 of the §18.3
+agent roadmap complete; project tree reorganized (see Section 19). See
+Section 17 for the authoritative Stage 5 state.
 
 PURPOSE OF THIS FILE
 --------------------
@@ -146,27 +148,35 @@ Electron was chosen over custom Chromium builds due to significantly lower engin
 ===============================================================================
 
 qwen-manual-Harness/
-├── node_modules/              # Root-level dev dependencies (nodemon)
-├── package.json               # Root npm scripts (start, dev, test)
+├── node_modules/              # Root-level dev dependencies (electron, electron-builder, nodemon)
+├── package.json               # Root npm scripts (electron:dev, test:transport, start, dev)
 ├── package-lock.json
-├── bridge-server/
+├── .gitignore                 # node_modules, electron/ai-preload.generated.js
+├── bridge-server/             # Local HTTP backend (Fastify, 127.0.0.1:4321)
 │   ├── node_modules/          # Fastify and related dependencies
-│   ├── bridge.js              # Fastify-based local server, auth, command validation, FS APIs, SSE push
+│   ├── bridge.js              # Fastify server: auth, command validation, FS APIs, SSE push, static Forge
 │   ├── plugin-loader.js       # Scans plugins/, validates manifests, resolves dependencies
 │   ├── plugin-registry.js     # Central registry for AI tools and capabilities
 │   ├── package.json
 │   └── package-lock.json
-├── extension/                 # WILL BE DEPRECATED IN PHASE 14
-│   ├── adapters.js            # PURE DATA: Provider host regexes, chat selectors, dock metadata
-│   ├── background.js          # Service worker, tab routing, request correlation, dock lifecycle
-│   ├── content-chat.js        # AI-page transport, phase state machine, response capture
-│   ├── content-cockpit.js     # Forge page <-> extension message bridge
-│   ├── dock-manager.js        # Dedicated dock-window project synchronization
-│   ├── dom-utils.js           # Shared DOM, markdown, code-block, visibility utilities
-│   └── manifest.json
-├── forge/
+├── electron/                  # Desktop shell (window, tab bar, agent transport)
+│   ├── main.js                # Electron entry: window, tab bar, Forge view, per-agent WebContentsView
+│   ├── preload.js             # Forge-side transport shim (replaces old content-cockpit.js)
+│   ├── transport.js           # Agent registry, send/capture, dock state (tested by tests/transport.test.js)
+│   ├── providers.js           # AI sites: { id, label, url, note?, capabilities.projects }
+│   ├── ai-preload-shim.js     # chrome.runtime shim so ai-page/* runs unchanged
+│   ├── build-ai-preload.js    # Bundles ai-page/* + shim into ai-preload.generated.js
+│   ├── ai-preload.generated.js # AUTO-GENERATED on every start, gitignored, do not edit
+│   ├── tabbar.html            # Tab bar markup + inline CSS
+│   ├── tabbar-preload.js      # Tab bar script: renders tabs, site picker, connect button, close (×)
+│   └── ai-page/               # Code injected into each AI chat view (as a preload)
+│       ├── adapters.js        # PURE DATA: provider host regexes, DOM selectors, dock config
+│       ├── dom-utils.js       # DOM primitives: visibility, Markdown, code blocks, composer interaction
+│       ├── content-chat.js    # Response-capture state machine + session state reporting
+│       └── dock-manager.js    # Provider-side project synchronization (Qwen only today)
+├── forge/                     # Web UI (served by the bridge at 127.0.0.1:4321)
 │   ├── index.html
-│   ├── tests.html             # Browser-based AST parser regression suite
+│   ├── tests.html             # Browser-based parser regression suite
 │   ├── css/style.css
 │   └── js/
 │       ├── main.js            # UI orchestration, workspace switching, dock guard, event wiring
@@ -178,24 +188,18 @@ qwen-manual-Harness/
 │       ├── filesystem.js      # File System Access API, safe writes, patch application
 │       ├── loop.js            # Auto-loop execution, reporting, retries, circuit breaker, tool execution
 │       └── dom.js             # Small DOM helpers
-├── plugins/
-│   ├── <plugin-id>/           # Plugins live in their own directories
-│   │   ├── plugin.json        # Agentic plugin manifest (REQUIRED)
-│   │   ├── package.json       # Plugin-specific dependencies (isolated from bridge)
-│   │   ├── node_modules/      # Plugin dependencies (NOT shared with bridge)
-│   │   ├── server.js          # Bridge environment entry (Node.js)
-│   │   └── client.js          # UI environment entry (Browser)
+├── plugins/                   # Self-contained capability plugins (own manifest + node_modules)
 │   ├── example-tool/          # Example Bridge plugin exposing `get_system_time`
 │   ├── git-auto-commit/       # Example UI plugin listening to `fileWritten` events
 │   └── mcp-filesystem/        # MCP Client plugin connecting to official Filesystem MCP server
-│       ├── plugin.json
-│       ├── package.json
-│       ├── node_modules/
-│       └── server.js
-├── tests/
-│   └── bridge.test.js         # Node-based Bridge API regression suite
+├── tests/                     # Node-based regression suites
+│   ├── bridge.test.js         # Bridge API regression suite
+│   ├── transport.test.js      # Transport event replay (fake Electron, no real Electron needed)
+│   └── transport.golden.json  # Recorded events; only --update after intentional change
+├── docs/
+│   ├── HANDOFF.md             # This file
+│   └── STRUCTURE.md           # One-page "what lives where" guide
 ├── README.md
-└── masterHandOff.txt
 
 ===============================================================================
 5. RUNTIME DATA FLOW AND TRUST BOUNDARIES
@@ -205,13 +209,21 @@ Normal prompt/response path:
 
 1. Forge builds a prompt from the reactive workspace store.
 2. `prompts.js` fetches `/api/tools` from the Bridge and injects tool schemas into the prompt.
-3. Forge posts a message to `content-cockpit.js`.
-4. `content-cockpit.js` sends it to `background.js`.
-5. `background.js` routes it only to the explicitly selected AI tab or verified Dock tab.
-6. `content-chat.js` injects the prompt and watches the response phase state machine.
-7. On completion, it converts the assistant message to markdown and sends it back.
-8. Forge parses the response with `parser.js` (extracting sections, files, patches, commands, and `tool_calls`).
-9. The loop executes files, patches, commands, and invokes registered tools via the Bridge API.
+3. Forge posts a message via `window.postMessage({ type: 'FROM_COCKPIT', ... })`.
+4. The Forge-side preload `electron/preload.js` relays it over IPC to the main
+   process (`electron/transport.js`).
+5. `electron/transport.js` routes it only to the selected agent's
+   `WebContentsView`, tagging it with the agent id.
+6. Inside the AI view, the preload bundle (`electron/ai-page/` — `adapters.js`,
+   `dom-utils.js`, `content-chat.js`, `dock-manager.js`) receives the message.
+   `content-chat.js` injects the prompt and runs the response phase state machine.
+7. On completion, it converts the assistant message to markdown and sends it
+   back over `chrome.runtime.sendMessage` (the shim in `ai-preload-shim.js`
+   routes it to the main process).
+8. Forge parses the response with `parser.js` (extracting sections, files,
+   patches, commands, and `tool_calls`).
+9. The loop executes files, patches, commands, and invokes registered tools via
+   the Bridge API.
 10. The loop builds an `agent_report` prompt and sends results back to the AI.
 
 Important trust/runtime boundaries:
@@ -224,9 +236,13 @@ B. The bridge is not a full shell sandbox
 -----------------------------------------
 The command allowlist and dangerous-pattern blocklist are guardrails, not a security kernel. The bridge still spawns commands through a shell. Keep it bound to loopback and token-protected.
 
-C. Extension content scripts live in an isolated JavaScript world
------------------------------------------------------------------
-This is now a first-class architectural rule.
+C. AI-page preloads live in an isolated JavaScript world
+--------------------------------------------------------
+(Formerly "extension content scripts". After the Stage 5 migration these files
+live under `electron/ai-page/` and run as preloads in the AI `WebContentsView`.
+They are still context-isolated from the page, so the rule below is unchanged.)
+
+This is a first-class architectural rule.
 
 An MV3 content script shares the DOM with the page but does not share the page's JavaScript heap. Therefore, from a standard content script:
 
@@ -333,11 +349,19 @@ D. Bridge Modernization — Stage 1.4: COMPLETE
 
 E. Dock Automation & Adapterization — COMPLETE
 ----------------------------------------------
-The Dock popup reliably syncs projects using a full synthetic pointer-event lifecycle. All Qwen-specific DOM selectors have been moved out of `dock-manager.js` and into the pure-data `adapters.js` registry.
+The synthetic pointer-event sync sequence in `electron/ai-page/dock-manager.js`
+reliably navigates Qwen's sidebar to a named project. All Qwen-specific DOM
+selectors live in the pure-data `electron/ai-page/adapters.js` registry.
+Auto-dock on connect: `electron/main.js` triggers `transport.dockEnsure()`
+after a dock-capable agent's page loads, so the user does not need to press
+Dock & Sync manually for a fresh agent.
 
 F. DOM Extraction — COMPLETE
 ----------------------------
-Dead React Fiber extraction code has been removed from `dom-utils.js` and `content-chat.js`. Code block extraction now relies purely on robust DOM walking and visual sorting, respecting the MV3 isolated world boundary.
+Dead React Fiber extraction code has been removed from `electron/ai-page/dom-utils.js`
+and `electron/ai-page/content-chat.js`. Code block extraction now relies purely
+on robust DOM walking and visual sorting, respecting the isolated-world boundary
+(Electron preloads use `contextIsolation: true` for the same reason MV3 did).
 
 G. Agentic Plugin Architecture — Stage 2.2: COMPLETE
 ----------------------------------------------------
@@ -401,20 +425,24 @@ Status: NOT STARTED (DEFERRED - See Stage 5)
 - Auto-switching via `agent_reload`.
 - Must remain isolated and optional.
 
-STAGE 5: Electron Desktop Application Migration (IMMEDIATE PRIORITY)
---------------------------------------------------------------------
-Status: NOT STARTED
-Goal: Eliminate window throttling and provide unified multi-tab workspace.
+STAGE 5: Electron Desktop Application Migration (IN PROGRESS — see §17)
+-----------------------------------------------------------------------
+Status: In progress. The list below is the ORIGINAL plan and its step
+numbering does not match the working plan in §17. Treat §17.5 as the
+authoritative remaining plan; treat the block below as historical context.
 
-Implementation Phases:
-- 5.1 Scaffold Electron app and merge Bridge into main process
-- 5.2 Implement anti-throttling mechanisms (command-line flags + BrowserWindow config)
-- 5.3 Build multi-tab interface using BrowserView/WebContentsView
-- 5.4 Migrate extension content scripts to Electron preload scripts
-- 5.5 Optimize for low-end devices (lazy loading, sandboxed renderers)
-- 5.6 Package for Windows, macOS, Linux using electron-builder
-- 5.7 End-to-end regression testing
-- 5.8 Deprecate browser extension model
+Original plan (superseded):
+- 5.1 Scaffold Electron app (note: the bridge was NOT merged into main
+      process; it still runs as a require()d Fastify server on :4321)
+- 5.2 Anti-throttling (done — command-line switches + backgroundThrottling)
+- 5.3 Multi-tab interface (done, extended further in §18.3 steps 3-4)
+- 5.4 Migrate extension content scripts to Electron preload scripts (done —
+      files now live in electron/ai-page/)
+- 5.5 Optimize for low-end devices (not started)
+- 5.6 Package for Windows, macOS, Linux using electron-builder (not started)
+- 5.7 End-to-end regression testing (partial — transport test is green)
+- 5.8 Deprecate browser extension model (done in practice; docs cleanup done
+      as part of the Section 19 reorganization)
 
 STAGE 6: Advanced Features (POST-MIGRATION)
 -------------------------------------------
@@ -546,15 +574,13 @@ See `plugins/mcp-filesystem/server.js` for a complete working example.
 10. SPECIFIC CURRENT BUGS / RISKS TO KEEP VISIBLE
 ===============================================================================
 
-P1 — Window Throttling in Browser Extension Model (CRITICAL - MOTIVATES STAGE 5)
---------------------------------------------------------------------------------
-When Forge is maximized, the dock popup becomes fully occluded and Chrome throttles it aggressively (timers clamped to 1/sec, renderer processes suspended). This causes:
-- Slow or unresponsive AI response capture
-- Unstable agentic loops
-- Need to manually click the dock to bring it forward
-- SSE streams may drop or lag
-
-**Resolution:** Stage 5 (Electron migration) will eliminate this via programmatic anti-throttling flags and BrowserWindow configuration.
+P1 — Window Throttling (RESOLVED)
+---------------------------------
+Verified resolved after the Stage 5 migration. The three anti-throttling
+command-line switches in `electron/main.js` plus `backgroundThrottling: false`
+on every `WebContentsView` prevent the old MV3 clamp. Confirmed on KDE Wayland
+with Qwen — see §17.4 K3 for the tests that observed empty timer-gap tables
+after 40–85 s of full occlusion.
 
 P2 — Synthetic events are not trusted events
 --------------------------------------------
@@ -582,32 +608,33 @@ The `mcp-filesystem` plugin spawns a child process that runs for the lifetime of
 12. SETUP, TESTING, AND REGRESSION CHECKLIST
 ===============================================================================
 
-A. Running the Application (CURRENT - PRE-ELECTRON)
----------------------------------------------------
-The Fastify Bridge serves both the API and the Forge UI on port 4321. You do NOT need a separate `live-server`.
+A. Running the Application (CURRENT — ELECTRON)
+-----------------------------------------------
+Electron starts the bridge in-process (via `require()` in `electron/main.js`)
+and opens a single window containing the tab bar, the Forge view, and one
+view per connected AI agent. Do NOT start a separate bridge; port 4321 must
+be free.
 
-**Production mode:**
+**One-time:** disable the old systemd service if it is still enabled:
 ```bash
-npm start
-# or
-node bridge-server/bridge.js
-# or
-systemctl --user start qwen-bridge
+systemctl --user disable --now qwen-bridge
+```
+(Electron now shows a native error dialog at startup if anything is already
+listening on 4321, so a leftover bridge fails loudly instead of silently.)
+
+**Every run:**
+```bash
+npm run electron:dev
 ```
 
-**Development mode (auto-restart on backend changes):**
-```bash
-npm run dev
-```
-
-Then open your browser to: `http://127.0.0.1:4321/`
-
-**Load the browser extension:**
-1. Open `chrome://extensions`
-2. Enable Developer mode
-3. Load unpacked from `extension/` directory
-4. Use **Target AI tab** dropdown in Forge to select chat tab
-5. Click **🪟 Dock & Sync** to open project-aware popup
+**In the app:**
+1. Forge tab loads automatically.
+2. Pick a site from the top-right model picker (Qwen today; DeepSeek is
+   shown but labelled "no adapter yet").
+3. Click **+ Connect agent**. If the site has a project system (Qwen), it
+   auto-docks to Forge's current workspace once the page finishes loading.
+4. To disconnect, click the × on the agent's tab. Login is preserved; the
+   next connect loads already signed in.
 
 B. Bridge changes
 -----------------
@@ -918,11 +945,14 @@ after switching tabs.
 
 17.4 KNOWN ISSUES (carry forward)
 ---------------------------------
-K1. "Sign in with Google" inside an AI tab FREEZES the app. Cause NOT diagnosed.
-    Hypotheses: (a) popup is denied, so the login page waits for a popup that
-    never opens; (b) Google blocks sign-in from embedded browsers; (c) a real
-    hang in the main process. Not yet distinguished.
-    Workaround: email/password login on the AI sites (logins persist).
+K1. "Sign in with Google" inside an AI tab FREEZES the app. SELF-RESOLVED
+    (2026-10-28): confirmed working by the user on a subsequent attempt
+    without any code change. Root cause was never diagnosed. The
+    diagnostic hook remains in place (`setWindowOpenHandler` logs the
+    blocked URL to the terminal as `[Electron] AI view tried to open a
+    window: <url>`), so if this recurs, that line is the first evidence to
+    collect. Do not add speculative fixes. Workaround if it comes back:
+    email/password login (logins persist).
     Planned diagnostic (not yet applied): add a console.log of the blocked URL
     inside the AI view's setWindowOpenHandler, and ask the user (1) does the
     system browser open, (2) can they still click the Forge tab or does the
@@ -960,6 +990,19 @@ K8. RESOLVED (verified by the user): first prompt after docking to a Qwen
 ---------------------------------
 Rule: finish and verify one step before starting the next.
 
+STATUS AS OF REVISION 10 (2026-10-30):
+- 5.4: DONE
+- 5.5: DONE (a–f)
+- 5.6 (Google login, K1): SELF-RESOLVED, no code change (see §17.4 K1)
+- 5.7 (merge bridge into main process): DEFERRED — not required, and the
+  bridge still serves Forge statically
+- 5.8 (packaging): NOT STARTED
+- 5.9 (regression + deprecate extension): PRACTICALLY DONE — the file moves
+  and dead-file deletions were performed as part of the Section 19 cleanup.
+  The remaining 5.9 work is the 30-minute regression run.
+- §18.3 agent roadmap: steps 1-4 DONE; step 5 (multi-agent same site) is the
+  next planned feature work.
+
 5.4 Hidden-view throttling test: DONE (timers only)
 - Result: with Qwen hidden behind the Forge tab (about 85 s) and with the whole
   app covered by another window (40 s), the in-page timer logger reported no
@@ -980,9 +1023,11 @@ Rule: finish and verify one step before starting the next.
   Section 5E). Do not add fallbacks before there is evidence.
 - Also confirm what the Wayland backend is if display issues show up.
 
-5.5 Replace the extension transport: IN PROGRESS (a, b, c, d DONE)
+5.5 Replace the extension transport: COMPLETE (a–f done)
 - DONE and verified: (a) target list/selection, (b) send prompt, (c) capture
-  reply (also with the Qwen tab hidden), (d) session state reporting.
+  reply (also with the Qwen tab hidden), (d) session state reporting,
+  (e) dock/project sync inside the Qwen view + accurate dock state reporting,
+  (f) UI wording cleanup (later withdrawn — user chose not to rename Dock→Sync).
 - Built files: electron/transport.js (main-process replacement for
   background.js, IPC channels transport:request / transport:to-forge /
   transport:from-view / transport:to-view / transport:view-reply),
@@ -1129,31 +1174,107 @@ providers/OSes.
 
 18.3 Suggested build order (one verified step at a time)
   1. DONE: first-prompt bug (K8) fixed and verified.
- 2. DONE: transport.js refactored to an agent registry (behaviour identical).
-    Verified by tests/transport.test.js: 114 recorded events, mutation-checked.
-    Run `npm run test:transport`; use --update only after an intentional
-    behaviour change. main.js still passes `hasView`, which transport ignores.
-  3. DONE: picker + "Connect agent" replace the static tabs (single row).
-    transport.js API: createAgent(providerId) -> agent id (idempotent per site,
-    first agent becomes the target, pushes TARGET_CHANGED) and
-    attachView(agentId, webContents). registerView/hasView were removed.
-    electron/providers.js entries may carry a "note" shown in the picker.
-    Limits: one agent per site, no close button, docking still manual
-    (auto-dock on connect belongs to step 4). Tests: tests/transport.test.js
-    (157 events).
- 4. DONE: auto-dock on connect + per-agent close button.
-   electron/providers.js: entries may carry capabilities.projects; transport
-   derives DOCK_PROVIDERS from it. main.js auto-docks a newly-connected
-   dock-capable agent to Forge's current project once its page finishes loading
-   (getForgeProject via executeJavaScript → transport.dockEnsure). New IPC
-   agents:close removes the view, agent record, and tab; login is preserved.
-   transport API: removeAgent(agentId), dockEnsure(agentId, projectName).
-   Forge clears selectedTabId, session, and dock state when the last agent is
-   closed, and drops any pending request whose target was removed.
-   Limits: still one agent per site, no rename, no persistence of connected set
-   across restarts. Tests: tests/transport.test.js now has a `close` section.
- 5. Second agent on the same account/project, separate chat (swarm mode 1).
- 6. Orchestration tool calls and worker prompt template.
- 7. Second tab row (surfaces).
- 8. Multi-account mode (per-agent partitions); manual login first.
- 9. Account-pooling plugin and login automation (last, highest risk).
+  2. DONE: transport.js refactored to an agent registry.
+    Verified by tests/transport.test.js (currently 176 events). The scenario
+    was extended in steps 3 and 4 below; use `npm run test:transport` and
+    only --update after an intentional behaviour change. main.js no longer
+    passes `hasView`; the transport does not accept it.
+  3. DONE: model picker + "+ Connect agent" replaces the static tabs.
+    transport.js API: createAgent(providerId) -> agent id (idempotent per
+    site; first agent becomes the target) and attachView(agentId,
+    webContents). registerView / hasView were removed.
+  4. DONE: provider capabilities + auto-dock on connect + per-agent close.
+    electron/providers.js entries carry capabilities.projects; transport
+    derives DOCK_PROVIDERS from it. transport.js also exposes
+    removeAgent(agentId) and dockEnsure(agentId, projectName). main.js
+    auto-docks a new dock-capable agent after its page finishes loading
+    (reads Forge's projectSelect via executeJavaScript). New IPC channel
+    agents:close removes the view, agent record, and tab; login is preserved.
+  5. Second agent on the same account/project, separate chat (swarm mode 1).
+  6. Orchestration tool calls and worker prompt template.
+  7. Second tab row (surfaces).
+  8. Multi-account mode (per-agent partitions); manual login first.
+  9. Account-pooling plugin and login automation (last, highest risk).
+
+
+===============================================================================
+19. PROJECT TREE REORGANIZATION (2026-10-30) AND STEP-4 WORKFLOW DECISION
+===============================================================================
+
+19.1 WHAT MOVED AND WHY
+-----------------------
+The "extension/" folder was named for the MV3 browser extension that used to
+drive the app. After the Stage 5 migration only 4 of its 7 files still did
+work, and those 4 are now consumed as Electron preload sources. The folder
+name was lying to future readers. Reorganized as:
+
+MOVED:
+- extension/adapters.js     -> electron/ai-page/adapters.js
+- extension/dom-utils.js    -> electron/ai-page/dom-utils.js
+- extension/content-chat.js -> electron/ai-page/content-chat.js
+- extension/dock-manager.js -> electron/ai-page/dock-manager.js
+- masterHandOff.txt         -> docs/HANDOFF.md (this file)
+
+DELETED (confirmed dead):
+- extension/background.js       (replaced by electron/transport.js)
+- extension/content-cockpit.js  (replaced by electron/preload.js)
+- extension/manifest.json       (MV3 manifest has no meaning in Electron)
+- electron/transport.js.bak     (leftover from step 2)
+
+UNCHANGED (folder names and contents):
+- bridge-server/ — still the local HTTP backend (Fastify). NOT dead. Serves
+  Forge, runs commands, reads files, hosts plugins + MCP.
+- forge/ — still the Web UI. Served by the bridge at :4321.
+- plugins/ — plugin format unchanged.
+- tests/ — same three files, all still active.
+
+CODE CHANGES ACCOMPANYING THE MOVE:
+- electron/build-ai-preload.js: `extDir` was renamed to `aiPageDir` and now
+  points at `path.join(__dirname, 'ai-page')` instead of `../extension`.
+  The four `read(extDir, ...)` calls became `read(aiPageDir, ...)`. The
+  generated bundle still concatenates the same files in the same order
+  (shim -> adapters -> dom-utils -> content-chat -> dock-manager).
+- docs/STRUCTURE.md was added: a one-page "what lives where" guide.
+- README.md was rewritten (badges, quick start, architecture, repo layout,
+  roadmap). Its Repository Layout tree now matches the filesystem.
+- package.json description was updated to say "Electron desktop shell"
+  instead of "Manifest V3 browser extension".
+
+19.2 WORKFLOW DECISION (permanent, constrains later steps)
+----------------------------------------------------------
+The user does not intend to view AI agent tabs in the visible area. This is
+an explicit design decision, not a temporary state. Consequences:
+
+- The step-7 "second tab row" (surfaces) will show what the agent is
+  operating on (e.g. a controlled web page via Puppeteer MCP), not the AI
+  tab itself.
+- Do not design UI features that assume the user is watching an AI tab.
+- Do not add automatic scrolling, focus stealing, or "look here" prompts
+  pointing at an AI tab.
+
+19.3 KNOWN LIMITATION RESULTING FROM 19.2
+-----------------------------------------
+The Forge dock guard (`ensureDockReady()` in forge/js/main.js) only tracks
+dock state reported by dock-manager during a `DOCK_SETUP`. If the user
+manually changes the project inside Qwen's own sidebar, transport does not
+detect it, so the next Send goes to whatever project Qwen currently has
+open. This is acceptable under 19.2 because the user does not interact with
+Qwen's sidebar directly; every project change from Forge fires
+`requestDock(false)` -> auto-dock -> guard sees the correct project.
+
+Do NOT add a MutationObserver or polling watcher on Qwen's sidebar to close
+this gap without an explicit decision from the user — it contradicts §2F
+and is not needed for the current workflow.
+
+19.4 CONSEQUENCES FOR FUTURE SESSIONS
+-------------------------------------
+- "extension/" no longer exists. Any handoff, README, or prior note that
+  references it should be read as electron/ai-page/ for the four live
+  files, and as deleted for the other three.
+- "masterHandOff.txt" no longer exists. This file is docs/HANDOFF.md.
+- Node module resolution still does not look sideways between sibling
+  folders (see §5D). Plugins must still install their own deps inside their
+  own directory.
+- tests/transport.test.js does NOT depend on where ai-page/* live; it only
+  loads electron/transport.js. If you move transport.js, update the
+  TRANSPORT_PATH fallback at the top of the test.

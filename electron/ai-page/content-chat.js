@@ -1,4 +1,4 @@
-// extension/content-chat.js
+// electron/ai-page/content-chat.js
 // Runs on AI provider tabs. Owns the response-capture state machine.
 //
 // Design rules:
@@ -48,7 +48,11 @@
   const SETTLE_MS = 3000;       // stability needed when relying on signals alone
   const MIN_TURN_MS = 1500;     // never complete faster than this after send
   const AWAIT_FIRST_MS = 60000; // give up waiting for the first token
-  const MAX_WAIT_MS = 5 * 60 * 1000;
+    // How long to wait before giving up and reporting 'partial'. Raised from
+  // 5 min to 15 min after a real case where the AI's long code-interpreter
+  // run took ~10 min and the 5-min timeout captured the mid-thinking status
+  // card instead of the answer. Cancel capture aborts any in-flight wait.
+  const MAX_WAIT_MS = 15 * 60 * 1000;
   const HEARTBEAT_MS = 10000;   // re-report idle state so a restarted SW recovers
   const IDLE_POLL_MS = 2000;
 
@@ -346,8 +350,30 @@
       return finish('complete', '', text, 'stability:' + stableFor + 'ms');
     }
 
-    // If structurally incomplete, DO NOT complete. Force it to keep waiting.
+    // If structurally incomplete, DO NOT complete. Keep waiting — but let the
+    // MAX_WAIT_MS timeout actually fire once no generation signals remain.
+    // Without this, a stalled status card (e.g. "Running code interpreter…
+    // Skip") leaves the watcher in SETTLING forever with the timeout check
+    // below unreachable.
     if (!structurallyComplete && stableFor >= SETTLE_MS) {
+      if (session.phase !== Phase.SETTLING) {
+        // Log once per entry into SETTLING so a hung capture is visible in
+        // the console. Includes a tail of the current text so we can tell
+        // a status card from a partial response.
+        log('Entering SETTLING: ' + JSON.stringify({
+          elapsedSec: Math.round(elapsed / 1000),
+          maxWaitSec: MAX_WAIT_MS / 1000,
+          stableSec: Math.round(stableFor / 1000),
+          textLen: text.length,
+          signals: sig.any ? sig.reason : 'none',
+          tail: text.slice(-120)
+        }));
+      }
+      if (elapsed > MAX_WAIT_MS && !sig.any) {
+        return finish('partial',
+          'Timed out after ' + (MAX_WAIT_MS / 1000) +
+          's (structurally incomplete, no generation signals)', text, 'timeout-incomplete');
+      }
       setPhase(Phase.SETTLING, 'Waiting for AI to fulfill structural promises...');
       return;
     }
@@ -356,7 +382,7 @@
       return finish('partial',
         'Timed out after ' + (MAX_WAIT_MS / 1000) +
         's without a confirmed completion signal' +
-        (sig.any ? ' (' + sig.reason + ')' : '') + '.', text);
+        (sig.any ? ' (' + sig.reason + ')' : '') + '.', text, 'timeout');
     }
 
     setPhase(sig.any ? Phase.STREAMING : Phase.SETTLING,
@@ -389,7 +415,18 @@
       ? (reason || '')
       : [reason, 'No assistant text could be extracted.'].filter(Boolean).join(' ');
 
-    log('Capture finished:', { status, how, length: text.length, reason: detail });
+        // Log enough context to diagnose "captured a status card instead of the
+    // response" cases: URL, length, and the last 200 chars of what was
+    // captured. The tail is what reveals whether we caught real response
+    // text or just a "Running code interpreter… Skip" style status card.
+    log('Capture finished:', {
+      status,
+      how,
+      length: text.length,
+      reason: detail,
+      url: location.href,
+      tail: text.slice(-200)
+    });
 
         const requestId = pending ? pending.requestId : null;
     pending = null;

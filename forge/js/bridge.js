@@ -5,6 +5,7 @@
 
 import { $, toast, autoGrow, askUser } from './dom.js';
 import { scheduleSave } from './state.js';
+import { workspaceStore } from './store.js';
 
 const SETTINGS_KEY = "qwen-cockpit-settings";
 
@@ -538,17 +539,22 @@ export async function loadRequestedFiles(paths) {
     };
 }
 
-export async function loadProjectTree() {
+export async function loadProjectTree(opts = {}) {
+    // opts.silent: skip success toasts (used for automatic refresh before Build).
+    // Failures still toast — a stale tree with no warning is worse than one line
+    // of noise.
+    const silent = !!opts.silent;
+
     if (!(await checkBridgeConnection(true))) {
         $("treeStatus").textContent = "Bridge offline";
-        toast("Bridge offline — cannot load tree");
-        return;
+        if (!silent) toast("Bridge offline — cannot load tree");
+        return false;
     }
     const cwd = ($("projectPath").value || "").trim();
     if (!cwd) {
         $("treeStatus").textContent = "Set a project path first";
-        toast("Set a Project path first");
-        return;
+        if (!silent) toast("Set a Project path first");
+        return false;
     }
     $("treeStatus").textContent = "Loading...";
     try {
@@ -560,7 +566,7 @@ export async function loadProjectTree() {
         if (!res.ok || data.error) {
             $("treeStatus").textContent = data.error || ("HTTP " + res.status);
             toast("Tree failed: " + (data.error || res.status));
-            return;
+            return false;
         }
         const tree = data.tree || "(empty)";
         const startMarker = "----- PROMETHEUS PROJECT TREE START -----";
@@ -572,7 +578,16 @@ export async function loadProjectTree() {
             endMarker
         ].join("\n");
 
-        const existing = $("manifest").value || "";
+        // Read and write through the reactive store, not the DOM.
+        //
+        // Why this matters: buildPrompt() -> getCurrentState() reads
+        // workspaceStore, which is only kept in sync with the textarea by
+        // bindElement's input-event listener. Writing $("manifest").value
+        // directly bypasses that listener, so the DOM would show the fresh
+        // tree while the store — and therefore the built prompt — kept the
+        // old one. The store -> DOM direction of bindElement updates the
+        // textarea as a side effect of setKey().
+        const existing = workspaceStore.get().manifest || '';
         const startIndex = existing.indexOf(startMarker);
         const endIndex = startIndex >= 0
             ? existing.indexOf(endMarker, startIndex)
@@ -600,13 +615,14 @@ export async function loadProjectTree() {
             ].filter(Boolean).join("\n\n");
         }
 
-        $("manifest").value = nextManifest;
-        autoGrow($("manifest"));
+        workspaceStore.setKey('manifest', nextManifest);
         $("treeStatus").textContent = "Loaded into FILE MANIFEST" + (data.truncated ? " (truncated)" : "");
         scheduleSave();
-        toast("Project tree loaded into FILE MANIFEST");
+        if (!silent) toast("Project tree loaded into FILE MANIFEST");
+        return true;
     } catch (err) {
         $("treeStatus").textContent = "Error: " + err.message;
         toast("Tree error: " + err.message);
+        return false;
     }
 }
