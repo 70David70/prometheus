@@ -13,6 +13,18 @@
     button.active { background: #1d4ed8; border-color: #3b82f6; color: white; }
     button.connect { background: #14532d; border-color: #166534; color: white; }
     button:disabled { opacity: 0.45; cursor: default; }
+    #tabs button { display: inline-flex; align-items: center; }
+    .tab-label { vertical-align: middle; }
+    .tab-close {
+      display: inline-block;
+      margin-left: 8px;
+      padding: 0 4px;
+      border-radius: 3px;
+      font-size: 15px;
+      line-height: 1;
+      opacity: 0.55;
+    }
+    .tab-close:hover { opacity: 1; background: rgba(255,255,255,0.15); }
     select { min-width: 190px; }
   </style>
 </head>

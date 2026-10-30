@@ -3048,5 +3048,363 @@
         }
       ]
     }
+  },
+  {
+    "kind": "section",
+    "data": "close"
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "TARGET_CHANGED",
+        "selectedTabId": 1,
+        "tabs": [
+          {
+            "tabId": 1,
+            "url": "https://chat.qwen.ai/",
+            "title": "Qwen",
+            "provider": "qwen",
+            "state": "unknown",
+            "reason": "not opened yet",
+            "phase": "",
+            "selected": true,
+            "isDock": false,
+            "displayLabel": "Qwen (not opened yet)"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "TARGET_CHANGED",
+        "selectedTabId": 1,
+        "tabs": [
+          {
+            "tabId": 1,
+            "url": "https://chat.qwen.ai/",
+            "title": "Qwen",
+            "provider": "qwen",
+            "state": "unknown",
+            "reason": "not opened yet",
+            "phase": "",
+            "selected": true,
+            "isDock": false,
+            "displayLabel": "Qwen (not opened yet)"
+          },
+          {
+            "tabId": 2,
+            "url": "https://chat.deepseek.com/",
+            "title": "DeepSeek",
+            "provider": "deepseek",
+            "state": "unknown",
+            "reason": "not opened yet",
+            "phase": "",
+            "selected": false,
+            "isDock": false,
+            "displayLabel": "DeepSeek (not opened yet)"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "created qwen",
+      "value": 1
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "created deepseek",
+      "value": 2
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "none",
+        "detail": "",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": true,
+              "isDock": false,
+              "displayLabel": "Qwen"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": false,
+              "isDock": false,
+              "displayLabel": "DeepSeek"
+            }
+          ],
+          "selectedTabId": 1,
+          "urls": [
+            "https://chat.qwen.ai/",
+            "https://chat.deepseek.com/"
+          ],
+          "dock": {
+            "stage": "none",
+            "detail": "",
+            "project": "",
+            "provider": "qwen",
+            "tabId": 1
+          }
+        }
+      ]
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "none",
+        "detail": "",
+        "project": "",
+        "provider": null,
+        "tabId": null
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "TARGET_CHANGED",
+        "selectedTabId": 2,
+        "tabs": [
+          {
+            "tabId": 2,
+            "url": "https://chat.deepseek.com/",
+            "title": "DeepSeek",
+            "provider": "deepseek",
+            "state": "unknown",
+            "reason": "",
+            "phase": "",
+            "selected": true,
+            "isDock": false,
+            "displayLabel": "DeepSeek"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "remove qwen (current target)",
+      "value": true
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 1,
+          "tabs": [
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": true,
+              "isDock": false,
+              "displayLabel": "DeepSeek"
+            }
+          ],
+          "selectedTabId": 2,
+          "urls": [
+            "https://chat.deepseek.com/"
+          ],
+          "dock": {
+            "stage": "none",
+            "detail": "",
+            "provider": null,
+            "project": "",
+            "tabId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "TARGET_CHANGED",
+        "selectedTabId": null,
+        "tabs": []
+      }
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "remove deepseek (last agent)",
+      "value": true
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 0,
+          "tabs": [],
+          "selectedTabId": null,
+          "urls": [],
+          "dock": {
+            "stage": "none",
+            "detail": "",
+            "provider": null,
+            "project": "",
+            "tabId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "remove nonexistent",
+      "value": false
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "remove qwen again",
+      "value": false
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "TARGET_CHANGED",
+        "selectedTabId": 3,
+        "tabs": [
+          {
+            "tabId": 3,
+            "url": "https://chat.qwen.ai/",
+            "title": "Qwen",
+            "provider": "qwen",
+            "state": "unknown",
+            "reason": "not opened yet",
+            "phase": "",
+            "selected": true,
+            "isDock": false,
+            "displayLabel": "Qwen (not opened yet)"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "reconnect qwen",
+      "value": 3
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 1,
+          "tabs": [
+            {
+              "tabId": 3,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": true,
+              "isDock": false,
+              "displayLabel": "Qwen (not opened yet)"
+            }
+          ],
+          "selectedTabId": 3,
+          "urls": [
+            "https://chat.qwen.ai/"
+          ],
+          "dock": {
+            "stage": "none",
+            "detail": "",
+            "provider": null,
+            "project": "",
+            "tabId": null
+          }
+        }
+      ]
+    }
   }
 ]

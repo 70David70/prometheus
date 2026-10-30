@@ -157,6 +157,20 @@ async function createWindow() {
     }, 5000);
   }
 
+  // Read Forge's current workspace name. Returns '' if it cannot be read.
+  // Only used by the auto-dock on connect (see connectAgent below); the
+  // normal Dock & Sync path still goes through Forge's own button.
+  async function getForgeProject() {
+    try {
+      return await forge.webContents.executeJavaScript(
+        '(document.getElementById("projectSelect") || {}).value || ""'
+      );
+    } catch (e) {
+      console.warn('[Electron] Could not read Forge project:', e.message);
+      return '';
+    }
+  }
+
   // --- Connecting an agent ---
   // Opens the chosen site as a new tab. For now there is one agent per site:
   // asking for a site that is already connected just shows its tab.
@@ -184,8 +198,47 @@ async function createWindow() {
     bodyViews.set(agentId, view);
     win.contentView.addChildView(view);
     if (process.env.PROMETHEUS_THROTTLE_TEST) attachThrottleTest(provider.id, view);
+
+    // Step 4: auto-dock. When the site supports projects, once the page has
+    // finished loading we ask Forge for the current workspace name and dock
+    // to it. The listener is registered BEFORE loadURL so a fast load cannot
+    // miss it. If the agent is closed before the page loads, this is a no-op.
+    if (provider.capabilities && provider.capabilities.projects) {
+      view.webContents.once('did-finish-load', async () => {
+        if (!bodyViews.has(agentId)) return;
+        const projectName = await getForgeProject();
+        if (!projectName) {
+          console.log('[Electron] Auto-dock skipped for', provider.id,
+            '- no project selected in Forge');
+          return;
+        }
+        console.log('[Electron] Auto-docking', provider.id, 'agent to project:', projectName);
+        const result = transport.dockEnsure(agentId, projectName);
+        if (!result.ok) {
+          console.warn('[Electron] Auto-dock failed:', result.error);
+        }
+      });
+    }
+
     view.webContents.loadURL(provider.url);
     showTab(agentId);
+    return agentId;
+  }
+
+  // Step 4: close an agent. Destroys its view, agent record, and tab.
+  // The persist:<site> login is preserved; reconnecting logs straight back in.
+  function closeAgent(agentId) {
+    if (!agentInfo.has(agentId)) return;
+    const view = bodyViews.get(agentId);
+    bodyViews.delete(agentId);
+    agentInfo.delete(agentId);
+    if (view) {
+      try { win.contentView.removeChildView(view); } catch (e) { /* already removed */ }
+      try { view.webContents.close(); } catch (e) { /* already destroyed */ }
+    }
+    transport.removeAgent(agentId);
+    if (activeId === agentId) showTab('forge');
+    else sendTabState();
   }
 
   // Only the tab bar may switch tabs or connect agents.
@@ -196,6 +249,10 @@ async function createWindow() {
   ipcMain.on('agents:connect', (event, providerId) => {
     if (event.sender !== tabbar.webContents) return;
     connectAgent(String(providerId));
+  });
+  ipcMain.on('agents:close', (event, agentId) => {
+    if (event.sender !== tabbar.webContents) return;
+    closeAgent(Number(agentId));
   });
 
   tabbar.webContents.once('did-finish-load', sendTabState);

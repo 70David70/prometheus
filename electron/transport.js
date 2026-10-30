@@ -13,11 +13,14 @@ const { ipcMain } = require('electron');
 
 const VIEW_REPLY_TIMEOUT_MS = 20000;
 
-// Providers whose page exposes a "dock" (project selection) via extension/adapters.js.
-// Only Qwen has adapter.dock.project today, so only Qwen is listed here.
-const DOCK_PROVIDERS = new Set(['qwen']);
-
 function registerTransport({ forgeContents, providers }) {
+  // Sites whose page exposes a "dock" (project selection). Derived from
+  // providers.js so there is one source of truth for capabilities.
+  const DOCK_PROVIDERS = new Set(
+    providers
+      .filter((p) => p.capabilities && p.capabilities.projects)
+      .map((p) => p.id)
+  );
   // ---------- agent registry ----------
   const agents = new Map();         // agent id -> agent record
   const senderToAgent = new Map();  // webContents.id -> agent record
@@ -73,6 +76,9 @@ function registerTransport({ forgeContents, providers }) {
   }
 
   function setDockState(agent, patch) {
+    // If the agent was closed while a dock was in flight, drop the update:
+    // pushing DOCK_STATE for a nonexistent agent would leave Forge's UI stale.
+    if (!agents.has(agent.id)) return null;
     agent.dock = Object.assign({}, getDockState(agent), patch);
     pushToForge(Object.assign({ action: 'DOCK_STATE' }, publicDock(agent.dock)));
     return agent.dock;
@@ -248,6 +254,79 @@ function registerTransport({ forgeContents, providers }) {
     entry.resolve(payload.res || { ok: false, error: 'Empty answer from the AI page.' });
   });
 
+  // ---------- dock request logic (shared by Forge's IPC and main.js's auto-dock) ----------
+  // Project sync. The two actions differ:
+  //   soft  (isHard=false)  - automatic (startup, project-switched). Skipped
+  //                           if already ready, unless force: true was set.
+  //   hard  (isHard=true)   - manual button, ensureDockReady, and auto-dock on
+  //                           connect. Always re-runs the sync.
+  // Returns a { ok, error?, skipped?, deferred? } object; the caller wraps
+  // it with action: 'DOCK_RESULT'. Real progress arrives via DOCK_STATE.
+  function handleDockRequest(providerId, projectName, isHard, force) {
+    force = force || isHard;
+
+    if (!providerId) {
+      return { ok: false, error: 'No provider specified for dock sync.' };
+    }
+
+    const agent = agentForProvider(providerId);
+
+    if (!DOCK_PROVIDERS.has(providerId)) {
+      if (!isHard) return { ok: true, skipped: true };
+      const label = agent ? agent.label : providerId;
+      return { ok: false, error: label + ' has no project sync.' };
+    }
+
+    if (!agent) {
+      if (!isHard && !force) return { ok: true, deferred: true };
+      const known = providers.find((p) => p.id === providerId);
+      return {
+        ok: false,
+        error: known
+          ? 'Connect a ' + known.label + ' agent first, then try Dock & Sync again.'
+          : 'Unknown provider: ' + providerId
+      };
+    }
+
+    const wc = agent.view;
+    if (!wc || wc.isDestroyed()) {
+      if (!isHard && !force) return { ok: true, deferred: true };
+      return {
+        ok: false,
+        error: 'Open the ' + agent.label + ' tab once and let it load, then try Dock & Sync again.'
+      };
+    }
+
+    const cur = getDockState(agent);
+    if (!force && cur.stage === 'ready' && cur.project === projectName) {
+      return { ok: true };
+    }
+
+    setDockState(agent, {
+      stage: 'selecting',
+      detail: 'Syncing project "' + projectName + '"',
+      project: '',
+      provider: providerId,
+      tabId: agent.id,
+      requestedProject: projectName
+    });
+
+    askView(agent, { action: 'DOCK_SETUP', project: projectName })
+      .then((res) => {
+        // Drop the completion if the agent was closed while the sync ran.
+        if (!agents.has(agent.id)) return;
+        if (!res || !res.ok) {
+          setDockState(agent, {
+            stage: 'failed',
+            detail: (res && res.error) || 'Dock setup could not be delivered',
+            requestedProject: projectName
+          });
+        }
+      });
+
+    return { ok: true };
+  }
+
   // ---------- messages from Forge ----------
   // Forge sends a message; we return a list of replies for Forge to receive.
   ipcMain.handle('transport:request', async (event, d) => {
@@ -301,94 +380,15 @@ function registerTransport({ forgeContents, providers }) {
         return [{ action: 'CANCEL_RESULT', ok: !!(res && res.ok), error: res && res.error }];
       }
 
-      // Project sync. The two actions differ:
-      //   DOCK_ENSURE          - soft. Automatic (init, project-switched).
-      //                          Skipped if already ready on the same project,
-      //                          unless the caller explicitly set force: true.
-      //   DOCK_ENSURE_AND_SYNC - hard. Manual button and ensureDockReady();
-      //                          always re-runs the sync.
-      // Both return immediately; real progress arrives via DOCK_STATE.
       case 'DOCK_ENSURE':
       case 'DOCK_ENSURE_AND_SYNC': {
-        const isHard = d.action === 'DOCK_ENSURE_AND_SYNC';
-        const force = isHard || d.force === true;
-        const providerId = d.provider || null;
-        const projectName = String(d.projectName || '');
-
-        if (!providerId) {
-          return [{ action: 'DOCK_RESULT', ok: false, error: 'No provider specified for dock sync.' }];
-        }
-
-        const agent = agentForProvider(providerId);
-
-        if (!DOCK_PROVIDERS.has(providerId)) {
-          // Soft ensure on a provider with no dock: silent no-op, because
-          // requestDock(false) fires automatically and must not spam a toast.
-          if (!isHard) return [{ action: 'DOCK_RESULT', ok: true, skipped: true }];
-          const label = agent ? agent.label : providerId;
-          return [{ action: 'DOCK_RESULT', ok: false, error: label + ' has no project sync.' }];
-        }
-
-        if (!agent) {
-          // Nobody has connected this site yet. Automatic (soft) requests, like
-          // the one Forge sends at start-up, stay silent; a manual request
-          // explains what to do.
-          if (!isHard && !d.force) return [{ action: 'DOCK_RESULT', ok: true, deferred: true }];
-          const known = providers.find((p) => p.id === providerId);
-          return [{
-            action: 'DOCK_RESULT', ok: false,
-            error: known
-              ? 'Connect a ' + known.label + ' agent first, then try Dock & Sync again.'
-              : 'Unknown provider: ' + providerId
-          }];
-        }
-
-        const wc = agent.view;
-        if (!wc || wc.isDestroyed()) {
-          // Soft ensure before the view exists (e.g. on startup, before the
-          // user has clicked the Qwen tab) is deferred silently. The guard
-          // will fire a hard sync on the next send once the view exists.
-          if (!isHard && !d.force) return [{ action: 'DOCK_RESULT', ok: true, deferred: true }];
-          return [{
-            action: 'DOCK_RESULT', ok: false,
-            error: 'Open the ' + agent.label + ' tab once and let it load, then try Dock & Sync again.'
-          }];
-        }
-
-        const cur = getDockState(agent);
-        if (!force && cur.stage === 'ready' && cur.project === projectName) {
-          return [{ action: 'DOCK_RESULT', ok: true }];
-        }
-
-        // Mark in-progress immediately so Forge's ensureDockReady() wait-loop
-        // keeps polling rather than firing a second hard sync (and so the
-        // dock indicator shows "syncing" rather than the previous project).
-        setDockState(agent, {
-          stage: 'selecting',
-          detail: 'Syncing project "' + projectName + '"',
-          project: '',
-          provider: providerId,
-          tabId: agent.id,
-          requestedProject: projectName
-        });
-
-        // Fire-and-forget. dock-manager's runSetup() serialises concurrent
-        // calls and its setupOnce() short-circuits to 'ready' if the project
-        // is already selected, so overlapping requests are safe. Its
-        // synchronous reply here means "call received", not "sync finished";
-        // a non-ok reply means the message could not be delivered at all.
-        askView(agent, { action: 'DOCK_SETUP', project: projectName })
-          .then((res) => {
-            if (!res || !res.ok) {
-              setDockState(agent, {
-                stage: 'failed',
-                detail: (res && res.error) || 'Dock setup could not be delivered',
-                requestedProject: projectName
-              });
-            }
-          });
-
-        return [{ action: 'DOCK_RESULT', ok: true }];
+        const result = handleDockRequest(
+          d.provider || null,
+          String(d.projectName || ''),
+          d.action === 'DOCK_ENSURE_AND_SYNC',
+          d.force === true
+        );
+        return [Object.assign({ action: 'DOCK_RESULT' }, result)];
       }
 
       default:
@@ -396,7 +396,58 @@ function registerTransport({ forgeContents, providers }) {
     }
   });
 
-  return { createAgent, attachView };
+  // Called by main.js when the user clicks the × on an agent tab. Destroys
+  // the agent record and notifies Forge. Login (the persist:<id> partition)
+  // is untouched, so reconnecting the same site keeps the user signed in.
+  function removeAgent(agentId) {
+    const agent = agents.get(agentId);
+    if (!agent) return false;
+
+    agents.delete(agentId);
+    if (agent.view) senderToAgent.delete(agent.view.id);
+
+    // If the removed agent was the target, fall back to the first remaining
+    // agent, or to "no target" if that was the last one.
+    if (selectedAgentId === agentId) {
+      const remaining = Array.from(agents.keys());
+      selectedAgentId = remaining.length ? remaining[0] : null;
+    }
+
+    // If the removed agent was the last dock-capable one, tell Forge the dock
+    // is gone so its "Dock: ready · project" label does not linger.
+    if (DOCK_PROVIDERS.has(agent.providerId)) {
+      let anyOtherDockAgent = false;
+      for (const a of agents.values()) {
+        if (DOCK_PROVIDERS.has(a.providerId)) { anyOtherDockAgent = true; break; }
+      }
+      if (!anyOtherDockAgent) {
+        pushToForge({
+          action: 'DOCK_STATE',
+          stage: 'none', detail: '', project: '',
+          provider: null, tabId: null
+        });
+      }
+    }
+
+    pushToForge({
+      action: 'TARGET_CHANGED',
+      selectedTabId: selectedAgentId,
+      tabs: describeTabs()
+    });
+
+    return true;
+  }
+
+  // Called by main.js after a new dock-capable agent's page finishes loading.
+  // Same effect as Forge pressing Dock & Sync, but triggered from the connect
+  // path so the user does not have to click twice.
+  function dockEnsure(agentId, projectName) {
+    const agent = agents.get(agentId);
+    if (!agent) return { ok: false, error: 'Unknown agent id: ' + agentId };
+    return handleDockRequest(agent.providerId, projectName, true, true);
+  }
+
+  return { createAgent, attachView, removeAgent, dockEnsure };
 }
 
 module.exports = { registerTransport };

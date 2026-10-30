@@ -10,13 +10,32 @@ ipcRenderer.on('tabs:state', (_event, state) => {
   const bar = document.getElementById('bar');
   bar.textContent = '';
 
-  // Left: one button per tab (Forge first, then each connected agent).
+    // Left: one button per tab (Forge first, then each connected agent).
   const tabs = document.createElement('div');
   tabs.id = 'tabs';
   for (const tab of state.tabs) {
     const button = document.createElement('button');
-    button.textContent = tab.label;
     if (tab.id === state.active) button.className = 'active';
+
+    const label = document.createElement('span');
+    label.className = 'tab-label';
+    label.textContent = tab.label;
+    button.appendChild(label);
+
+    // Only agent tabs (not Forge) get a close button. stopPropagation is
+    // essential: otherwise clicking × would also fire the tab-select handler.
+    if (tab.id !== 'forge') {
+      const close = document.createElement('span');
+      close.className = 'tab-close';
+      close.textContent = '\u00d7';
+      close.title = 'Close this agent';
+      close.addEventListener('click', (e) => {
+        e.stopPropagation();
+        ipcRenderer.send('agents:close', tab.id);
+      });
+      button.appendChild(close);
+    }
+
     button.addEventListener('click', () => ipcRenderer.send('tabs:select', tab.id));
     tabs.appendChild(button);
   }
