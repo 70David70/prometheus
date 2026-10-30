@@ -1,4 +1,4 @@
-// extension/adapters.js
+// electron/ai-page/adapters.js
 // Provider adapter registry. PURE DATA ONLY: no DOM access, no helper calls.
 // This file is loaded both as a content script and via importScripts() in the
 // service worker, so it must not touch `window`/`document`.

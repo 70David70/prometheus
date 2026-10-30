@@ -665,7 +665,12 @@ async function init() {
         }
     });
 
-    $("buildBtn").addEventListener("click", async () => {
+        $("buildBtn").addEventListener("click", async () => {
+        // Refresh the tree first so the prompt reflects the current files.
+        // loadProjectTree now writes through the store, so buildPrompt() sees
+        // the fresh value via getCurrentState(). A tree failure is silent —
+        // buildPrompt() still runs with whatever MANIFEST currently has.
+        await loadProjectTree({ silent: true });
         $("promptOut").value = await buildPrompt();
         toast("Prompt built");
     });
@@ -1220,8 +1225,14 @@ $("sendToChatBtn").addEventListener("click", async () => {
         }
     }
 
-    const promptText = $("promptOut").value || await buildPrompt();
-    $("promptOut").value = promptText;
+    // The prompt is built by Build prompt, which refreshes the tree first.
+    // Send uses promptOut as-is — what you reviewed is what goes out. If
+    // promptOut is empty (first-time send without Build), build from
+    // whatever state is current; the user should be clicking Build first.
+    let promptText = $("promptOut").value;
+    if (!promptText) {
+        promptText = await buildPrompt();
+    }
 
     // Mint a correlation id and remember it; RECEIVE_RESPONSE must match it.
     pendingRequestId = 'forge_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
