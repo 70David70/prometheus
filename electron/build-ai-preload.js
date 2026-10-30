@@ -6,16 +6,16 @@ const fs = require('fs');
 const path = require('path');
 
 function buildAiPreload() {
-  const extDir = path.join(__dirname, '..', 'extension');
+  const aiPageDir = path.join(__dirname, 'ai-page');
   const read = (dir, name) => fs.readFileSync(path.join(dir, name), 'utf8');
 
   const parts = [
     read(__dirname, 'ai-preload-shim.js'),
     'function __prometheusRunContent() {',
-    read(extDir, 'adapters.js'),
-    read(extDir, 'dom-utils.js'),
-        read(extDir, 'content-chat.js'),
-    read(extDir, 'dock-manager.js'),  // 5.5(e): port project sync into the Qwen view
+    read(aiPageDir, 'adapters.js'),
+    read(aiPageDir, 'dom-utils.js'),
+    read(aiPageDir, 'content-chat.js'),
+    read(aiPageDir, 'dock-manager.js'),  // 5.5(e): port project sync into the Qwen view
     '}',
     "if (document.readyState === 'loading') { window.addEventListener('DOMContentLoaded', __prometheusRunContent); } else { __prometheusRunContent(); }"
   ];
