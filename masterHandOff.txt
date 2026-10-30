@@ -623,6 +623,7 @@ node bridge-server/bridge.js
 
 # Run tests
 node tests/bridge.test.js
+node tests/transport.test.js
 ```
 
 C. Extension changes
@@ -947,6 +948,14 @@ K6. RESOLVED (cause confirmed): the old systemd user service "qwen-bridge"
     nodemon) causes the same crash.
 K7. SSE token in query string remains acceptable on loopback (revisit in 5.7).
 
+K8. RESOLVED (verified by the user): first prompt after docking to a Qwen
+    project. The route changes in-page (/p/<project> -> /c/new-chat ->
+    /c/<id>, confirmed with [nav-test] logs; NO page reload). injectPrompt in
+    extension/content-chat.js kept the old input element, which Qwen replaced,
+    so the "composer did not clear" check failed and capture never started.
+    Fix: re-find the live composer before the check. Rejected: sessionStorage
+    resume and main-process resume (both assumed a reload).
+
 17.5 AUTHORITATIVE REMAINING PLAN
 ---------------------------------
 Rule: finish and verify one step before starting the next.
@@ -986,10 +995,10 @@ Rule: finish and verify one step before starting the next.
   gitignored, never edit it).
 - DEPENDENCY: build-ai-preload.js reads files from extension/. Do NOT delete or
   move extension/ until step 5.9 moves those files and updates the paths.
-- Tab ids are numbers = position in electron/providers.js, starting at 1.
-- Known gaps: (1) the dock/project guard is currently BYPASSED because
-  transport.js reports dock.tabId = null, so prompts go to whatever Qwen
-  project is open (remaining sub-step e fixes this); (2) DeepSeek has no entry
+- Tab ids are numeric AGENT ids, handed out in the order agents are connected
+  (the first connected agent is 1). They are no longer positions in providers.js.
+- Known gaps: (1) [fixed in 5.5e] the dock/project guard works again: transport
+  reports dock.tabId for dock-capable agents; (2) DeepSeek has no entry
   in extension/adapters.js, so it reports "Unsupported provider host";
   (3) Forge still shows leftover "Dock" and "extension" wording; (4) a test
   prompt whose last line is a section header (e.g. "VERIFICATION: ok") never
@@ -1119,9 +1128,19 @@ providers/OSes.
   Relates to the Stage 6 Puppeteer MCP idea.
 
 18.3 Suggested build order (one verified step at a time)
- 1. Fix the first-prompt bug (K8).
- 2. Refactor transport.js to agent instances (behaviour identical, tested).
- 3. "Connect agent" + model picker replaces the static tabs (single row).
+  1. DONE: first-prompt bug (K8) fixed and verified.
+ 2. DONE: transport.js refactored to an agent registry (behaviour identical).
+    Verified by tests/transport.test.js: 114 recorded events, mutation-checked.
+    Run `npm run test:transport`; use --update only after an intentional
+    behaviour change. main.js still passes `hasView`, which transport ignores.
+  3. DONE: picker + "Connect agent" replace the static tabs (single row).
+    transport.js API: createAgent(providerId) -> agent id (idempotent per site,
+    first agent becomes the target, pushes TARGET_CHANGED) and
+    attachView(agentId, webContents). registerView/hasView were removed.
+    electron/providers.js entries may carry a "note" shown in the picker.
+    Limits: one agent per site, no close button, docking still manual
+    (auto-dock on connect belongs to step 4). Tests: tests/transport.test.js
+    (157 events).
  4. Provider capabilities + docking: project select or plain new chat.
  5. Second agent on the same account/project, separate chat (swarm mode 1).
  6. Orchestration tool calls and worker prompt template.

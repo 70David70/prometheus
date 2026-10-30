@@ -1,5 +1,9 @@
 // electron/main.js
-// Phase 5.1: thin shell. Starts the existing bridge unchanged, then loads Forge.
+// Starts the existing bridge, then opens ONE window that holds:
+//   - a tab bar on top (the Forge tab, one tab per connected agent, and the
+//     "site picker + Connect agent" controls),
+//   - the Forge view,
+//   - one view per connected agent (an AI chat site).
 const { app, BrowserWindow, WebContentsView, ipcMain, shell, dialog } = require('electron');
 const PROVIDERS = require('./providers');
 const { registerTransport } = require('./transport');
@@ -29,7 +33,7 @@ async function waitForBridge(timeoutMs = 20000) {
 }
 
 async function createWindow() {
-    // If something already answers on the bridge port (for example the old systemd
+  // If something already answers on the bridge port (for example the old systemd
   // service), starting a second bridge would crash. Say so clearly instead.
   try {
     const existing = await fetch(`http://127.0.0.1:${PORT}/health`);
@@ -52,7 +56,7 @@ async function createWindow() {
     return;
   }
 
-    const TABBAR_HEIGHT = 40;
+  const TABBAR_HEIGHT = 40;
   const win = new BrowserWindow({
     width: 1400,
     height: 900,
@@ -77,7 +81,10 @@ async function createWindow() {
   tabbar.webContents.loadFile(path.join(__dirname, 'tabbar.html'));
 
   // --- Forge tab ---
-  const bodyViews = new Map(); // tab id -> view
+  // bodyViews: 'forge' or an agent id -> the view shown under the tab bar.
+  // agentInfo: agent id -> what the tab bar needs to draw it.
+  const bodyViews = new Map();
+  const agentInfo = new Map();
   const forge = makeView({ preload: path.join(__dirname, 'preload.js') });
   bodyViews.set('forge', forge);
   win.contentView.addChildView(forge);
@@ -90,15 +97,15 @@ async function createWindow() {
   forge.webContents.on('will-navigate', (e, url) => {
     if (!url.startsWith(FORGE_URL)) { e.preventDefault(); shell.openExternal(url); }
   });
-      const AI_PRELOAD = buildAiPreload();
+
+  const AI_PRELOAD = buildAiPreload();
   const transport = registerTransport({
     forgeContents: forge.webContents,
-    providers: PROVIDERS,
-    hasView: (id) => bodyViews.has(id)
+    providers: PROVIDERS
   });
   forge.webContents.loadURL(FORGE_URL);
 
-  // --- Tab switching ---
+  // --- Showing tabs ---
   let activeId = 'forge';
 
   function layout() {
@@ -112,12 +119,23 @@ async function createWindow() {
   }
 
   function sendTabState() {
-    const tabs = [{ id: 'forge', label: 'Forge' }]
-      .concat(PROVIDERS.map(p => ({ id: p.id, label: p.label })));
-    tabbar.webContents.send('tabs:state', { tabs, active: activeId });
+    const tabs = [{ id: 'forge', label: 'Forge' }];
+    for (const [agentId, info] of agentInfo) tabs.push({ id: agentId, label: info.label });
+    const connected = new Set(Array.from(agentInfo.values()).map((info) => info.providerId));
+    const providers = PROVIDERS.map((p) => ({
+      id: p.id, label: p.label, note: p.note || '', connected: connected.has(p.id)
+    }));
+    tabbar.webContents.send('tabs:state', { tabs, active: activeId, providers });
   }
 
-      // DEV DIAGNOSTIC (kept on purpose): measures timer gaps inside AI views.
+  function showTab(id) {
+    if (!bodyViews.has(id)) return;
+    activeId = id;
+    layout();
+    sendTabState();
+  }
+
+  // DEV DIAGNOSTIC (kept on purpose): measures timer gaps inside AI views.
   // Only runs when started with PROMETHEUS_THROTTLE_TEST=1. Used in step 5.4 and for the 5.9 long run.
   function attachThrottleTest(id, view) {
     const injected = `if (!window.__gapTest) { window.__gapTest = true; window.__gaps = []; window.__last = performance.now();
@@ -139,32 +157,45 @@ async function createWindow() {
     }, 5000);
   }
 
-  function selectTab(id) {
-    if (id !== 'forge' && !bodyViews.has(id)) {
-      const provider = PROVIDERS.find(p => p.id === id);
-      if (!provider) return;
-      // Created only when first clicked, to save memory.
-      // Each site keeps its own saved login in its own partition.
-            const view = makeView({ partition: 'persist:' + provider.id, preload: AI_PRELOAD });
-      transport.registerView(provider.id, view.webContents);
-            view.webContents.setWindowOpenHandler(({ url }) => {
-        console.log('[Electron] AI view tried to open a window:', url);
-        shell.openExternal(url);
-        return { action: 'deny' };
-      });
-            bodyViews.set(id, view);
-      win.contentView.addChildView(view);
-      if (process.env.PROMETHEUS_THROTTLE_TEST) attachThrottleTest(id, view);
-      view.webContents.loadURL(provider.url);
+  // --- Connecting an agent ---
+  // Opens the chosen site as a new tab. For now there is one agent per site:
+  // asking for a site that is already connected just shows its tab.
+  function connectAgent(providerId) {
+    const provider = PROVIDERS.find((p) => p.id === providerId);
+    if (!provider) return;
+
+    for (const [agentId, info] of agentInfo) {
+      if (info.providerId === provider.id) { showTab(agentId); return; }
     }
-    activeId = id;
-    layout();
-    sendTabState();
+
+    const agentId = transport.createAgent(provider.id);
+    if (agentId == null) return;
+
+    // Each site keeps its own saved login in its own partition.
+    const view = makeView({ partition: 'persist:' + provider.id, preload: AI_PRELOAD });
+    transport.attachView(agentId, view.webContents);
+    view.webContents.setWindowOpenHandler(({ url }) => {
+      console.log('[Electron] AI view tried to open a window:', url);
+      shell.openExternal(url);
+      return { action: 'deny' };
+    });
+
+    agentInfo.set(agentId, { providerId: provider.id, label: provider.label });
+    bodyViews.set(agentId, view);
+    win.contentView.addChildView(view);
+    if (process.env.PROMETHEUS_THROTTLE_TEST) attachThrottleTest(provider.id, view);
+    view.webContents.loadURL(provider.url);
+    showTab(agentId);
   }
 
+  // Only the tab bar may switch tabs or connect agents.
   ipcMain.on('tabs:select', (event, id) => {
-    if (event.sender !== tabbar.webContents) return; // only the tab bar may switch tabs
-    selectTab(String(id));
+    if (event.sender !== tabbar.webContents) return;
+    showTab(id === 'forge' ? 'forge' : Number(id));
+  });
+  ipcMain.on('agents:connect', (event, providerId) => {
+    if (event.sender !== tabbar.webContents) return;
+    connectAgent(String(providerId));
   });
 
   tabbar.webContents.once('did-finish-load', sendTabState);

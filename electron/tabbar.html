@@ -5,10 +5,16 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
   <style>
     body { margin: 0; background: #0b1220; font-family: system-ui, sans-serif; }
-    #tabs { display: flex; gap: 6px; padding: 6px 8px; }
-    button { background: #1a2744; color: #cbd5e1; border: 1px solid #28406b; border-radius: 6px; padding: 6px 16px; cursor: pointer; font-size: 14px; }
+    #bar { display: flex; align-items: center; gap: 12px; padding: 6px 8px; }
+    #tabs, #connect { display: flex; gap: 6px; align-items: center; }
+    #connect { margin-left: auto; }
+    button, select { background: #1a2744; color: #cbd5e1; border: 1px solid #28406b; border-radius: 6px; padding: 6px 12px; font-size: 14px; }
+    button { cursor: pointer; }
     button.active { background: #1d4ed8; border-color: #3b82f6; color: white; }
+    button.connect { background: #14532d; border-color: #166534; color: white; }
+    button:disabled { opacity: 0.45; cursor: default; }
+    select { min-width: 190px; }
   </style>
 </head>
-<body><div id="tabs"></div></body>
+<body><div id="bar"></div></body>
 </html>
