@@ -1168,10 +1168,25 @@ window.addEventListener('message', (event) => {
     }
 
     if (d.action === 'TARGET_CHANGED') {
+        const previousSelectedTabId = selectedTabId;
+        // selectedTabId may be explicitly null (all agents closed). Clear our
+        // copy so the picker/guard do not keep referring to a dead agent.
+        if (d.selectedTabId == null) selectedTabId = null;
         renderTargetTabs(d.tabs || [], d.selectedTabId);
-        const t = (d.tabs || []).find(x => x.tabId === d.selectedTabId);
-        if (t) updateSessionStatus(t.state, t.reason, t.url, t.tabId);
+        if (d.selectedTabId == null) {
+            updateSessionStatus('unknown', 'No AI tab', '', null);
+        } else {
+            const t = (d.tabs || []).find(x => x.tabId === d.selectedTabId);
+            if (t) updateSessionStatus(t.state, t.reason, t.url, t.tabId);
+        }
         refreshDockIndicator();
+        // If the target changed while a response was pending, drop the request:
+        // the RECEIVE_RESPONSE from the old agent would be rejected anyway.
+        if (previousSelectedTabId !== selectedTabId && pendingRequestId) {
+            console.warn('[Prometheus] Target changed; dropping pending request', pendingRequestId);
+            pendingRequestId = null;
+            lastCaptureStatus = 'unknown';
+        }
     }
 
     if (d.action === 'DOCK_RESULT') {

@@ -1141,7 +1141,17 @@ providers/OSes.
     Limits: one agent per site, no close button, docking still manual
     (auto-dock on connect belongs to step 4). Tests: tests/transport.test.js
     (157 events).
- 4. Provider capabilities + docking: project select or plain new chat.
+ 4. DONE: auto-dock on connect + per-agent close button.
+   electron/providers.js: entries may carry capabilities.projects; transport
+   derives DOCK_PROVIDERS from it. main.js auto-docks a newly-connected
+   dock-capable agent to Forge's current project once its page finishes loading
+   (getForgeProject via executeJavaScript → transport.dockEnsure). New IPC
+   agents:close removes the view, agent record, and tab; login is preserved.
+   transport API: removeAgent(agentId), dockEnsure(agentId, projectName).
+   Forge clears selectedTabId, session, and dock state when the last agent is
+   closed, and drops any pending request whose target was removed.
+   Limits: still one agent per site, no rename, no persistence of connected set
+   across restarts. Tests: tests/transport.test.js now has a `close` section.
  5. Second agent on the same account/project, separate chat (swarm mode 1).
  6. Orchestration tool calls and worker prompt template.
  7. Second tab row (surfaces).

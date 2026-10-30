@@ -66,8 +66,10 @@ function makeView(id, url) {
 }
 
 const providers = [
-  { id: 'qwen', label: 'Qwen', url: 'https://chat.qwen.ai/' },
-  { id: 'deepseek', label: 'DeepSeek', url: 'https://chat.deepseek.com/' }
+  { id: 'qwen', label: 'Qwen', url: 'https://chat.qwen.ai/',
+    capabilities: { projects: true } },
+  { id: 'deepseek', label: 'DeepSeek', url: 'https://chat.deepseek.com/',
+    capabilities: { projects: false } }
 ];
 
 // ---- helpers that play the part of Forge and of the AI pages ----
@@ -104,6 +106,7 @@ async function run() {
   const { registerTransport } = require(TRANSPORT_PATH);
   await compat(registerTransport);
   await dynamic(registerTransport);
+  await close(registerTransport);
   return log;
 }
 
@@ -264,6 +267,42 @@ async function dynamic(registerTransport) {
   await request({ action: 'SELECT_TARGET', tabId: qwenId });
   await requestAnswered({ action: 'DOCK_ENSURE_AND_SYNC', provider: 'qwen', projectName: 'alpha' }, wcQ, { ok: true });
   fromView(wcQ, { action: 'DOCK_PROGRESS', stage: 'ready', detail: 'Project "alpha" is open and ready' });
+  await request({ action: 'PING' });
+}
+
+// ---- part 3: closing agents (step 4) ----
+async function close(registerTransport) {
+  rec('section', 'close');
+  const transport = registerTransport({ forgeContents: forge, providers });
+  const note = (what, value) => rec('call', { what, value });
+
+  const qwenId = transport.createAgent('qwen');
+  const deepseekId = transport.createAgent('deepseek');
+  note('created qwen', qwenId);
+  note('created deepseek', deepseekId);
+
+  const wcQ = makeView(301, 'https://chat.qwen.ai/');
+  const wcD = makeView(302, 'https://chat.deepseek.com/');
+  transport.attachView(qwenId, wcQ);
+  transport.attachView(deepseekId, wcD);
+  await request({ action: 'PING' });
+
+  // Close the current target (Qwen). DeepSeek should become the target.
+  note('remove qwen (current target)', transport.removeAgent(qwenId));
+  await request({ action: 'PING' });
+
+  // Close the last agent. Target becomes null and dock state resets.
+  note('remove deepseek (last agent)', transport.removeAgent(deepseekId));
+  await request({ action: 'PING' });
+
+  // Closing something that never existed.
+  note('remove nonexistent', transport.removeAgent(999));
+
+  // Close is idempotent (second call is a no-op).
+  note('remove qwen again', transport.removeAgent(qwenId));
+
+  // Reconnect Qwen: new agent id, still no target until a new agent becomes it.
+  note('reconnect qwen', transport.createAgent('qwen'));
   await request({ action: 'PING' });
 }
 
