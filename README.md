@@ -426,42 +426,60 @@ The `tool_calls` contract lets AI models invoke registered capabilities without 
 ```text
 qwen-manual-Harness/
 │
-├── bridge-server/              # Node.js bridge (Fastify)
-│   ├── bridge.js               # Main server, authentication, routing
+├── bridge-server/              # Local HTTP backend (Fastify, :4321)
+│   ├── bridge.js               # Server, auth, command/file routes, SSE
 │   ├── plugin-loader.js        # Plugin manifest scanner
-│   └── plugin-registry.js      # Capability registry
+│   └── plugin-registry.js      # Capability / tool registry
 │
-├── extension/                  # Manifest V3 browser extension
-│   ├── adapters.js             # Provider selectors and configuration
-│   ├── background.js           # Service worker and tab routing
-│   ├── content-chat.js         # Response-capture state machine
-│   ├── content-cockpit.js      # Forge ↔ extension relay
-│   ├── dock-manager.js         # Project-aware dock synchronization
-│   └── manifest.json
+├── electron/                   # Electron desktop shell
+│   ├── main.js                 # Electron entry: window, tab bar, agent views
+│   ├── preload.js              # Forge-side transport shim
+│   ├── transport.js            # Agent registry, send/capture, dock state
+│   ├── providers.js            # Supported AI sites (id, url, capabilities)
+│   ├── ai-preload-shim.js      # chrome.runtime shim for AI pages
+│   ├── build-ai-preload.js     # Bundles ai-page/* into one preload
+│   ├── tabbar.html             # Tab bar (Forge + agents + picker)
+│   ├── tabbar-preload.js       # Tab bar script
+│   └── ai-page/                # Code injected into AI chat tabs
+│       ├── adapters.js         # Provider selectors and configuration
+│       ├── dom-utils.js        # DOM helpers (Markdown, code blocks)
+│       ├── content-chat.js     # Response-capture state machine
+│       └── dock-manager.js     # Project-aware dock synchronization
 │
-├── forge/                      # Web UI using native ES modules
+├── forge/                      # Web UI (served by the bridge)
 │   ├── index.html
 │   ├── tests.html              # Browser-based parser tests
+│   ├── css/
+│   │   └── style.css
 │   └── js/
 │       ├── main.js             # UI orchestration
-│       ├── prompts.js           # Prompt templates and tool injection
-│       ├── parser.js            # AST-based response parser
-│       ├── loop.js              # Auto-loop and tool execution
-│       ├── bridge.js            # API client and SSE
-│       ├── store.js             # nanostores workspace state
-│       └── state.js             # Persistence and IndexedDB
+│       ├── prompts.js          # Prompt templates and tool injection
+│       ├── parser.js           # AST-based response parser
+│       ├── loop.js             # Auto-loop and tool execution
+│       ├── bridge.js           # API client and SSE
+│       ├── filesystem.js       # File System Access API
+│       ├── dom.js              # Small DOM helpers
+│       ├── store.js            # nanostores workspace state
+│       └── state.js            # Persistence and IndexedDB
 │
-├── plugins/                    # Self-contained plugins
+├── plugins/                    # Self-contained capability plugins
 │   ├── example-tool/           # Example bridge plugin
 │   ├── git-auto-commit/        # Example UI plugin
 │   └── mcp-filesystem/         # MCP integration example
 │
-├── tests/
-│   └── bridge.test.js          # Node.js API regression suite
+├── tests/                      # Node-based regression suites
+│   ├── bridge.test.js          # Bridge API tests
+│   ├── transport.test.js       # Transport event replay
+│   └── transport.golden.json   # Recorded transport events
 │
-├── package.json                # Root scripts and dependencies
-├── masterHandOff.txt           # Technical handoff documentation
-└── README.md                   # Project documentation
+├── docs/
+│   ├── HANDOFF.md              # Master engineering handoff
+│   └── STRUCTURE.md            # What lives where and why
+│
+├── package.json                # Root scripts and dev dependencies
+├── package-lock.json
+├── .gitignore
+└── README.md
 ```
 
 ---

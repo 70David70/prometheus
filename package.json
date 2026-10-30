@@ -1,7 +1,7 @@
 {
   "name": "qwen-manual-harness",
   "version": "1.0.0",
-  "description": "Prometheus is a local-first framework for building longer-running development workflows around AI chat websites, without requiring direct model API access or API credits. Its **Forge** frontend manages project context and prompts; a Manifest V3 browser extension moves text between Forge and supported chat tabs; a local Node.js bridge provides bounded project discovery, file reading, and validated command execution. The frontend parses structured model responses into proposed file writes, exact-text patches, commands, and status information, then can report the results back to the AI.",
+  "description": "Prometheus is a local-first framework for building longer-running development workflows around AI chat websites, without requiring direct model API access or API credits. Its **Forge** frontend manages project context and prompts; an **Electron** desktop shell (main process + tab bar + per-site agent views) moves text between Forge and supported chat tabs; a local Node.js bridge provides bounded project discovery, file reading, and validated command execution. The frontend parses structured model responses into proposed file writes, exact-text patches, commands, and status information, then can report the results back to the AI.",
   "homepage": "https://github.com/70David70/qwen-manual-Harness#readme",
   "bugs": {
     "url": "https://github.com/70David70/qwen-manual-Harness/issues"
