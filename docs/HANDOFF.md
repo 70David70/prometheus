@@ -1,12 +1,12 @@
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 13
+Revision: 14
 Updated: 2026-10-31
 Status: Stage 5 largely complete. 5.1–5.5 complete; 5.8 (packaging) and 5.9 
 (final regression run) remain. Section 18 agent roadmap steps 1–4 complete; 
 step 5 (multi-agent same site) is next. DeepSeek provider and length-limit 
-auto-recovery are applied and verified in code. Memory-field / auto-compact 
-design is pending. See Section 17 for the authoritative Stage 5 state.
+auto-recovery are applied. Memory auto-compact and PROMETHEUS.md integration 
+are fully implemented and tested. See Section 17 for the authoritative Stage 5 state.
 
 PURPOSE OF THIS FILE
 --------------------
@@ -128,21 +128,18 @@ Completed:
 - Single-Command Startup: Discovered that Fastify already serves both the API and the Forge UI on port 4321 via `@fastify/static`. The separate `live-server` process is unnecessary. Added root-level npm scripts (`npm start`, `npm run dev`) for simplified operation.
 - End-to-End Verification: Successfully tested the full agentic loop where the AI used `list_directory` and `read_text_file` MCP tools to discover and read a test file, completing the task autonomously.
 
-Phase 14 — Electron Desktop Application Migration (PLANNED - NOT STARTED)
+Phase 14 — Electron Desktop Application Migration (IN PROGRESS)
 --------------------------------------------------------------------------
 **Problem Statement:**
-The current architecture uses a Manifest V3 browser extension with popup windows for AI chat docks. When Forge is maximized, the dock popup becomes occluded and Chrome aggressively throttles it (timers clamped to 1/sec, renderer processes suspended). This causes instability, slow response capture, and unreliable agentic loops.
+The previous architecture used a Manifest V3 browser extension with popup windows for AI chat docks. When Forge was maximized, the dock popup became occluded and Chrome aggressively throttled it (timers clamped to 1/sec, renderer processes suspended). This caused instability, slow response capture, and unreliable agentic loops.
 
 **Solution:**
 Migrate to a standalone Electron application that:
 1. Eliminates background throttling via Chromium command-line flags
 2. Provides a unified multi-tab interface (single window, multiple AI agents)
-3. Merges the Node.js Bridge into the Electron main process (no HTTP localhost)
+3. Merges the Node.js Bridge into the Electron main process (no HTTP localhost) - *Currently deferred, running in-process via require().*
 4. Maintains cross-platform support (Windows, macOS, Linux)
 5. Supports low-end devices through lazy-loading and sandboxed renderers
-
-**Architectural Decision:**
-Electron was chosen over custom Chromium builds due to significantly lower engineering cost and maintenance burden. Android support is deferred (requires separate mobile stack) as desktop is the primary use case.
 
 ===============================================================================
 4. CURRENT REPOSITORY AND MODULE OWNERSHIP
@@ -180,15 +177,16 @@ qwen-manual-Harness/
 │   ├── tests.html             # Browser-based parser regression suite
 │   ├── css/style.css
 │   └── js/
-│       ├── main.js            # UI orchestration, workspace switching, dock guard, event wiring
+│       ├── main.js            # UI orchestration, workspace switching, dock guard, event wiring, PROMETHEUS.md sync
 │       ├── store.js           # nanostores workspace store, DOM binding, IDB helpers
 │       ├── state.js           # Global project persistence and project switching
 │       ├── prompts.js         # Prompt templates, agent output contract, tool schema injection
 │       ├── parser.js          # marked-based AST parser for AI responses (including tool_calls)
 │       ├── bridge.js          # Bridge settings, health, command execution, SSE terminal
 │       ├── filesystem.js      # File System Access API, safe writes, patch application
-│       ├── loop.js            # Auto-loop execution, reporting, retries, circuit breaker, tool execution
+│       ├── loop.js            # Auto-loop execution, reporting, retries, circuit breaker, tool execution, auto-compact
 │       ├── transport.js       # Tiny seam breaking circular dependency between loop.js and main.js
+│       ├── prometheus-md.js   # Pure string formatting/parsing for PROMETHEUS.md
 │       └── dom.js             # Small DOM helpers
 ├── plugins/                   # Self-contained capability plugins (own manifest + node_modules)
 │   ├── example-tool/          # Example Bridge plugin exposing `get_system_time`
@@ -229,6 +227,7 @@ Normal prompt/response path:
    seam, which delegates to the real sender registered by `main.js` to handle
    dock guards and request IDs).
 10. The loop builds an `agent_report` prompt and sends results back to the AI.
+11. On `STATUS: DONE`, the loop automatically triggers a `compact` prompt to update memory and writes it to `PROMETHEUS.md` on disk.
 
 Important trust/runtime boundaries:
 
@@ -345,7 +344,7 @@ Large fields (`aiResponse`, `sessionLog`, `currentCode`) are saved to IndexedDB 
 
 C. AST-Based Parser — Stage 1.3: COMPLETE
 -----------------------------------------
-`forge/js/parser.js` uses `marked.lexer()`. Extracts sections, code blocks, patches, commands, and MACHINE BLOCK (including `tool_calls`). Recognizes plain-text headers (e.g., `STATUS: READY`) when the AI omits markdown `###` prefixes. Iterates through every line of a paragraph token to correctly split consecutive plain-text headers. Validated by `forge/tests.html`.
+`forge/js/parser.js` uses `marked.lexer()`. Extracts sections, code blocks, patches, commands, and MACHINE BLOCK (including `tool_calls` and `memory`). Recognizes plain-text headers (e.g., `STATUS: READY`) when the AI omits markdown `###` prefixes. Iterates through every line of a paragraph token to correctly split consecutive plain-text headers. Validated by `forge/tests.html`.
 
 D. Bridge Modernization — Stage 1.4: COMPLETE
 ---------------------------------------------
@@ -398,6 +397,17 @@ L. Provider Error Auto-Retry — COMPLETE
 `content-chat.js` actively monitors for provider-side error cards (e.g., Qwen's
 network/rate-limit alerts) using the adapter's `errorCard` and `retryButton`
 selectors, and automatically clicks retry while resetting the capture baseline.
+
+M. Memory Auto-Compact & PROMETHEUS.md — COMPLETE
+-------------------------------------------------
+When the agent reports `STATUS: DONE`, the loop automatically triggers a 
+`compact` prompt template (in `prompts.js`), asking the AI to summarize the session 
+and update the project's long-term memory (Project, Manifest, Decisions, Gotchas, Philosophy).
+The memory is applied via `applyInterviewMemory` using the reactive `workspaceStore` 
+(fixing a critical bug where direct DOM assignment bypassed the store).
+Additionally, the memory fields are automatically synced to a real `PROMETHEUS.md` 
+file in the target project directory via the pure `forge/js/prometheus-md.js` module, 
+making the memory visible, human-editable, and version-controllable (like Claude Code's `CLAUDE.md`).
 
 ===============================================================================
 8. CASE STUDY — QWEN DOCK PROJECT SELECTION
@@ -837,7 +847,7 @@ Think like an engineer joining a project with real user data, real provider drif
 The user's central goal is a dependable, extensible local tool that can use free chat interfaces for real development work without API credits.
 
 **Current State:**
-The foundation is rock solid: Fastify handles the backend, nanostores handle the frontend state, IDB handles large data, and automated tests guard the critical paths. The Agentic Plugin Architecture is fully realized, meaning the AI can now natively invoke tools and external APIs via the `tool_calls` contract. MCP integration has been proven end-to-end.
+The foundation is rock solid: Fastify handles the backend, nanostores handle the frontend state, IDB handles large data, and automated tests guard the critical paths. The Agentic Plugin Architecture is fully realized, meaning the AI can now natively invoke tools and external APIs via the `tool_calls` contract. MCP integration has been proven end-to-end. The AI can now automatically maintain its own context via `PROMETHEUS.md`.
 
 **The Problem:**
 The browser extension model has hit an architectural wall. Chrome's aggressive background throttling makes the dock popup unreliable when Forge is maximized. This causes slow response capture, unstable loops, and requires manual intervention.
@@ -870,7 +880,7 @@ When Stage 5 is complete, the user should be able to:
 Do not go in circles. Gather evidence, reason carefully, change one mechanism, and prove the result.
 
 ===============================================================================
-17. STAGE 5 PROGRESS LOG AND AUTHORITATIVE PLAN (Revision 13, 2026-10-31)
+17. STAGE 5 PROGRESS LOG AND AUTHORITATIVE PLAN (Revision 14, 2026-10-31)
 ===============================================================================
 
 This section SUPERSEDES the step order in Section 15 and the 5.x list in
@@ -997,7 +1007,7 @@ K8. RESOLVED (verified by the user): first prompt after docking to a Qwen
 ---------------------------------
 Rule: finish and verify one step before starting the next.
 
-STATUS AS OF REVISION 13 (2026-10-31):
+STATUS AS OF REVISION 14 (2026-10-31):
 - 5.4: DONE
 - 5.5: DONE (a–f)
 - 5.6 (Google login, K1): SELF-RESOLVED, no code change (see §17.4 K1)
@@ -1010,7 +1020,7 @@ STATUS AS OF REVISION 13 (2026-10-31):
 - §18.3 agent roadmap: steps 1-4 DONE; step 5 (multi-agent same site) is the
   next planned feature work.
 - ORTHOGONAL (see §20): DeepSeek provider fully landed; length-limit
-  auto-recovery in progress; memory-field / auto-compact design pending.
+  auto-recovery in progress; memory-field / auto-compact design COMPLETE.
 
 5.4 Hidden-view throttling test: DONE (timers only)
 - Result: with Qwen hidden behind the Forge tab (about 85 s) and with the whole
@@ -1420,40 +1430,28 @@ NOT YET VERIFIED
   fall back to textContent with a 5x length-difference threshold to avoid
   trimming legitimate whitespace.
 
-20.4 WHAT'S NEXT: MEMORY FIELDS AND AUTO-COMPACT
-------------------------------------------------
-The current project memory lives in five Forge fields: project.md,
-decisions.md, gotchas.md, MANIFEST, IMPLEMENTATION PHILOSOPHY. They are
-manually editable but have NO automatic fill path after the one-shot
-bootstrap (agent_intake template + applyInterviewMemory). They routinely
-drift stale.
+20.4 MEMORY FIELDS, AUTO-COMPACT, AND PROMETHEUS.MD (COMPLETED 2026-10-31)
+--------------------------------------------------------------------------
+The current project memory lives in five Forge fields: project, decisions, 
+gotchas, manifest, philosophy. They are manually editable but previously had 
+NO automatic fill path after the one-shot bootstrap. 
 
-The app has no persistent "what we're doing right now" slot. `task` and
-`constraints` are per-task, `sessionLog` accumulates without summarization,
-and `lastAgentState` holds the machine block only. This is the single
-biggest gap vs. docs/HANDOFF.md itself — target projects lack a rolling
-state equivalent to §17.
-
-Chosen fix (user decision 2026-10-30): auto-compact on DONE.
-- On agentState.status === 'DONE' (or parsed.status === 'DONE'), before
-  stopping the loop, send a "session compact" prompt asking the AI to emit
+Chosen fix: auto-compact on DONE.
+- When agentState.status === 'DONE', before stopping the loop, the loop
+  switches the template to 'compact' (in `prompts.js`) and asks the AI to emit
   a memory object { project, decisions, gotchas, manifest, state }.
-- Apply that memory via an extended applyInterviewMemory.
-- Stop the loop afterward.
-- If the compact pass fails or times out, log a warning and still stop the
-  loop; never block task completion on the compact pass.
-- Trigger once per DONE, not repeatedly.
+- The memory is applied via `applyInterviewMemory` using `workspaceStore.setKey`
+  (fixing a critical bug where direct DOM assignment bypassed the reactive store).
+- After updating the store, `savePrometheusMd()` is called to silently write the
+  memory to a `PROMETHEUS.md` file in the target project directory.
 
-Prerequisites:
-- Extend applyInterviewMemory to accept `memory.state` and write to the
-  STATE field. The internal key is currently `philosophy` (compatibility
-  preserved per §11); the user-visible label may be renamed to "STATE &
-  PHILOSOPHY" without changing the internal key.
-- Add a 'compact' prompt template to forge/js/prompts.js, or inject the
-  compact instructions into the DONE-handling branch of loop.js.
-- Thread a pendingCompact flag through the loop state machine; handle both
-  the "compact succeeded" and "compact failed / timed out" paths.
-
-Implementation is NOT started as of this revision. Patches to follow in
-the next session.
+PROMETHEUS.md integration:
+- `forge/js/prometheus-md.js` contains pure string manipulation functions 
+  (`formatPrometheusMd` and `parsePrometheusMd`) to serialize and deserialize 
+  the Markdown file without DOM or store dependencies.
+- `main.js` hooks `loadPrometheusMd` into the startup and project-switch flow, 
+  making the disk file the source of truth when switching workspaces.
+- Manual Load/Save buttons are added to the UI for user control.
+- Regression tests added to `forge/tests.html` guarantee the memory extraction 
+  from the MACHINE BLOCK and the Markdown format/parse round-trip never break.
 ```
