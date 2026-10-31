@@ -7,15 +7,29 @@ const path = require('path');
 
 function buildAiPreload() {
   const aiPageDir = path.join(__dirname, 'ai-page');
+  const providersDir = path.join(aiPageDir, 'providers');
   const read = (dir, name) => fs.readFileSync(path.join(dir, name), 'utf8');
+
+  // Auto-discover all provider files from the providers/ directory
+  let providerScripts = '';
+  if (fs.existsSync(providersDir)) {
+    const providerFiles = fs.readdirSync(providersDir)
+      .filter(f => f.endsWith('.js'))
+      .sort(); // Sort alphabetically for deterministic build order
+    
+    for (const file of providerFiles) {
+      providerScripts += read(providersDir, file) + '\n';
+    }
+  }
 
   const parts = [
     read(__dirname, 'ai-preload-shim.js'),
     'function __prometheusRunContent() {',
-    read(aiPageDir, 'adapters.js'),
+    'globalThis.CockpitAdapters = []; // Initialize array for provider auto-discovery',
+    providerScripts, // Injects all provider files here dynamically
     read(aiPageDir, 'dom-utils.js'),
     read(aiPageDir, 'content-chat.js'),
-    read(aiPageDir, 'dock-manager.js'),  // 5.5(e): port project sync into the Qwen view
+    read(aiPageDir, 'dock-manager.js'),
     '}',
     "if (document.readyState === 'loading') { window.addEventListener('DOMContentLoaded', __prometheusRunContent); } else { __prometheusRunContent(); }"
   ];
