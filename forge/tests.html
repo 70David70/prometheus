@@ -30,6 +30,7 @@
 
   <script type="module">
     import { parseAgentResponse } from './js/parser.js';
+    import { formatPrometheusMd, parsePrometheusMd } from './js/prometheus-md.js';
 
     const output = document.getElementById('output');
     const summary = document.getElementById('summary');
@@ -182,6 +183,46 @@
       assert(r.commands[0].text === 'gcc hello.c -o hello', 'command text');
       assert(r.agentState !== null, 'agentState');
       assert(r.agentState.next_action === 'compile', 'next_action');
+    });
+
+        // ── Parser: Memory Extraction (for Auto-Compact) ─────────────────
+    section('Parser — Memory Extraction (Auto-Compact)');
+
+    await test('Extracts memory object from MACHINE BLOCK', () => {
+      const r = parseAgentResponse(
+        'STATUS: DONE\nMACHINE BLOCK:\n```json\n{"status":"DONE","memory":{"project":"New brief","decisions":"Use X"}}\n```'
+      );
+      assert(r.agentState !== null, 'agentState is null');
+      assert(r.agentState.memory !== undefined, 'memory is undefined');
+      assert(r.agentState.memory.project === 'New brief', `project="${r.agentState.memory.project}"`);
+      assert(r.agentState.memory.decisions === 'Use X', `decisions="${r.agentState.memory.decisions}"`);
+    });
+
+    // ── PROMETHEUS.md Round-Trip ─────────────────────────────────────
+    section('PROMETHEUS.md — Format & Parse');
+
+    await test('Round-trips state through format and parse', () => {
+      const state = {
+        project: 'My Game\nGodot 4',
+        manifest: '- main.tscn\n- player.gd',
+        decisions: '- No Unity',
+        gotchas: '- Godot 3 syntax fails',
+        philosophy: 'Keep it simple'
+      };
+      const md = formatPrometheusMd(state);
+      const parsed = parsePrometheusMd(md);
+      assert(parsed.project === state.project, `project mismatch: "${parsed.project}"`);
+      assert(parsed.manifest === state.manifest, `manifest mismatch`);
+      assert(parsed.decisions === state.decisions, `decisions mismatch`);
+      assert(parsed.gotchas === state.gotchas, `gotchas mismatch`);
+      assert(parsed.philosophy === state.philosophy, `philosophy mismatch`);
+    });
+
+    await test('Handles missing fields gracefully', () => {
+      const md = '# PROMETHEUS PROJECT MEMORY\n\n## PROJECT BRIEF / CURRENT OBJECTIVE\nHello\n';
+      const parsed = parsePrometheusMd(md);
+      assert(parsed.project === 'Hello', `project="${parsed.project}"`);
+      assert(parsed.decisions === undefined, 'decisions should be undefined');
     });
 
     // ── Summary ──────────────────────────────────────────────────

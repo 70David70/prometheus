@@ -1,9 +1,10 @@
+// forge/js/main.js
 import { $, toast, copyText, downloadText, autoGrow, sleep, setTransport, updateLoopStatus, askUser } from './dom.js';
-import { bindElement, saveLargeFieldsToIDB } from './store.js';
+import { bindElement, workspaceStore } from './store.js';
 import {
     stateFields, defaultProjectState,
     getGlobalData, setGlobalData, clearAllData, saveGlobal,
-    migrateAndLoadGlobal, getCurrentState, updateCurrentStateFromUI,
+    migrateAndLoadGlobal, getCurrentState,
     loadCurrentStateToUI, scheduleSave, switchProject, loadStarter,
     updateLastAgentState
 } from './state.js';
@@ -13,17 +14,20 @@ import {
     bridgeSettings, loadSettings, saveSettings, bridgeHeaders,
     checkBridgeConnection, executeCommand, findProjectPath,
     fetchFileContent, loadRequestedFiles, loadProjectTree,
-    showTerminal, hideTerminal
+    clearRequestedFilesBlock,
+    showTerminal, hideTerminal,
+    newJobId, postRun, fetchTools, executeTool
 } from './bridge.js';
 import {
     getProjectDirHandle, restoreDirectoryHandle, selectProjectDirectory,
     ensureProjectDir, writeFileByPath, applyPatch,
-    writeAllFiles, applyAllPatches
+    writeAllFiles, applyAllPatches, readFileByPath
 } from './filesystem.js';
 import {
     loopState, startLoop, stopLoop, buildAndSendReport,
     executeLoopActions, showApprovalGate
 } from './loop.js';
+import { setPromptSender } from './transport.js';
 
 let lastParsed = null;
 
@@ -234,7 +238,7 @@ window.CockpitAPI = {
 
     runCommand: async function (cmd, opts = {}) {
         const cwd = opts.cwd || $("projectPath").value;
-        const jobId = 'job_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+        const jobId = newJobId();
 
         // Show terminal for all commands (loop or manual). 
         // `silent` only suppresses the toast, not the live terminal.
@@ -246,12 +250,8 @@ window.CockpitAPI = {
         }
 
         try {
-            const res = await fetch(bridgeSettings.url + "/run", {
-                method: "POST",
-                headers: bridgeHeaders(),
-                body: JSON.stringify({ command: cmd, cwd: cwd, jobId: jobId })
-            });
-            return await res.json();
+            const { data } = await postRun(cmd, cwd, jobId);
+            return data;
         } catch (e) {
             return { code: -1, error: e.message, stdout: '', stderr: '' };
         }
@@ -280,18 +280,83 @@ window.CockpitAPI = {
 
 
 
+// --- PHASE 2: PROMETHEUS.md ---
+const PROMETHEUS_MD_PATH = 'PROMETHEUS.md';
+
+import { formatPrometheusMd, parsePrometheusMd } from './prometheus-md.js';
+async function savePrometheusMd() {
+    if (!getProjectDirHandle()) return false; // Don't prompt for folder permission in the background
+    const state = getCurrentState();
+    const content = formatPrometheusMd(state);
+    try {
+        await writeFileByPath(PROMETHEUS_MD_PATH, content);
+        console.log('[Prometheus] Saved PROMETHEUS.md');
+        return true;
+    } catch (e) {
+        console.warn('[Prometheus] Failed to save PROMETHEUS.md:', e);
+        return false;
+    }
+}
+
+async function loadPrometheusMd() {
+    if (!getProjectDirHandle()) return false; // Don't prompt for folder permission in the background
+    try {
+        const text = await readFileByPath(PROMETHEUS_MD_PATH);
+        if (text) {
+            const parsed = parsePrometheusMd(text);
+            let filled = 0;
+            for (const [key, val] of Object.entries(parsed)) {
+                if (val) {
+                    workspaceStore.setKey(key, val);
+                    filled++;
+                }
+            }
+            if (filled > 0) {
+                ['project', 'decisions', 'gotchas', 'manifest', 'philosophy'].forEach(id => {
+                    const el = $(id);
+                    if (el && typeof autoGrow === 'function') autoGrow(el);
+                });
+                scheduleSave();
+                toast(`📥 Loaded ${filled} memory field(s) from PROMETHEUS.md`);
+            }
+            return true;
+        }
+    } catch (e) {
+        console.log('[Prometheus] No PROMETHEUS.md found or cannot read:', e.message);
+        return false;
+    }
+}
+// --- END PHASE 2 ---
+
 // Bootstrap interview: capture AI-generated long-term memory
 function applyInterviewMemory(parsed) {
     if (!parsed || !parsed.agentState || !parsed.agentState.memory) return false;
     const m = parsed.agentState.memory;
     let filled = 0;
-    if (m.project) { $("project").value = m.project; autoGrow($("project")); filled++; }
-    if (m.decisions) { $("decisions").value = m.decisions; autoGrow($("decisions")); filled++; }
-    if (m.gotchas) { $("gotchas").value = m.gotchas; autoGrow($("gotchas")); filled++; }
-    if (m.manifest) { $("manifest").value = m.manifest; autoGrow($("manifest")); filled++; }
+    
+    // FIX: Use workspaceStore.setKey instead of DOM .value so the next prompt sees it
+    if (m.project) { workspaceStore.setKey('project', m.project); filled++; }
+    if (m.decisions) { workspaceStore.setKey('decisions', m.decisions); filled++; }
+    if (m.gotchas) { workspaceStore.setKey('gotchas', m.gotchas); filled++; }
+    if (m.manifest) { workspaceStore.setKey('manifest', m.manifest); filled++; }
+
+    const stateVal = m.state || m.philosophy;
+    if (stateVal) {
+      workspaceStore.setKey('philosophy', stateVal);
+      filled++;
+    }
+
     if (filled > 0) {
+        // Trigger auto-grow manually since setKey doesn't trigger DOM input events
+        ['project', 'decisions', 'gotchas', 'manifest', 'philosophy'].forEach(id => {
+            const el = $(id);
+            if (el && typeof autoGrow === 'function') autoGrow(el);
+        });
         scheduleSave();
         toast("🧠 Long-term memory updated (" + filled + " field" + (filled > 1 ? "s" : "") + ")");
+        
+        // PHASE 2: Auto-save to disk
+        savePrometheusMd();
     }
     return filled > 0;
 }
@@ -551,7 +616,11 @@ async function init() {
 
     // Populate workspace dropdown
     renderProjectSelect();
-    window.addEventListener('project-switched', () => { renderProjectSelect(); requestDock(false); });
+    window.addEventListener('project-switched', async () => { 
+        renderProjectSelect(); 
+        requestDock(false);
+        await loadPrometheusMd(); // PHASE 2: Load new project's memory
+    });
 
     // NEW: Bind all UI elements to the Reactive Store
     bindElement('project', 'project');
@@ -566,9 +635,12 @@ async function init() {
     bindElement('sessionLog', 'sessionLog');
     bindElement('aiResponse', 'aiResponse');
     bindElement('template', 'template');
+    bindElement('projectPath', 'projectPath');
 
     // Load the state into the store (which populates the DOM and awaits IDB)
     await loadCurrentStateToUI();
+    // PHASE 2: Override store with disk file if it exists
+    await loadPrometheusMd(); 
 
     populateTemplateSelect();
 
@@ -578,6 +650,18 @@ async function init() {
         el.addEventListener("input", scheduleSave);
         el.addEventListener("change", scheduleSave);
     }
+
+
+        $("loadMdBtn").addEventListener("click", async () => {
+        if (!await ensureProjectDir()) return; // Prompt for folder if not selected
+        await loadPrometheusMd();
+    });
+    $("saveMdBtn").addEventListener("click", async () => {
+        if (!await ensureProjectDir()) return; // Prompt for folder if not selected
+        const ok = await savePrometheusMd();
+        if (ok) toast("📤 Saved memory to PROMETHEUS.md");
+        else toast("Failed to save PROMETHEUS.md");
+    });
 
     $("projectSelect").addEventListener("change", (e) => {
         lastCaptureStatus = "unknown";
@@ -634,7 +718,6 @@ async function init() {
     });
 
     $("exportBtn").addEventListener("click", () => {
-        updateCurrentStateFromUI();
         downloadText("cockpit-backup.json", JSON.stringify(getGlobalData(), null, 2));
         toast("Exported");
     });
@@ -785,9 +868,7 @@ async function init() {
     async function loadPlugins() {
         try {
             // 1. Load Registry Tools (Bridge Environment)
-            const toolsRes = await fetch(bridgeSettings.url + "/api/tools", { headers: bridgeHeaders() });
-            const toolsData = await toolsRes.json();
-            const tools = toolsData.tools || [];
+            const tools = await fetchTools();
 
             // 2. Load Legacy/UI Plugins (UI Environment - kept for future UI-only plugins)
             const legacyRes = await fetch(bridgeSettings.url + "/plugins", { headers: bridgeHeaders() });
@@ -859,12 +940,7 @@ async function init() {
                     e.target.textContent = "Running...";
                     e.target.disabled = true;
                     try {
-                        const res = await fetch(`${bridgeSettings.url}/api/tools/${toolName}/execute`, {
-                            method: 'POST',
-                            headers: bridgeHeaders(),
-                            body: JSON.stringify(args)
-                        });
-                        const result = await res.json();
+                        const result = await executeTool(toolName, args);
                         if (result.success) {
                             toast(`✅ ${toolName} executed successfully`);
                             window.CockpitAPI.log('core', `${toolName} result: ${JSON.stringify(result.result)}`);
@@ -910,14 +986,29 @@ async function handleResponseReceived() {
     const aiStatus = ((parsed.agentState && parsed.agentState.status) || parsed.status || "").toUpperCase();
 
     if (aiStatus.indexOf("DONE") !== -1) {
-        stopLoop("✅ AI reports DONE. Task complete!");
-        return;
+        if (loopState.enabled && loopState.autoCompact && !loopState.pendingCompact) {
+            loopState.pendingCompact = true;
+            $("template").value = "compact";
+            updateLoopStatus("Compacting memory (Claude-style)...");
+            const prompt = await buildPrompt();
+            await sendPrompt(prompt);
+            return;
+        } else {
+            loopState.pendingCompact = false;
+            stopLoop("✅ AI reports DONE. Task complete!");
+            return;
+        }
     }
     if (aiStatus.indexOf("BLOCKED") !== -1) {
         stopLoop("🛑 AI reports BLOCKED. Respond manually.");
         return;
     }
-    if (aiStatus.indexOf("NEED_INFO") !== -1) {
+    // NEED_INFO means "I need an ANSWER from the human". If the AI used it while only
+    // asking for files or tools, fall through so those requests are handled below.
+    const hasQuestions = !!(parsed.questions && parsed.questions.trim());
+    if (aiStatus.indexOf("NEED_INFO") !== -1 && hasQuestions) {
+        // Files requested alongside questions travel with the answer report.
+        if (parsed.readFiles && parsed.readFiles.length) await loadRequestedFiles(parsed.readFiles);
         updateLoopStatus("AI is asking questions — answer below; loop stays armed.");
 
         // Auto-scroll to the checklist to show the questions prominently
@@ -964,9 +1055,16 @@ async function handleResponseReceived() {
         const loadResult = await loadRequestedFiles(parsed.readFiles);
 
         if (loopState.autoReport) {
-            const msg = $("reportOutput").value;
-            buildAndSendReport(loadResult?.status || "failed", msg);
-            updateLoopStatus("File-read report sent. Waiting for AI...");
+            let msg = $("reportOutput").value;
+            // One step at a time: tell the AI if it also asked for actions we did not run.
+            const skipped = parsed.files.length || parsed.patches.length || parsed.commands.length ||
+                (parsed.agentState && parsed.agentState.tool_calls && parsed.agentState.tool_calls.length);
+            if (skipped) {
+                msg += "\n\nNOTE: This response also contained files/patches/commands/tool_calls. " +
+                    "They were NOT executed because you requested files first. Re-issue them in your next response if still needed.";
+            }
+            const sent = await buildAndSendReport(loadResult?.status || "failed", msg);
+            if (sent) updateLoopStatus("File-read report sent. Waiting for AI...");
         }
 
         return;
@@ -982,6 +1080,19 @@ async function handleResponseReceived() {
         return;
     }
 
+        // Diagnostic: make it obvious when the gate is or isn't taken.
+    console.log('[Prometheus] Approval check:', {
+      enabled: loopState.enabled,
+      autoExecute: loopState.autoExecute,
+      requireApproval: loopState.requireApproval,
+      aiStatus,
+      hasQuestions,
+      files: (parsed.files || []).length,
+      patches: (parsed.patches || []).length,
+      commands: (parsed.commands || []).length,
+      toolCalls: (parsed.agentState && parsed.agentState.tool_calls ? parsed.agentState.tool_calls.length : 0),
+      hasGateEl: !!document.getElementById('loopApprovalGate')
+    });
     if (loopState.autoExecute) {
         if (loopState.requireApproval) {
             updateLoopStatus("Awaiting your approval...");
@@ -1065,6 +1176,13 @@ window.addEventListener('message', (event) => {
         if (d.ok) {
             setTransport('Transport: sent, waiting for reply…', '#facc15');
             toast('Prompt sent to AI tab');
+            // The prompt that just went out included whatever was in CURRENT
+            // CODE / DATA at build time. If that included an auto-loaded
+            // REQUESTED FILES block, the file contents are now in the AI's
+            // conversation history — keeping them in CURRENT CODE would
+            // re-send the same data on every subsequent prompt. Clear the
+            // block now; user-pasted code outside the markers is untouched.
+            clearRequestedFilesBlock();
         } else {
             setTransport('Transport: ' + (d.error || 'send failed'), '#f87171');
             toast('Send failed: ' + (d.error || 'unknown'));
@@ -1088,10 +1206,19 @@ window.addEventListener('message', (event) => {
         }
         pendingRequestId = null;
 
-        const allowedStatuses = ["complete", "partial", "failed"];
+        const allowedStatuses = ["complete", "partial", "failed", "length-limit"];
         lastCaptureStatus = allowedStatuses.includes(d.captureStatus)
             ? d.captureStatus
             : "unknown";
+
+        // Length limit is an automatic recovery path, not a normal capture.
+        // Handle it before the "requires review" toast logic so the user
+        // doesn't see a scary "capture failed" message.
+        if (lastCaptureStatus === 'length-limit') {
+            pendingRequestId = null;
+            handleLengthLimitCapture(d);
+            return;
+        }
 
         const capturedText =
             typeof d.text === "string" ? d.text : "";
@@ -1140,6 +1267,8 @@ window.addEventListener('message', (event) => {
             "Transport: complete response captured",
             "#4ade80"
         );
+        // Clean completion means the length-limit trouble is behind us.
+        lengthLimitConsecutive = 0;
 
         if (loopState.enabled && loopState.autoParse) {
             handleResponseReceived().catch(error => {
@@ -1197,6 +1326,27 @@ window.addEventListener('message', (event) => {
     if (d.action === 'DOCK_RESULT') {
         if (!d.ok && d.error) toast('Dock: ' + d.error);
     }
+
+    if (d.action === 'RELOAD_RESULT' || d.action === 'NEW_CHAT_RESULT') {
+        if (!d.ok) {
+            // Keep the recovery prompt so you can open a new chat by hand and press Send.
+            $("promptOut").value = buildLengthLimitReloadPrompt(pendingThinkingTail, pendingPartialAnswer);
+            toast('Could not start a new chat: ' + (d.error || 'unknown') +
+                '. The resume prompt is in the prompt box: open a new chat in the AI tab, then click Send.');
+            setTransport('Transport: new chat failed', '#f87171');
+            lengthLimitConsecutive = 0;
+            pendingThinkingTail = null;
+            pendingPartialAnswer = null;
+            return;
+        }
+        finishLengthLimitReload().catch(err => {
+            console.error('[Prometheus] Length-limit resume failed:', err);
+            toast('Length-limit resume failed: ' + err.message);
+            setTransport('Transport: reload resume failed', '#f87171');
+            lengthLimitConsecutive = 0;
+            pendingThinkingTail = null;
+        });
+    }
     if (d.action === 'SESSION_STATES') {
         if (d.selectedTabId != null) selectedTabId = d.selectedTabId;
         if (Array.isArray(d.states) && d.states.length) {
@@ -1206,35 +1356,165 @@ window.addEventListener('message', (event) => {
     }
 });
 
-$("sendToChatBtn").addEventListener("click", async () => {
-    if (!isSendable(sessionStatus.state)) {
-        toast('Session not ready: ' + (sessionStatus.reason || sessionStatus.state));
-        return;
-    }
-    if (selectedTabId == null) {
-        toast('No target AI tab selected. Open a chat tab and click Refresh.');
+// ---------- Length-limit auto-recovery ----------
+// When DeepSeek's context limit is hit mid-response, we reload the tab and
+// send a resume prompt that includes the last ~2.5KB of the AI's thinking.
+// After two consecutive length-limit hits for the same task we stop and warn
+// the user — this is a signal that the task is bigger than DeepSeek's
+// context window and should be split.
+const LENGTH_LIMIT_MAX_CONSECUTIVE = 2;
+let lengthLimitConsecutive = 0;
+let pendingThinkingTail = null;
+let pendingPartialAnswer = null;
+// Must be identical to LL_SEP in electron/ai-page/content-chat.js.
+const LL_SEP = '\n\n@@PROMETHEUS_THINKING@@\n\n';
+
+// Resend the ORIGINAL prompt (project memory, task, session log, tools, output
+// contract) in the new chat, plus a recovery block with what the previous
+// chat had produced. Falls back to the old minimal prompt if no prompt was sent.
+function buildLengthLimitReloadPrompt(thinkingTail, partialAnswer) {
+    if (!lastSentPrompt) return buildLengthLimitReloadPromptLegacy(thinkingTail);
+    // If lastSentPrompt is itself a recovery prompt, keep only the original part.
+    const base = lastSentPrompt.split('\n=== INTERRUPTED SESSION RECOVERY ===')[0];
+
+    const thinking = thinkingTail && thinkingTail.trim()
+        ? thinkingTail.trim()
+        : '(not available)';
+    const partial = partialAnswer && partialAnswer.trim()
+        ? partialAnswer.trim()
+        : '(nothing was visible)';
+
+    return [
+        base,
+        '',
+        '=== INTERRUPTED SESSION RECOVERY ===',
+        'The request above was already being answered in a PREVIOUS chat. That chat hit the maximum chat length and was cut off. This is a NEW chat.',
+        'Nothing from the interrupted answer was executed or applied. Do not ask for context you already have.',
+        '',
+        '----- PARTIAL ANSWER ALREADY WRITTEN (tail only, may stop mid-sentence) -----',
+        partial,
+        '----- END PARTIAL ANSWER -----',
+        '',
+        '----- LAST PART OF YOUR PREVIOUS THINKING -----',
+        thinking,
+        '----- END PREVIOUS THINKING -----',
+        '',
+        'WHAT TO DO NOW:',
+        '1. Reuse the conclusions in the thinking above. Do not re-explore alternatives.',
+        '2. Commit to one solution and produce the COMPLETE final answer in the required AGENT OUTPUT FORMAT, including the full MACHINE BLOCK.',
+        '3. Keep thinking short. The budget is for the deliverable.',
+        ''
+    ].join('\n');
+}
+
+function buildLengthLimitReloadPromptLegacy(thinkingTail) {
+    const task = ($("task") && $("task").value) || '(no task set — infer from prior thinking)';
+    const constraints = ($("constraints") && $("constraints").value) || '(none)';
+    const manifest = ($("manifest") && $("manifest").value) || '(not set)';
+    const tail = thinkingTail && thinkingTail.trim()
+        ? '```\n' + thinkingTail.trim() + '\n```'
+        : '(thinking tail not available — proceed from the task description)';
+
+    return [
+        'ROLE: You are resuming after a context-length interruption.',
+        '',
+        '### WHAT HAPPENED',
+        'Your previous response was cut off because DeepSeek hit its context limit while you were still thinking. The response never reached a final answer. Below is the tail of your thinking at the moment of the interruption.',
+        '',
+        '### PREVIOUS THINKING (last ~2500 characters)',
+        tail,
+        '',
+        '### WHAT TO DO NOW',
+        '1. Do NOT iterate through multiple candidate designs. Commit to one solution and produce the final output.',
+        '2. Prefer a single complete file over drafts.',
+        '3. Keep any prose brief. The budget is for the deliverable, not exploration.',
+        '',
+        '### TASK',
+        task,
+        '',
+        '### CONSTRAINTS',
+        constraints,
+        '',
+        '### CURRENT FILE MANIFEST',
+        manifest,
+        '',
+        '### OUTPUT CONTRACT',
+        'End your response with a ```agent-state``` JSON block containing at least:',
+        '{ "status": "READY" | "NEED_INFO" | "BLOCKED" | "DONE", "next_action": "..." }',
+        ''
+    ].join('\n');
+}
+
+function handleLengthLimitCapture(d) {
+    if (lengthLimitConsecutive >= LENGTH_LIMIT_MAX_CONSECUTIVE) {
+        toast(`🚨 DeepSeek hit its length limit ${lengthLimitConsecutive + 1}× in a row. Task may be too large; consider splitting it into smaller steps.`);
+        setTransport('Transport: length limit hit ' + (lengthLimitConsecutive + 1) + '× in a row', '#f87171');
+        lengthLimitConsecutive = 0;
         return;
     }
 
-    // Auto-sync the dock if it's open but not synced to the current project
+    lengthLimitConsecutive++;
+    const packed = typeof d.text === 'string' ? d.text : '';
+    const sepAt = packed.indexOf(LL_SEP);
+    pendingPartialAnswer = sepAt >= 0 ? (packed.slice(0, sepAt).trim() || null) : null;
+    pendingThinkingTail = (sepAt >= 0 ? packed.slice(sepAt + LL_SEP.length) : packed).trim() || null;
+
+    toast(`DeepSeek hit length limit. Reloading and resuming with thinking context (attempt ${lengthLimitConsecutive}/${LENGTH_LIMIT_MAX_CONSECUTIVE})…`);
+    setTransport('Transport: starting a new chat after length limit…', '#facc15');
+
+    window.postMessage({ type: 'FROM_COCKPIT', action: 'NEW_CHAT' }, '*');
+}
+
+async function finishLengthLimitReload() {
+    // Give the page a moment to finish any post-load setup (React hydration,
+    // login state re-check, etc.) before we try to type into the composer.
+    await sleep(2000);
+
+    const prompt = buildLengthLimitReloadPrompt(pendingThinkingTail);
+    pendingThinkingTail = null;
+
+    $("promptOut").value = prompt;
+    pendingRequestId = 'forge_ll_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+    lastCaptureStatus = 'unknown';
+
+    setTransport('Transport: sending resume prompt…', '#facc15');
+    window.postMessage({
+        type: 'FROM_COCKPIT',
+        action: 'SEND_PROMPT',
+        prompt: prompt,
+        requestId: pendingRequestId
+    }, '*');
+}
+// ---------- End length-limit recovery ----------
+
+// The ONE place that sends a prompt to the target agent. Used by the Send
+// button, by loop.js (via transport.js) and by length-limit recovery, so the
+// session check, dock guard and requestId correlation always apply.
+// opts.waitMs: how long to wait for the session to become sendable.
+// opts.remember: false for recovery prompts, so lastSentPrompt stays the original.
+let lastSentPrompt = '';
+
+async function sendPromptGuarded(promptText, opts = {}) {
+    const deadline = Date.now() + (opts.waitMs || 0);
+    while (!isSendable(sessionStatus.state) && Date.now() < deadline) await sleep(500);
+
+    if (!isSendable(sessionStatus.state)) {
+        toast('Session not ready: ' + (sessionStatus.reason || sessionStatus.state));
+        return false;
+    }
+    if (selectedTabId == null) {
+        toast('No target AI tab selected. Open a chat tab and click Refresh.');
+        return false;
+    }
     if (dockState.tabId != null && selectedTabId === dockState.tabId) {
         const ready = await ensureDockReady();
         if (!ready) {
             toast('Dock failed to sync project. Check the AI tab.');
-            return;
+            return false;
         }
     }
 
-    // The prompt is built by Build prompt, which refreshes the tree first.
-    // Send uses promptOut as-is — what you reviewed is what goes out. If
-    // promptOut is empty (first-time send without Build), build from
-    // whatever state is current; the user should be clicking Build first.
-    let promptText = $("promptOut").value;
-    if (!promptText) {
-        promptText = await buildPrompt();
-    }
-
-    // Mint a correlation id and remember it; RECEIVE_RESPONSE must match it.
+    if (opts.remember !== false) lastSentPrompt = promptText;
     pendingRequestId = 'forge_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
     lastCaptureStatus = "unknown";
 
@@ -1245,6 +1525,15 @@ $("sendToChatBtn").addEventListener("click", async () => {
         prompt: promptText,
         requestId: pendingRequestId
     }, '*');
+    return true;
+}
+setPromptSender(sendPromptGuarded);
+
+$("sendToChatBtn").addEventListener("click", async () => {
+    // Send uses promptOut as-is. If it is empty, build from current state.
+    let promptText = $("promptOut").value;
+    if (!promptText) promptText = await buildPrompt();
+    await sendPromptGuarded(promptText);
 });
 
 $("targetTabSelect").addEventListener("change", (e) => {

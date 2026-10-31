@@ -4,6 +4,11 @@
 
 import { marked } from 'marked';
 
+// Narrative sections: code blocks here are examples/expected output, not actions.
+const NON_ACTION_SECTIONS = new Set(['SUMMARY', 'ASSUMPTIONS', 'VERIFICATION', 'MANUAL ACTIONS', 'QUESTIONS']);
+// A line like "FILE: package.json" (optionally bold/backticked) before a code block.
+const FILE_HINT_RE = /^[*_`\s>#-]*FILE\s*:[*_\s]*[`"']?([^`"'\s*]+)[`"']?[*_`\s]*$/i;
+
 function addUniquePatch(arr, patch) {
   const exists = arr.some(x => x.path === patch.path && x.find === patch.find && x.replace === patch.replace);
   if (!exists) arr.push(patch);
@@ -103,6 +108,7 @@ export function parseAgentResponse(text) {
 
   let currentSection = null;
   const sectionContent = {};
+  let fileHint = null;
 
   const knownHeaders = [
     "STATUS", "SUMMARY", "ASSUMPTIONS", "UNVERIFIED", "PLAN STEP",
@@ -149,8 +155,10 @@ export function parseAgentResponse(text) {
           currentSection = normalized;
           if (!sectionContent[currentSection]) sectionContent[currentSection] = [];
           if (m[2].trim()) sectionContent[currentSection].push(m[2].trim());
-        } else if (currentSection) {
-          sectionContent[currentSection].push(line);
+        } else {
+          const fh = line.match(FILE_HINT_RE);
+          if (fh) fileHint = fh[1];
+          if (currentSection) sectionContent[currentSection].push(line);
         }
       }
       continue;
@@ -169,6 +177,12 @@ export function parseAgentResponse(text) {
 
       // Commands
       if (lang === 'shell' || lang === 'bash' || lang === 'sh' || code.trim().startsWith('# COMMAND:')) {
+        // Shell advice in a narrative section ("VERIFICATION: run ./a.out") is not an
+        // instruction to execute unless it carries the # COMMAND: marker.
+        if (NON_ACTION_SECTIONS.has(currentSection) && !/^#\s*COMMAND:/im.test(code)) {
+          sectionContent[currentSection].push(token.raw || '');
+          continue;
+        }
         const cmdLines = code.split('\n');
         let currentExpect = 0, currentVerify = null;
         for (let line of cmdLines) {
@@ -202,7 +216,15 @@ export function parseAgentResponse(text) {
       }
 
       // Files
+      // Blocks inside narrative sections are examples/expected output, not files
+      // (unless an explicit "FILE: path" line announced them).
+      if (NON_ACTION_SECTIONS.has(currentSection) && !fileHint) {
+        sectionContent[currentSection].push(token.raw || '');
+        continue;
+      }
       const inferred = inferFilename(code, lang, result.files.length);
+      if (inferred.isFallback && fileHint) { inferred.filename = fileHint; inferred.isFallback = false; }
+      fileHint = null;
       result.files.push({ filename: inferred.filename, isFallback: inferred.isFallback, code: code, lang: lang });
       continue;
     }
