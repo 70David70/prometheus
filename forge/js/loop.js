@@ -7,7 +7,8 @@ import { scheduleSave } from './state.js';
 import { workspaceStore } from './store.js';
 import { buildPrompt } from './prompts.js';
 import { ensureProjectDir, writeFileByPath, applyPatch } from './filesystem.js';
-import { bridgeSettings, bridgeHeaders } from './bridge.js';
+import { executeTool } from './bridge.js';
+import { sendPrompt } from './transport.js';
 
 export const loopState = {
   enabled: false,
@@ -15,6 +16,8 @@ export const loopState = {
   autoExecute: true,
   requireApproval: true,
   autoReport: true,
+  autoCompact: true,      // NEW: Automatically compact memory on DONE
+  pendingCompact: false,  // NEW: True while waiting for the compact response
   maxRetries: 2,
   consecutiveFailures: 0,
   lastErrorSig: null
@@ -89,8 +92,11 @@ export async function buildAndSendReport(status, output) {
   const radio = document.querySelector('input[name="stepStatus"][value="' + status + '"]');
   if (radio) radio.checked = true;
   scheduleSave();
-  setTransport("Transport: sending report…", "#facc15");
-  window.postMessage({ type: 'FROM_COCKPIT', action: 'SEND_PROMPT', prompt: $("promptOut").value }, '*');
+  const sent = await sendPrompt($("promptOut").value, { waitMs: 20000 });
+  if (!sent) {
+    if (loopState.enabled) stopLoop("⚠️ Could not send the report to the AI. Loop stopped; fix the tab, then resend.");
+    return false;
+  }
   toast("Report built & sent!");
   return true;
 }
@@ -99,6 +105,10 @@ async function loopWriteFiles(files) {
   if (!await ensureProjectDir()) return { ok: false, results: files.map(f => ({ path: f.filename, ok: false, error: 'No folder permission' })) };
   const results = [];
   for (const f of files) {
+    if (f.isFallback) {
+      results.push({ path: f.filename, ok: false, error: 'No file path was given for this code block, so nothing was written. Put "// FILE: path" as its first line (or a "FILE: path" line before JSON blocks).' });
+      continue;
+    }
     try { await writeFileByPath(f.filename, f.code); results.push({ path: f.filename, ok: true }); }
     catch (e) { results.push({ path: f.filename, ok: false, error: e.message }); }
   }
@@ -171,12 +181,7 @@ async function loopExecuteTools(toolCalls) {
     if (!call.name) continue;
     updateLoopStatus("Executing tool: " + call.name);
     try {
-      const res = await fetch(`${bridgeSettings.url}/api/tools/${call.name}/execute`, {
-        method: 'POST',
-        headers: bridgeHeaders(),
-        body: JSON.stringify(call.arguments || {})
-      });
-      const data = await res.json();
+      const data = await executeTool(call.name, call.arguments || {});
       results.push({
         name: call.name,
         args: call.arguments,
@@ -312,8 +317,8 @@ export async function executeLoopActions(parsed) {
 
   if (loopState.autoReport) {
     updateLoopStatus("Sending report to AI...");
-    buildAndSendReport(status, finalReport);
-    updateLoopStatus("Waiting for AI response...");
+    const sent = await buildAndSendReport(status, finalReport);
+    if (sent) updateLoopStatus("Waiting for AI response...");
   } else {
     $("reportOutput").value = finalReport;
     const radio = document.querySelector('input[name="stepStatus"][value="' + status + '"]');

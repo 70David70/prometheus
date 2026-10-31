@@ -200,7 +200,7 @@ function registerTransport({ forgeContents, providers }) {
     }
 
     if (msg.action === 'RESPONSE_SCRAPED') {
-      const captureStatus = ['complete', 'partial', 'failed'].includes(msg.captureStatus)
+      const captureStatus = ['complete', 'partial', 'failed', 'length-limit'].includes(msg.captureStatus)
         ? msg.captureStatus : 'unknown';
       pushToForge({
         action: 'RECEIVE_RESPONSE',
@@ -378,6 +378,49 @@ function registerTransport({ forgeContents, providers }) {
         if (!agent) return [{ action: 'CANCEL_RESULT', ok: false, error: 'No AI tab is selected.' }];
         const res = await askView(agent, { action: 'CANCEL_CAPTURE' });
         return [{ action: 'CANCEL_RESULT', ok: !!(res && res.ok), error: res && res.error }];
+      }
+
+      // Length-limit recovery: reloads the selected agent's page in-place.
+      // Forge calls this after a 'length-limit' capture before sending the
+      // resume prompt. Resolves once the new page reports did-finish-load
+      // (or the 20 s safety timeout).
+      case 'RELOAD_AGENT': {
+        const agent = agents.get(selectedAgentId);
+        if (!agent) {
+          return [{ action: 'RELOAD_RESULT', ok: false, error: 'No AI tab is selected.' }];
+        }
+        if (!agent.view || agent.view.isDestroyed()) {
+          return [{ action: 'RELOAD_RESULT', ok: false, error: 'That AI tab is not open.' }];
+        }
+        const wc = agent.view;
+        const url = agent.url;
+        try {
+          await new Promise((resolve, reject) => {
+            const timer = setTimeout(
+              () => reject(new Error('Reload timed out after 20s.')),
+              20000
+            );
+            const done = () => { clearTimeout(timer); resolve(); };
+            const fail = (_e, _code, desc) => { clearTimeout(timer); reject(new Error(desc || 'Reload failed.')); };
+            wc.once('did-finish-load', done);
+            wc.once('did-fail-load', fail);
+            try { wc.loadURL(url); } catch (e) { clearTimeout(timer); reject(e); }
+          });
+          return [{ action: 'RELOAD_RESULT', ok: true, tabId: selectedAgentId }];
+        } catch (e) {
+          return [{ action: 'RELOAD_RESULT', ok: false, error: e.message }];
+        }
+      }
+
+      // Length-limit recovery: ask the AI page to click its own "New chat" button.
+      case 'NEW_CHAT': {
+        const agent = agents.get(selectedAgentId);
+        if (!agent) return [{ action: 'NEW_CHAT_RESULT', ok: false, error: 'No AI tab is selected.' }];
+        const res = await askView(agent, { action: 'NEW_CHAT' });
+        return [{
+          action: 'NEW_CHAT_RESULT', ok: !!(res && res.ok), error: res && res.error,
+          tabId: selectedAgentId
+        }];
       }
 
       case 'DOCK_ENSURE':

@@ -44,7 +44,12 @@
 
   // ---------- timing ----------
   const POLL_MS = 400;          // evaluation tick
-  const FAST_SETTLE_MS = 3000;  // LLMs pause for 2-3s before code blocks; 800ms causes premature truncation
+  // One settle window (SETTLE_MS): LLMs pause 2-3s before code blocks; shorter windows truncated replies.
+  // Length-limit recovery packs "partial answer + LL_SEP + thinking tail" into one text.
+  // LL_SEP must be identical to LL_SEP in forge/js/main.js.
+  const LL_SEP = '\n\n@@PROMETHEUS_THINKING@@\n\n';
+  const LL_PARTIAL_MAX = 8000;   // chars of the partial answer kept
+  const LL_THINK_MAX = 15000;    // chars of the thinking tail kept
   const SETTLE_MS = 3000;       // stability needed when relying on signals alone
   const MIN_TURN_MS = 1500;     // never complete faster than this after send
   const AWAIT_FIRST_MS = 60000; // give up waiting for the first token
@@ -65,7 +70,8 @@
     SETTLING: 'settling',
     NEEDS_INPUT: 'needs_input',
     COMPLETE: 'complete',
-    FAILED: 'failed'
+    FAILED: 'failed',
+    LENGTH_LIMIT: 'length_limit'
   };
 
   // phase -> Forge-facing session state
@@ -77,7 +83,8 @@
     settling: 'busy',
     needs_input: 'needs_input',
     complete: 'ready',
-    failed: 'unavailable'
+    failed: 'unavailable',
+    length_limit: 'unavailable'
   };
 
   const session = { phase: Phase.IDLE, reason: '' };
@@ -139,6 +146,95 @@
     return null;
   }
 
+  // DeepSeek splits very long responses and shows a "Continue" button when
+  // it pauses. The adapter lists candidate selectors; we filter each match by
+  // its visible text so we never click some other neutral-outlined button
+  // that happens to share a class. Returns the clickable element, or null.
+  function findContinueButton() {
+    const list = (S.continueButton || []);
+    for (const sel of list) {
+      for (const el of D.queryAll(sel)) {
+        const text = (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        if (text === 'continue' && D.isVisible(el)) return el;
+      }
+    }
+    return null;
+  }
+
+  // Evidence for "why did the click not work": what is really under the button?
+  function continueDiag(btn) {
+    const r = btn.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return {
+      cls: (typeof btn.className === 'string' ? btn.className : '').slice(0, 120),
+      rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)],
+      hitIsButton: !!hit && (hit === btn || btn.contains(hit)),
+      hitTag: hit ? hit.tagName + '.' + String(hit.className).slice(0, 60) : null,
+      visibility: document.visibilityState,
+      hasFocus: document.hasFocus()
+    };
+  }
+
+  // Provider-agnostic: only runs if the adapter defines BOTH lengthLimitText
+  // (a regex) and selectors.lengthLimitToast (where the notice may appear).
+  // Only SHORT elements are tested, so the AI's own text (or our prompts that
+  // talk about length limits) can never trigger it.
+  function findLengthLimitNotice() {
+    const re = adapter.lengthLimitText;
+    if (!re || !S.lengthLimitToast || !S.lengthLimitToast.length) return null;
+    for (const sel of S.lengthLimitToast) {
+      for (const el of D.queryAll(sel)) {
+        const t = (el.textContent || '').trim();
+        if (t && t.length < 300 && re.test(t) && D.isVisible(el)) return t;
+      }
+    }
+    return null;
+  }
+
+    // Provider-agnostic: runs only if the adapter lists selectors.newChatButton.
+  // If adapter.newChatIconPath is set, the button must contain an SVG path
+  // that starts with it (icon-only buttons have no text to match).
+  function findNewChatButton() {
+    const sels = S.newChatButton;
+    if (!sels || !sels.length) return null;
+    const sig = adapter.newChatIconPath || '';
+    for (const sel of sels) {
+      for (const el of D.queryAll(sel)) {
+        if (sig) {
+          const path = el.querySelector('svg path');
+          if (!path || !(path.getAttribute('d') || '').startsWith(sig)) continue;
+        }
+        if (D.isVisible(el)) return el;
+      }
+    }
+    return null;
+  }
+
+  // Click "New chat" and wait until the page shows an empty conversation.
+  async function startNewChat() {
+    if (pending) return { ok: false, error: 'A capture is in progress on this tab.' };
+    const btn = findNewChatButton();
+    if (!btn) {
+      return { ok: false, error: 'New chat button not found (is the sidebar collapsed?).' };
+    }
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const isFresh = () => !!findComposer() && assistantRoots().length === 0;
+
+    log('Clicking New chat', { cls: (typeof btn.className === 'string' ? btn.className : '').slice(0, 100) });
+    try { (D.realClick || ((e) => e.click()))(btn); } catch (e) { warn('New chat click failed:', e); }
+    for (let i = 0; i < 10; i++) {          // ~3 s
+      await wait(300);
+      if (isFresh()) { await wait(800); return { ok: true }; }
+    }
+    // The pointer sequence was ignored: try a plain click once.
+    try { btn.click(); } catch (e) { warn('New chat plain click failed:', e); }
+    for (let i = 0; i < 20; i++) {          // ~6 s
+      await wait(300);
+      if (isFresh()) { await wait(800); return { ok: true }; }
+    }
+    return { ok: false, error: 'Clicked New chat but the page still shows the old conversation.' };
+  }
+
   function assistantRoots() {
     return D.collectVisible(S.assistantRoot);
   }
@@ -150,8 +246,22 @@
   }
 
   function textOf(root) {
-    const c = contentOf(root);
-    return c ? (c.innerText || '') : '';
+    if (!root) return '';
+    const c = contentOf(root) || root;
+    // innerText respects CSS visibility. If the element (or an ancestor)
+    // is display:none at this instant, innerText returns ''. textContent
+    // still holds the raw text. Prefer innerText when it has content so
+    // we keep the "only visible text" behaviour, fall back otherwise.
+    const inner = c.innerText || '';
+    if (inner.trim()) return inner;
+    const raw = c.textContent || '';
+    if (raw.trim()) return raw;
+    if (c !== root) {
+      const rootInner = root.innerText || '';
+      if (rootInner.trim()) return rootInner;
+      return root.textContent || '';
+    }
+    return '';
   }
 
   function generationSignals() {
@@ -200,20 +310,28 @@
 
   // ---------- STRUCTURAL PROMISE ALGORITHM ----------
   // Shifts completion detection from "time-based guessing" to "contract verification".
-  function isStructurallyComplete(text) {
-    if (!text || !text.trim()) return false;
+    function isStructurallyComplete(text) {
+    if (!text || !text.trim()) {
+      console.log('[Prometheus Structural] FAILED: empty text');
+      return false;
+    }
 
-    // 1. Triple backticks must be balanced (no half-finished code blocks)
+    // 1. Triple backticks must be balanced
     const fences = (text.match(/```/g) || []).length;
-    if (fences % 2 !== 0) return false;
+    if (fences % 2 !== 0) {
+      console.log('[Prometheus Structural] FAILED: odd fences', { fences, textTail: text.slice(-150) });
+      return false;
+    }
 
-    // 2. Inline backticks must be balanced (e.g., `catsay` vs `catsay)
-    // Count inline backticks in PROSE only. Code inside fences legitimately contains
-    // lone backticks (regex literals, template strings).
+    // 2. Inline backticks must be balanced in prose
     const prose = text.replace(/```[\s\S]*?```/g, '');
-    if (((prose.match(/`/g) || []).length) % 2 !== 0) return false;
+    const proseBackticks = (prose.match(/`/g) || []).length;
+    if (proseBackticks % 2 !== 0) {
+      console.log('[Prometheus Structural] FAILED: odd inline backticks', { proseBackticks, proseTail: prose.slice(-150) });
+      return false;
+    }
 
-    // 3. Trailing Structural Headers (AI paused right after writing a header)
+    // 3. Trailing Structural Headers
     const lines = text.trim().split('\n');
     let lastLine = '';
     for (let i = lines.length - 1; i >= 0; i--) {
@@ -224,17 +342,13 @@
     const structuralHeaders = ['FILES:', 'COMMANDS:', 'FIND/REPLACE:', 'PATCHES:', 'MACHINE BLOCK:', 'VERIFICATION:'];
     for (const h of structuralHeaders) {
       if (lastLine.startsWith(h) || lastLine.endsWith(h) || lastLine === h) {
+        console.log('[Prometheus Structural] FAILED: last line is header', { lastLine, matched: h });
         return false;
       }
     }
 
-    // 4. THE GOLDEN RULE: The Prometheus Contract
-    // The prompt strictly requires a MACHINE BLOCK or VERIFICATION section at the end.
-    // If the text doesn't contain these, the AI is still generating the middle sections.
-    // This prevents the watcher from completing when the AI pauses between text paragraphs and code blocks.
+    // 4. THE GOLDEN RULE
     const upperText = text.toUpperCase();
-    // A bare ```json fence is not enough (a package.json file block would satisfy it).
-    // Accept the header, or a last fence that is json and carries a "status" key.
     const closeIdx = text.lastIndexOf('```');
     const openIdx = closeIdx > 0 ? text.lastIndexOf('```', closeIdx - 1) : -1;
     const lastBlock = openIdx >= 0 ? text.slice(openIdx, closeIdx + 3) : '';
@@ -242,8 +356,23 @@
     const hasMachineBlock = upperText.includes('MACHINE BLOCK:') || looksLikeMachineBlock;
     const hasVerification = upperText.includes('VERIFICATION:');
 
-    if (!hasMachineBlock && !hasVerification) return false;
+    if (!hasMachineBlock && !hasVerification) {
+      console.log('[Prometheus Structural] FAILED: no MACHINE BLOCK or VERIFICATION', { 
+        hasMachineBlock, 
+        hasVerification,
+        lastBlockPreview: lastBlock.slice(0, 100),
+        upperTextTail: upperText.slice(-200)
+      });
+      return false;
+    }
 
+    console.log('[Prometheus Structural] PASSED', { 
+      fences, 
+      proseBackticks, 
+      lastLine, 
+      hasMachineBlock, 
+      hasVerification 
+    });
     return true;
   }
   // --------------------------------------------------
@@ -270,26 +399,61 @@
     }, POLL_MS);
   }
 
+    // Called when the length-limit toast is detected. Returns the last
+    // ~2500 characters of the current thinking panel (trimmed to a line
+    // boundary so we don't start mid-sentence). Empty string if the thinking
+    // panel cannot be found.
+    function scrapeThinkingTail() {
+      if (!S.thinkingContent) return '';
+      for (const sel of S.thinkingContent) {
+        const els = D.queryAll(sel);
+        if (!els.length) continue;
+        // Take the LAST matching element — the most recent turn.
+        const last = els[els.length - 1];
+        const raw = (last.textContent || '')
+          .replace(/[ \t]+\n/g, '\n')
+          .replace(/\n{3,}/g, '\n\n')
+          .trim();
+        if (!raw) continue;
+        const MAX = LL_THINK_MAX;
+        if (raw.length <= MAX) return raw;
+        const tail = raw.slice(-MAX);
+        const firstBreak = tail.indexOf('\n');
+        return firstBreak >= 0 ? tail.slice(firstBreak + 1) : tail;
+      }
+      return '';
+    }
+
     function tick() {
     if (!pending) { stopWatcher(); return; }
+
+    // Length-limit detection. DeepSeek shows a "Length limit reached" toast
+    // when the response exceeds the context window. We capture the thinking
+    // tail for Forge to include in the reload prompt, then stop cleanly.
+    const limitNotice = findLengthLimitNotice();
+    if (limitNotice) {
+      const tail = scrapeThinkingTail();
+      log('Length limit notice: "' + limitNotice.slice(0, 120) + '". Capturing thinking tail (' + tail.length + ' chars).');
+      return finish('length-limit', 'Chat length limit reached.', tail, 'length-limit');
+    }
 
     const roots = assistantRoots();
     const root = roots.length ? roots[roots.length - 1] : null;
 
-    // --- QWEN ERROR AUTO-RETRY ---
+    // --- ERROR AUTO-RETRY (adapter-driven: errorCard + retryButton) ---
     if (root) {
       const errorHit = D.firstVisible(S.errorCard, root);
       if (errorHit && errorHit.el) {
         const retryHit = D.firstVisible(S.retryButton, errorHit.el);
         if (retryHit && !D.isDisabled(retryHit.el)) {
-          log('Detected Qwen connection error. Auto-clicking Regenerate...');
+          log('Detected provider error card. Auto-clicking retry...');
           retryHit.el.click();
           // Reset baseline so we wait for the NEW response
           pending.baselineText = '';
           pending.startedAt = Date.now();
           lastText = '';
           lastChange = Date.now();
-          setPhase(Phase.AWAITING, 'Auto-retrying after Qwen error...');
+          setPhase(Phase.AWAITING, 'Auto-retrying after provider error...');
           return;
         }
       }
@@ -327,10 +491,60 @@
 
     // --- text still arriving ---
     if (text !== lastText) {
+      const grew = text.length > (lastText || '').length;
       lastText = text;
       lastChange = Date.now();
       setPhase(Phase.STREAMING, 'Receiving response');
+      // If we had clicked Continue and the click worked, text just grew.
+      // Clear the latch so a future Continue button (next chunk boundary)
+      // is clickable again.
+      if (pending.awaitingContinue && grew) {
+        pending.awaitingContinue = false;
+        pending.continueClicks = 0; // the last click worked; the cap counts failures in a row
+      }
       return;
+    }
+
+    // --- Chunked response (DeepSeek): auto-click the Continue button ---
+    // Adapters without a continueButton selector skip this entirely.
+    if (S.continueButton && S.continueButton.length) {
+      const MAX_FAILED_CLICKS = 5;   // clicks in a row with no new text
+      const RETRY_AFTER_MS = 3000;
+      const contBtn = findContinueButton();
+
+      if (contBtn) {
+        const clicks = pending.continueClicks || 0;
+        const sinceClick = Date.now() - (pending.lastContinueClickAt || 0);
+
+        if (clicks >= MAX_FAILED_CLICKS) {
+          return finish('partial',
+            'The Continue button did not respond after ' + clicks + ' clicks.',
+            text, 'continue-stuck');
+        }
+        if (!pending.awaitingContinue || sinceClick > RETRY_AFTER_MS) {
+          log('Clicking Continue (#' + (clicks + 1) + ')', continueDiag(contBtn));
+          try { D.realClick(contBtn); } catch (e) { warn('Continue click failed:', e); }
+          pending.awaitingContinue = true;
+          pending.lastContinueClickAt = Date.now();
+          pending.continueClicks = clicks + 1;
+          lastChange = Date.now();
+          setPhase(Phase.STREAMING, 'Continue clicked (#' + (clicks + 1) + ')');
+          return;
+        }
+        setPhase(Phase.SETTLING, 'Continue pending...');
+        return;
+      }
+
+      if (pending.awaitingContinue) {
+        // Button gone after our click: it was accepted. Text growth (above)
+        // clears the latch. If nothing grows within 15s, let normal
+        // completion logic decide instead of waiting forever.
+        if (Date.now() - (pending.lastContinueClickAt || 0) < 15000) {
+          setPhase(Phase.SETTLING, 'Continue accepted, awaiting more text...');
+          return;
+        }
+        pending.awaitingContinue = false;
+      }
     }
 
     const stableFor = Date.now() - lastChange;
@@ -340,14 +554,10 @@
 
     const structurallyComplete = isStructurallyComplete(text);
 
-    // Strong path: completion marker present, nothing generating, text settled, structurally sound.
-    if (marker && !sig.any && haveNewContent && pastMinimum && stableFor >= FAST_SETTLE_MS && structurallyComplete) {
-      return finish('complete', '', text, 'marker:' + marker);
-    }
-
-    // Weak path: no completion marker available, so require a longer quiet window + structural soundness.
+    // Complete: nothing generating, text settled, structurally sound.
+    // A completion marker only changes what is logged.
     if (!sig.any && haveNewContent && pastMinimum && stableFor >= SETTLE_MS && structurallyComplete) {
-      return finish('complete', '', text, 'stability:' + stableFor + 'ms');
+      return finish('complete', '', text, marker ? 'marker:' + marker : 'stability:' + stableFor + 'ms');
     }
 
     // If structurally incomplete, DO NOT complete. Keep waiting — but let the
@@ -364,10 +574,31 @@
           elapsedSec: Math.round(elapsed / 1000),
           maxWaitSec: MAX_WAIT_MS / 1000,
           stableSec: Math.round(stableFor / 1000),
+          roots: roots.length,
+          baselineRoots: pending.baselineRoots,
           textLen: text.length,
           signals: sig.any ? sig.reason : 'none',
-          tail: text.slice(-120)
+          tail: text.slice(-200)
         }));
+
+        // Stuck in SETTLING with NO text: dump the full probe so we can see
+        // exactly which selector matched (or didn't). This is the evidence
+        // we need to update the adapter when Qwen's DOM drifts.
+        if (!text && elapsed > 20000 && !pending.probeDumped) {
+          pending.probeDumped = true;
+          try { log('PROBE_DOM auto:', buildProbe()); }
+          catch (e) { warn('buildProbe failed:', e); }
+        }
+      }
+            // If a new assistant message appeared but no text could be extracted
+      // after a full minute, the selectors are almost certainly wrong for
+      // this layout. Fail fast instead of sitting for the 15-minute cap.
+      if (!text && !sig.any && elapsed > 60000) {
+        return finish('failed',
+          'A new assistant message appeared but no text could be extracted ' +
+          'after ' + Math.round(elapsed / 1000) + 's. Use "Paste AI answer" ' +
+          'manually to continue.',
+          '', 'extract-empty');
       }
       if (elapsed > MAX_WAIT_MS && !sig.any) {
         return finish('partial',
@@ -397,7 +628,12 @@
 
     let text = '';
 
-    if (root) {
+    if (captureStatus === 'length-limit') {
+      // rawText is the THINKING tail. Keep it apart from the partial answer
+      // (the old code overwrote it with the answer, so the tail was lost).
+      const partial = root ? (D.toMarkdown(contentOf(root), { selectors: S }) || '').trim() : '';
+      text = (partial ? partial.slice(-LL_PARTIAL_MAX) : '') + LL_SEP + String(rawText || '');
+    } else if (root) {
       // Extract via DOM walking (Monaco virtualization handled inside D.extractCodeBlock)
       const md = D.toMarkdown(contentOf(root), { selectors: S });
       if (md && md.trim()) {
@@ -410,7 +646,12 @@
       text = String(rawText || '').trim();
     }
 
-    const status = text ? captureStatus : 'failed';
+    // 'length-limit' is a first-class status: we want Forge to see it even
+    // if no text was scraped (in which case the reload proceeds without a
+    // thinking tail).
+    const status = captureStatus === 'length-limit'
+      ? 'length-limit'
+      : (text ? captureStatus : 'failed');
     const detail = text
       ? (reason || '')
       : [reason, 'No assistant text could be extracted.'].filter(Boolean).join(' ');
@@ -431,7 +672,12 @@
         const requestId = pending ? pending.requestId : null;
     pending = null;
 
-    setPhase(status === 'complete' ? Phase.COMPLETE : Phase.FAILED, detail);
+    setPhase(
+      status === 'complete' ? Phase.COMPLETE :
+      status === 'length-limit' ? Phase.LENGTH_LIMIT :
+      Phase.FAILED,
+      detail
+    );
 
     try {
       chrome.runtime.sendMessage({
@@ -536,7 +782,13 @@
           requestId: msg.requestId || null,
           baselineRoots: baselineRoots,
           baselineText: baselineText,
-          startedAt: Date.now()
+          startedAt: Date.now(),
+          // DeepSeek chunking state. Ignored by providers without a
+          // continueButton selector, but declared explicitly here so the
+          // shape of `pending` is documented in one place.
+          awaitingContinue: false,
+          lastContinueClickAt: 0,
+          continueClicks: 0
         };
         setPhase(Phase.AWAITING, 'Waiting for first token');
         startWatcher();
@@ -662,6 +914,11 @@
       startIdlePolling();
       sendResponse({ ok: true });
       return;
+    }
+
+    if (msg.action === 'NEW_CHAT') {
+      startNewChat().then(sendResponse, (e) => sendResponse({ ok: false, error: e.message }));
+      return true; // async
     }
 
     if (msg.action === 'GET_PHASE') {

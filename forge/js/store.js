@@ -9,6 +9,7 @@ export const workspaceStore = map({
     gotchas: '',
     manifest: '',
     philosophy: '',
+    projectPath: '',
     task: '',
     constraints: '',
     currentCode: '',
@@ -62,9 +63,7 @@ const IDB_PREFIX = 'prometheus-idb-';
 export async function saveLargeFieldsToIDB(projectName, state) {
     try {
         for (const field of LARGE_FIELDS) {
-            if (state[field] && state[field].length > 1000) {
-                await idbSet(`${IDB_PREFIX}${projectName}-${field}`, state[field]);
-            }
+            await idbSet(`${IDB_PREFIX}${projectName}-${field}`, state[field] || '');
         }
     } catch (e) {
         console.warn('IDB save failed:', e);
@@ -75,8 +74,9 @@ export async function loadLargeFieldsFromIDB(projectName, state) {
     try {
         for (const field of LARGE_FIELDS) {
             const idbVal = await idbGet(`${IDB_PREFIX}${projectName}-${field}`);
-            // Only overwrite if IDB has a longer/newer version than localStorage
-            if (idbVal && idbVal.length > (state[field] || '').length) {
+            // IDB is authoritative once it has a value (even an empty one).
+            // Before the first save it is undefined, so legacy data is kept.
+            if (typeof idbVal === 'string') {
                 state[field] = idbVal;
             }
         }

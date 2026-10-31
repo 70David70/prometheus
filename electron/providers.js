@@ -12,5 +12,5 @@ module.exports = [
   { id: 'qwen', label: 'Qwen', url: 'https://chat.qwen.ai/',
     capabilities: { projects: true } },
   { id: 'deepseek', label: 'DeepSeek', url: 'https://chat.deepseek.com/',
-    note: 'no adapter yet', capabilities: { projects: false } }
+  capabilities: { projects: false } }
 ];

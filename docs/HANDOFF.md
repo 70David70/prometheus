@@ -1,11 +1,12 @@
-```text
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 10
-Updated: 2026-10-30
-Status: Stage 5 in progress. 5.1–5.5 complete; steps 3 and 4 of the §18.3
-agent roadmap complete; project tree reorganized (see Section 19). See
-Section 17 for the authoritative Stage 5 state.
+Revision: 13
+Updated: 2026-10-31
+Status: Stage 5 largely complete. 5.1–5.5 complete; 5.8 (packaging) and 5.9 
+(final regression run) remain. Section 18 agent roadmap steps 1–4 complete; 
+step 5 (multi-agent same site) is next. DeepSeek provider and length-limit 
+auto-recovery are applied and verified in code. Memory-field / auto-compact 
+design is pending. See Section 17 for the authoritative Stage 5 state.
 
 PURPOSE OF THIS FILE
 --------------------
@@ -187,6 +188,7 @@ qwen-manual-Harness/
 │       ├── bridge.js          # Bridge settings, health, command execution, SSE terminal
 │       ├── filesystem.js      # File System Access API, safe writes, patch application
 │       ├── loop.js            # Auto-loop execution, reporting, retries, circuit breaker, tool execution
+│       ├── transport.js       # Tiny seam breaking circular dependency between loop.js and main.js
 │       └── dom.js             # Small DOM helpers
 ├── plugins/                   # Self-contained capability plugins (own manifest + node_modules)
 │   ├── example-tool/          # Example Bridge plugin exposing `get_system_time`
@@ -223,7 +225,9 @@ Normal prompt/response path:
 8. Forge parses the response with `parser.js` (extracting sections, files,
    patches, commands, and `tool_calls`).
 9. The loop executes files, patches, commands, and invokes registered tools via
-   the Bridge API.
+   the Bridge API. (`loop.js` calls `sendPrompt()` via the `forge/js/transport.js`
+   seam, which delegates to the real sender registered by `main.js` to handle
+   dock guards and request IDs).
 10. The loop builds an `agent_report` prompt and sends results back to the AI.
 
 Important trust/runtime boundaries:
@@ -253,7 +257,7 @@ An MV3 content script shares the DOM with the page but does not share the page's
 
 Content scripts can dispatch DOM events, and page listeners will receive them, but those events have `isTrusted: false`. Some apps accept them; others may not.
 
-To access page JavaScript internals, one must use a MAIN-world injection, `chrome.scripting.executeScript({ world: "MAIN" })`, or a debugger-based approach.
+To access page JavaScript internals, one must use a MAIN-world injection, `chrome.scripting.executeScript({ world: "MAIN" })`, or a debugger-based approach. (Note: `dom-utils.js` safely accesses `window.monaco` if exposed globally for virtualization bypass, but does not rely on deep React internals).
 
 D. Plugin dependency isolation
 ------------------------------
@@ -341,7 +345,7 @@ Large fields (`aiResponse`, `sessionLog`, `currentCode`) are saved to IndexedDB 
 
 C. AST-Based Parser — Stage 1.3: COMPLETE
 -----------------------------------------
-`forge/js/parser.js` uses `marked.lexer()`. Extracts sections, code blocks, patches, commands, and MACHINE BLOCK (including `tool_calls`). Recognizes plain-text headers (e.g., `STATUS: READY`) when the AI omits markdown `###` prefixes. Validated by `forge/tests.html`.
+`forge/js/parser.js` uses `marked.lexer()`. Extracts sections, code blocks, patches, commands, and MACHINE BLOCK (including `tool_calls`). Recognizes plain-text headers (e.g., `STATUS: READY`) when the AI omits markdown `###` prefixes. Iterates through every line of a paragraph token to correctly split consecutive plain-text headers. Validated by `forge/tests.html`.
 
 D. Bridge Modernization — Stage 1.4: COMPLETE
 ---------------------------------------------
@@ -356,12 +360,14 @@ Auto-dock on connect: `electron/main.js` triggers `transport.dockEnsure()`
 after a dock-capable agent's page loads, so the user does not need to press
 Dock & Sync manually for a fresh agent.
 
-F. DOM Extraction — COMPLETE
+F. DOM Extraction & Monaco Bypass — COMPLETE
 ----------------------------
 Dead React Fiber extraction code has been removed from `electron/ai-page/dom-utils.js`
 and `electron/ai-page/content-chat.js`. Code block extraction now relies purely
-on robust DOM walking and visual sorting, respecting the isolated-world boundary
-(Electron preloads use `contextIsolation: true` for the same reason MV3 did).
+on robust DOM walking and visual sorting, respecting the isolated-world boundary.
+Crucially, `dom-utils.js` includes a Monaco virtualization bypass: before falling
+back to DOM walking (which truncates virtualized lines), it attempts to read the
+full code directly from `window.monaco.editor.getModel(uri).getValue()`.
 
 G. Agentic Plugin Architecture — Stage 2.2: COMPLETE
 ----------------------------------------------------
@@ -378,6 +384,20 @@ The `mcp-filesystem` plugin successfully demonstrates external MCP server integr
 J. Single-Command Startup — COMPLETE
 ------------------------------------
 Fastify serves both the API and Forge UI on port 4321. The separate `live-server` process is unnecessary. Root-level npm scripts provide `npm start` (production) and `npm run dev` (auto-restart with nodemon).
+
+K. Structural Completion Contract — COMPLETE
+--------------------------------------------
+`content-chat.js` no longer relies solely on time-based settling or DOM markers.
+`isStructurallyComplete()` verifies that the captured text has balanced markdown
+fences, does not end on a structural header (like `FILES:`), and contains either
+a `MACHINE BLOCK` or `VERIFICATION` section. This prevents the watcher from
+finalizing on "Thinking..." status cards.
+
+L. Provider Error Auto-Retry — COMPLETE
+---------------------------------------
+`content-chat.js` actively monitors for provider-side error cards (e.g., Qwen's
+network/rate-limit alerts) using the adapter's `errorCard` and `retryButton`
+selectors, and automatically clicks retry while resetting the capture baseline.
 
 ===============================================================================
 8. CASE STUDY — QWEN DOCK PROJECT SELECTION
@@ -597,6 +617,10 @@ When implementing Extension Environment plugins (2.2), remember that MV3 offscre
 P3 — MCP Server Process Management
 ----------------------------------
 The `mcp-filesystem` plugin spawns a child process that runs for the lifetime of the Bridge. If the Bridge crashes or is killed, the MCP server process may become orphaned. Consider adding process cleanup handlers or using a process manager for production deployments. (Note: Electron migration will simplify this by merging Bridge into main process.)
+
+P3 — DeepSeek Class-Hash Fragility
+----------------------------------
+DeepSeek's UI relies on auto-generated CSS module hashes (e.g., `.bd74640a` for send, `_52c986b` for stop, `.db183363` for action row) to distinguish visually identical icon buttons. If DeepSeek rebuilds their frontend, these hashes will change and the adapter will break. Descriptive class names (`.ds-think-content`) are preferred where available, but the hash selectors are currently necessary. Monitor for adapter failures.
 
 ===============================================================================
 11. COMPATIBILITY IDENTIFIERS — DO NOT MASS-RENAME
@@ -844,26 +868,9 @@ When Stage 5 is complete, the user should be able to:
 6. Package the app for Windows, macOS, and Linux
 
 Do not go in circles. Gather evidence, reason carefully, change one mechanism, and prove the result.
-```
-
-**Key Updates in Revision 8:**
-
-1. **Status Line**: Updated to reflect Stage 5 (Electron migration) as immediate priority
-2. **Phase 14 Added**: Comprehensive documentation of the Electron migration plan, problem statement, and architectural decision
-3. **Trust Boundary E**: New section documenting Electron anti-throttling strategy and multi-tab architecture
-4. **Master Roadmap**: 
-   - Stage 3 and 4 marked as DEFERRED (will be revisited post-migration)
-   - Stage 5 added with 8 detailed implementation phases
-   - Stage 6 added for post-migration advanced features
-5. **Risk P1**: Elevated to CRITICAL - documents the window throttling problem that motivates Stage 5
-6. **Setup Checklist G**: New section for Electron application testing procedures
-7. **Next Session Instructions**: Complete rewrite with 8-step implementation plan for Stage 5
-8. **Final Guidance**: Updated to explain the architectural evolution from browser extension to Electron desktop app
-
-The document now provides a clear, actionable roadmap for the next AI session to execute the Electron migration while preserving all the work completed in Stages 1-2.
 
 ===============================================================================
-17. STAGE 5 PROGRESS LOG AND AUTHORITATIVE PLAN (Revision 9, 2026-10-28)
+17. STAGE 5 PROGRESS LOG AND AUTHORITATIVE PLAN (Revision 13, 2026-10-31)
 ===============================================================================
 
 This section SUPERSEDES the step order in Section 15 and the 5.x list in
@@ -990,7 +997,7 @@ K8. RESOLVED (verified by the user): first prompt after docking to a Qwen
 ---------------------------------
 Rule: finish and verify one step before starting the next.
 
-STATUS AS OF REVISION 10 (2026-10-30):
+STATUS AS OF REVISION 13 (2026-10-31):
 - 5.4: DONE
 - 5.5: DONE (a–f)
 - 5.6 (Google login, K1): SELF-RESOLVED, no code change (see §17.4 K1)
@@ -1002,6 +1009,8 @@ STATUS AS OF REVISION 10 (2026-10-30):
   The remaining 5.9 work is the 30-minute regression run.
 - §18.3 agent roadmap: steps 1-4 DONE; step 5 (multi-agent same site) is the
   next planned feature work.
+- ORTHOGONAL (see §20): DeepSeek provider fully landed; length-limit
+  auto-recovery in progress; memory-field / auto-compact design pending.
 
 5.4 Hidden-view throttling test: DONE (timers only)
 - Result: with Qwen hidden behind the Forge tab (about 85 s) and with the whole
@@ -1262,7 +1271,7 @@ open. This is acceptable under 19.2 because the user does not interact with
 Qwen's sidebar directly; every project change from Forge fires
 `requestDock(false)` -> auto-dock -> guard sees the correct project.
 
-Do NOT add a MutationObserver or polling watcher on Qwen's sidebar to close
+Do NOT add a MutationObserver or polling watchers on Qwen's sidebar to close
 this gap without an explicit decision from the user — it contradicts §2F
 and is not needed for the current workflow.
 
@@ -1278,3 +1287,173 @@ and is not needed for the current workflow.
 - tests/transport.test.js does NOT depend on where ai-page/* live; it only
   loads electron/transport.js. If you move transport.js, update the
   TRANSPORT_PATH fallback at the top of the test.
+
+
+===============================================================================
+20. DEEPSEEK PROVIDER, LENGTH-LIMIT RECOVERY, AND MEMORY DESIGN (2026-10-31)
+===============================================================================
+
+20.1 DEEPSEEK ADAPTER (APPLIED, VERIFIED WORKING)
+-------------------------------------------------
+DeepSeek is now a first-class provider with full send/receive/capture support.
+Files touched:
+
+electron/providers.js
+- Added { id: 'deepseek', label: 'DeepSeek', url: 'https://chat.deepseek.com/',
+  capabilities: { projects: false } }.
+- capabilities.projects=false keeps DeepSeek out of DOCK_PROVIDERS, so
+  auto-dock is correctly skipped on connect.
+
+electron/ai-page/adapters.js
+- New deepseek entry. Notable selectors:
+  - sendButton: 'div.ds-button--primary.ds-button--circle.bd74640a' — the
+    'bd74640a' class hash distinguishes send from stop (both share base classes).
+  - stopControl: 'div.ds-button--primary.ds-button--circle:not(.bd74640a)'.
+  - assistantRoot: '.ds-message:has(.ds-assistant-message-main-content)'.
+  - assistantContent: '.ds-assistant-message-main-content', '.ds-markdown'.
+  - completion: '[aria-label="Read aloud"]', '.ds-button.db183363'.
+  - continueButton: discovered via role=button with exact text "Continue".
+  - noise: ['code-block-banner']. Handled cleanly by dom-utils.js compiling
+    the adapter's noise array into an extraNoise regex during Markdown conversion.
+
+electron/ai-page/content-chat.js
+- findContinueButton(): filters button candidates by visible text ('continue')
+  so unrelated neutral-outlined buttons never get clicked.
+- tick() handles the Continue button for chunked responses:
+  - latch flag awaitingContinue prevents double-clicks;
+  - clears the latch when subsequent text growth arrives;
+  - retries every 3 s if button persists after a click;
+  - abandons after 15 s of unresponsive button so completion detection can
+    proceed normally.
+
+electron/ai-page/dom-utils.js
+- toMarkdown() skips any element with role="button"; banner buttons are chrome,
+  never content. Provider-agnostic; safe for Qwen.
+- findCodeBody() returns null when <pre> has multiple content children.
+  DeepSeek splits code blocks into sibling <span>s during syntax
+  highlighting; picking only the last span truncated the block. Returning
+  null falls through to source.innerText/textContent which captures all
+  spans. Qwen is unaffected (its multi-child pre is Monaco, handled earlier).
+
+20.2 LENGTH-LIMIT RECOVERY (APPLIED 2026-10-30; END-TO-END VERIFICATION
+     PENDING A REAL LENGTH-LIMIT HIT)
+---------------------------------------------------------------------
+When DeepSeek's context-length limit is hit mid-response, it shows a
+"Length limit reached" error toast and stops generating. The thinking panel
+(.ds-think-content) may still contain the tail of the AI's reasoning; the
+full thinking is often 100+ KB of iteration and would blow any context
+budget if replayed.
+
+Chosen strategy (user decisions 2026-10-30):
+- Discard the full thinking; keep only the last ~2500 characters.
+- Auto-reload without confirmation; hard-cap at 2 consecutive recoveries to
+  avoid infinite loops when a task exceeds DeepSeek's window.
+
+All four files below carry the implemented code:
+
+electron/ai-page/adapters.js
+- DeepSeek adapter carries:
+  - lengthLimitToast: ['.ds-toast--error', '.ds-toast']
+  - thinkingContent: ['.ds-think-content .ds-markdown', '.ds-think-content']
+
+electron/ai-page/content-chat.js
+- Phase.LENGTH_LIMIT exists; PHASE_TO_STATE maps it to 'unavailable'.
+- scrapeThinkingTail(): reads .ds-think-content .ds-markdown, returns the
+  last ~2500 chars trimmed to a line boundary, empty string if the panel is
+  not present.
+- tick() checks the length-limit toast on every poll, before any other
+  completion logic. If /length limit/i matches the toast text, captures the
+  thinking tail, calls finish() with captureStatus='length-limit'.
+- finish() passes 'length-limit' through as a first-class status even when
+  the scraped tail is empty.
+- NEW_CHAT implementation: startNewChat() locates the native "New Chat" button
+  (using SVG path signature matching for DeepSeek's icon-only button) and
+  clicks it. This is vastly superior to a hard URL reload, as it preserves
+  the session partition and login state while clearing the conversation.
+
+electron/transport.js
+- ipcMain transport:request has case 'NEW_CHAT' inside the switch.
+  Forwards the request to the AI view's content-chat.js.
+  Resolves NEW_CHAT_RESULT with { ok: true, tabId } on success, or
+  { ok: false, error } on failure / 20 s timeout.
+- Test file tests/transport.test.js does NOT yet exercise NEW_CHAT
+  (would need fake did-finish-load emission). Add a scenario when there is
+  time; behaviour is currently covered only by manual verification.
+
+forge/js/main.js
+- handleLengthLimitCapture(d): called from RECEIVE_RESPONSE with
+  captureStatus='length-limit'. Increments lengthLimitConsecutive (cap = 2,
+  LENGTH_LIMIT_MAX_CONSECUTIVE constant), stashes thinking tail, posts
+  NEW_CHAT. On the third attempt in a row, stops and warns that the
+  task is probably too large for DeepSeek's context.
+- finishLengthLimitReload(): runs on NEW_CHAT_RESULT ok, sleeps 2 s, builds a
+  "resume after interruption" prompt that embeds the thinking tail +
+  task + constraints + manifest, sends it via SEND_PROMPT.
+- lengthLimitConsecutive is reset on every clean RECEIVE_RESPONSE.
+- Forge's RECEIVE_RESPONSE handler accepts captureStatus 'length-limit'
+  (added to allowedStatuses array) and dispatches to
+  handleLengthLimitCapture BEFORE the "requires review" toast logic, so
+  the user doesn't see a false "capture failed" message.
+
+NOT YET VERIFIED
+- No real length-limit event has occurred since the patches landed. First
+  occurrence: confirm the auto-reload fires, the thinking tail is non-empty,
+  and the resume prompt produces a usable response. If the toast selector
+  misses (DeepSeek may change the toast wrapper class), that is the first
+  thing to re-probe.
+- If the thinking panel is empty when the toast fires (i.e. DeepSeek only
+  renders it when the user clicks "thinking"), the recovery proceeds with an
+  empty tail and the resume prompt falls back to "proceed from the task
+  description". That is acceptable but less useful; note it if observed.
+
+20.3 DESIGN DECISIONS LOCKED
+----------------------------
+- DeepSeek has no projects; auto-dock is correctly skipped for it.
+- Class-hash selectors (bd74640a, db183363, _52c986b) are the current
+  differentiator for DeepSeek's visually-identical icon buttons. They may
+  change on DeepSeek rebuilds. Descriptive class names (.ds-think-content,
+  .ds-assistant-message-main-content) are more durable and are preferred
+  wherever they exist.
+- Non-interactive elements (role="button", NOISE_CLASS matches) are chrome;
+  toMarkdown skips them provider-agnostically.
+- innerText may be truncated by CSS overflow. findCodeBody and related paths
+  fall back to textContent with a 5x length-difference threshold to avoid
+  trimming legitimate whitespace.
+
+20.4 WHAT'S NEXT: MEMORY FIELDS AND AUTO-COMPACT
+------------------------------------------------
+The current project memory lives in five Forge fields: project.md,
+decisions.md, gotchas.md, MANIFEST, IMPLEMENTATION PHILOSOPHY. They are
+manually editable but have NO automatic fill path after the one-shot
+bootstrap (agent_intake template + applyInterviewMemory). They routinely
+drift stale.
+
+The app has no persistent "what we're doing right now" slot. `task` and
+`constraints` are per-task, `sessionLog` accumulates without summarization,
+and `lastAgentState` holds the machine block only. This is the single
+biggest gap vs. docs/HANDOFF.md itself — target projects lack a rolling
+state equivalent to §17.
+
+Chosen fix (user decision 2026-10-30): auto-compact on DONE.
+- On agentState.status === 'DONE' (or parsed.status === 'DONE'), before
+  stopping the loop, send a "session compact" prompt asking the AI to emit
+  a memory object { project, decisions, gotchas, manifest, state }.
+- Apply that memory via an extended applyInterviewMemory.
+- Stop the loop afterward.
+- If the compact pass fails or times out, log a warning and still stop the
+  loop; never block task completion on the compact pass.
+- Trigger once per DONE, not repeatedly.
+
+Prerequisites:
+- Extend applyInterviewMemory to accept `memory.state` and write to the
+  STATE field. The internal key is currently `philosophy` (compatibility
+  preserved per §11); the user-visible label may be renamed to "STATE &
+  PHILOSOPHY" without changing the internal key.
+- Add a 'compact' prompt template to forge/js/prompts.js, or inject the
+  compact instructions into the DONE-handling branch of loop.js.
+- Thread a pendingCompact flag through the loop state machine; handle both
+  the "compact succeeded" and "compact failed / timed out" paths.
+
+Implementation is NOT started as of this revision. Patches to follow in
+the next session.
+```

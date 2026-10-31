@@ -133,6 +133,37 @@ export function bridgeHeaders() {
     return { "Content-Type": "application/json", "X-Bridge-Token": bridgeSettings.token };
 }
 
+export function newJobId() {
+    return 'job_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+}
+
+// POST /run. Returns { res, data } so callers can inspect the HTTP status.
+export async function postRun(command, cwd, jobId) {
+    const res = await fetch(bridgeSettings.url + "/run", {
+        method: "POST",
+        headers: bridgeHeaders(),
+        body: JSON.stringify({ command: command, cwd: cwd, jobId: jobId })
+    });
+    const data = await res.json();
+    return { res, data };
+}
+
+export async function fetchTools() {
+    const res = await fetch(bridgeSettings.url + "/api/tools", { headers: bridgeHeaders() });
+    if (!res.ok) throw new Error("Tools request failed (HTTP " + res.status + ")");
+    const data = await res.json();
+    return data.tools || [];
+}
+
+export async function executeTool(name, args) {
+    const res = await fetch(bridgeSettings.url + "/api/tools/" + encodeURIComponent(name) + "/execute", {
+        method: "POST",
+        headers: bridgeHeaders(),
+        body: JSON.stringify(args || {})
+    });
+    return await res.json();
+}
+
 export async function checkBridgeConnection(quiet) {
     const el = $("bridgeStatus");
 
@@ -235,19 +266,14 @@ export async function executeCommand(command) {
     }
 
     const cwd = ($("projectPath").value || "").trim();
-    const jobId = 'job_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+    const jobId = newJobId();
 
     // Show the live terminal
     showTerminal(jobId, command);
     toast("Running: " + command);
 
     try {
-        const res = await fetch(bridgeSettings.url + "/run", {
-            method: "POST",
-            headers: bridgeHeaders(),
-            body: JSON.stringify({ command: command, cwd: cwd, jobId: jobId })
-        });
-        const data = await res.json();
+        const { res, data } = await postRun(command, cwd, jobId);
 
         if (res.status === 401) {
             alert("Bridge rejected the token.\n\nGet it with:\ncat ~/.config/qwen-cockpit/bridge-token");
@@ -337,7 +363,7 @@ export async function findProjectPath(dirNameGuess) {
         }
 
         if (matches.length === 1) {
-            $("projectPath").value = matches[0];
+            workspaceStore.setKey('projectPath', matches[0]);
             scheduleSave();
             toast("Project path set");
             return;
@@ -348,7 +374,7 @@ export async function findProjectPath(dirNameGuess) {
         const idx = parseInt(choice, 10) - 1;
 
         if (matches[idx]) {
-            $("projectPath").value = matches[idx];
+            workspaceStore.setKey('projectPath', matches[idx]);
             scheduleSave();
             toast("Project path set");
         }
@@ -486,8 +512,13 @@ export async function loadRequestedFiles(paths) {
         ].filter(Boolean).join("\n\n");
     }
 
-    $("currentCode").value = combinedCode;
-    autoGrow($("currentCode"));
+    // Write via the reactive store, not the DOM. buildPrompt() reads
+    // workspaceStore (via getCurrentState()), and only a setKey call reaches
+    // it — a direct $("currentCode").value write lands in the textarea but
+    // never reaches the next generated prompt. Same fix as loadProjectTree.
+    // bindElement's store->DOM listener updates the textarea and calls
+    // autoGrow automatically, so no explicit autoGrow here.
+    workspaceStore.setKey('currentCode', combinedCode);
 
     const status =
         failures.length === 0 && loadedPaths.length === requested.length
@@ -537,6 +568,33 @@ export async function loadRequestedFiles(paths) {
         requested: requested.length,
         failures
     };
+}
+
+// Remove the auto-loaded REQUESTED FILES block from CURRENT CODE/DATA.
+//
+// The block (delimited by PROMETHEUS REQUESTED FILES START/END) is a "response
+// to the AI's read_files question". Once the report containing it has been sent,
+// the file contents are in the AI's conversation history and re-including them
+// on subsequent prompts is redundant. User-pasted code outside the markers is
+// never touched.
+//
+// Returns true if a block was removed, false if there was nothing to clear.
+export function clearRequestedFilesBlock() {
+    const startMarker = "----- PROMETHEUS REQUESTED FILES START -----";
+    const endMarker = "----- PROMETHEUS REQUESTED FILES END -----";
+    const current = workspaceStore.get().currentCode || '';
+    const startIndex = current.indexOf(startMarker);
+    if (startIndex === -1) return false;
+    const endIndex = current.indexOf(endMarker, startIndex);
+    if (endIndex === -1) return false;
+
+    const before = current.slice(0, startIndex).trimEnd();
+    const after = current.slice(endIndex + endMarker.length).trimStart();
+    const cleaned = [before, after].filter(Boolean).join("\n\n");
+
+    workspaceStore.setKey('currentCode', cleaned);
+    scheduleSave();
+    return true;
 }
 
 export async function loadProjectTree(opts = {}) {
