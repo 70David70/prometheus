@@ -126,7 +126,9 @@ export function parseAgentResponse(text) {
     if (clean === "UNVERIFIED") return "ASSUMPTIONS";
     if (knownHeaders.includes(clean)) return clean;
     for (const h of knownHeaders) {
-      if (clean.startsWith(h)) return h;
+      if (!clean.startsWith(h)) continue;
+      const rest = clean.slice(h.length).trim();
+      if (!rest || /^[(\/\-\d]/.test(rest) || /^TO\s/.test(rest)) return h;
     }
     return null;
   }
@@ -176,7 +178,8 @@ export function parseAgentResponse(text) {
       }
 
       // Commands
-      if (lang === 'shell' || lang === 'bash' || lang === 'sh' || code.trim().startsWith('# COMMAND:')) {
+      const announcedAsFile = !!fileHint || /^\s*#\s*(?:FILE|PATH)\s*:/i.test(code);
+      if (!announcedAsFile && (lang === 'shell' || lang === 'bash' || lang === 'sh' || code.trim().startsWith('# COMMAND:'))) {
         // Shell advice in a narrative section ("VERIFICATION: run ./a.out") is not an
         // instruction to execute unless it carries the # COMMAND: marker.
         if (NON_ACTION_SECTIONS.has(currentSection) && !/^#\s*COMMAND:/im.test(code)) {

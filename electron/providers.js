@@ -1,16 +1,31 @@
 // electron/providers.js
-// The AI chat sites that can be connected from the tab bar's picker.
-// One entry per site. "id" must be unique and must not be "forge".
-// Each site keeps its own saved login, based on its id.
-// "note" is optional text shown next to the name in the picker.
-// "capabilities.projects" says whether this site has a project/dock system
-// that Prometheus can automate. It also drives two things in transport.js and
-// main.js: (1) which agents get the DOCK_* code paths, (2) which newly-connected
-// agents get auto-docked to the current Forge project. When you write DeepSeek's
-// adapter, flip its flag to true here AND add its selectors in extension/adapters.js.
-module.exports = [
-  { id: 'qwen', label: 'Qwen', url: 'https://chat.qwen.ai/',
-    capabilities: { projects: true } },
-  { id: 'deepseek', label: 'DeepSeek', url: 'https://chat.deepseek.com/',
-  capabilities: { projects: false } }
-];
+// Dynamically loads provider metadata from the root /providers/*/metadata.js folders.
+// This keeps main.js and transport.js completely decoupled from the physical file layout.
+const fs = require('fs');
+const path = require('path');
+
+const providersDir = path.join(__dirname, '..', 'providers');
+const providers = [];
+
+if (fs.existsSync(providersDir)) {
+  const dirs = fs.readdirSync(providersDir, { withFileTypes: true })
+    .filter(d => d.isDirectory())
+    .sort((a, b) => a.name.localeCompare(b.name));
+  
+  for (const dir of dirs) {
+    const metaPath = path.join(providersDir, dir.name, 'metadata.js');
+    if (fs.existsSync(metaPath)) {
+      try {
+        const meta = require(metaPath);
+        if (!meta || !meta.id || !meta.url) throw new Error('metadata needs id and url');
+        if (meta.id === 'forge') throw new Error('id "forge" is reserved');
+        if (providers.some(p => p.id === meta.id)) throw new Error('duplicate id ' + meta.id);
+        providers.push(meta);
+      } catch (e) {
+        console.warn(`[Providers] Failed to load metadata for ${dir.name}:`, e.message);
+      }
+    }
+  }
+}
+
+module.exports = providers;

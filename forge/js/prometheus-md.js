@@ -37,12 +37,13 @@ export function parsePrometheusMd(text) {
     let currentKey = null;
     let currentText = [];
     
-    const lines = text.split('\n');
+    const lines = text.split(/\r?\n/);
     for (const line of lines) {
         const headerMatch = line.match(/^##\s+(.+)$/);
-        if (headerMatch) {
+        const knownKey = headerMatch ? sections[headerMatch[1].trim()] : null;
+        if (knownKey) {
             if (currentKey) result[currentKey] = currentText.join('\n').trim();
-            currentKey = sections[headerMatch[1].trim()] || null;
+            currentKey = knownKey;
             currentText = [];
         } else if (currentKey) {
             currentText.push(line);

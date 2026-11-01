@@ -54,7 +54,8 @@ const DANGEROUS_PATTERNS = [
   { re: /\/boot\//i, why: 'boot partition' },
   { re: /\bkill(all)?\s+(-\w+\s+)*1\b/i, why: 'kill PID 1 (init)' },
   { re: /:\(\)\s*\{/, why: 'fork bomb' },
-  { re: /\b(curl|wget)\b[^|]*\|\s*(ba|z|da)?sh/i, why: 'piping remote script into a shell' }
+  { re: /\b(curl|wget)\b[^|]*\|\s*(ba|z|da)?sh/i, why: 'piping remote script into a shell' },
+  { re: /\bfind\b[^|]*\s-(exec|execdir|ok|okdir|delete)\b/i, why: 'find with -exec/-delete' }
 ];
 
 function checkDangerous(command) {
@@ -138,7 +139,7 @@ function validateCwd(requested) {
 }
 
 // ---------- folder search ----------
-function findDirs(targetName, opts) {
+async function findDirs(targetName, opts) {
   const root = (opts && opts.root) || os.homedir();
   const maxDepth = (opts && opts.maxDepth) || 6;
   const limit = (opts && opts.limit) || 10;
@@ -150,21 +151,21 @@ function findDirs(targetName, opts) {
   const results = [];
   const needle = targetName.toLowerCase();
 
-  function walk(dir, depth) {
+  async function walk(dir, depth) {
     if (results.length >= limit || Date.now() > deadline || depth > maxDepth) return;
     let entries;
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
+    try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) { return; }
     for (const e of entries) {
       if (results.length >= limit || Date.now() > deadline) return;
       if (!e.isDirectory()) continue;
       if (e.name.startsWith('.') || skip.has(e.name)) continue;
       const full = path.join(dir, e.name);
       if (e.name.toLowerCase() === needle) { results.push(full); continue; }
-      walk(full, depth + 1);
+      await walk(full, depth + 1);
     }
   }
 
-  walk(root, 0);
+  await walk(root, 0);
   return { matches: results, timedOut: Date.now() > deadline, searchedRoot: root };
 }
 
@@ -266,7 +267,7 @@ const app = Fastify({
 
 // CORS
 app.register(fastifyCors, {
-  origin: '*',
+  origin: [/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/],
   methods: ['GET', 'POST', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'X-Bridge-Token'],
 });
@@ -355,7 +356,7 @@ app.get('/plugin/*', async (request, reply) => {
   const absolutePath = path.join(PLUGINS_DIR, relativePath);
 
   // Defense in depth: ensure the resolved path is strictly inside the plugins directory
-  if (!absolutePath.startsWith(PLUGINS_DIR)) {
+  if (!absolutePath.startsWith(PLUGINS_DIR + path.sep) || relativePath.split('/').includes('node_modules')) {
     return reply.code(400).send({ error: 'Invalid plugin path' });
   }
 
@@ -367,29 +368,20 @@ app.get('/plugin/*', async (request, reply) => {
   return reply.code(404).send({ error: 'Plugin not found' });
 });
 
-// ---------- TOKEN AUTH HOOK (for protected routes) ----------
+// ---------- TOKEN AUTH HOOK (default-deny) ----------
 app.addHook('preHandler', async (request, reply) => {
   const url = request.url.split('?')[0];
 
-  // Open routes
-  const openPaths = ['/health', '/events', '/plugins'];
-  if (openPaths.includes(url)) return;
-  if (url.startsWith('/plugin/')) return;
   if (request.method === 'OPTIONS') return;
+  if (url === '/health' || url === '/events') return; // /events checks its own token
 
-  // Protected API GET routes
-  const protectedGets = ['/info', '/find', '/tree'];
-  const isProtectedGet = request.method === 'GET' && protectedGets.includes(url);
-
-  // All POST routes are protected API calls
-  const isProtectedPost = request.method === 'POST';
-
-  // If it's not a protected API route, it's a static file request (allow without token)
-  if (!isProtectedGet && !isProtectedPost) return;
+  // Public: Forge's static files and UI plugin sources (anything with a file extension).
+  // Everything else needs the token, including API routes and routes added by plugins.
+  if (request.method === 'GET' && (url === '/' || path.extname(url))) return;
 
   const provided = String(request.headers['x-bridge-token'] || '');
   if (provided !== TOKEN) {
-    reply.code(401).send({ error: 'Invalid or missing bridge token.' });
+    return reply.code(401).send({ error: 'Invalid or missing bridge token.' });
   }
 });
 
@@ -432,17 +424,40 @@ app.post('/run', async (request, reply) => {
 
   const jobId = payload.jobId || 'job_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
 
-  return new Promise((resolve) => {
+    return new Promise((resolve) => {
+    const isPosix = process.platform !== 'win32';
     let child;
     try {
-      child = spawn(v.command, { shell: true, cwd: c.cwd, timeout: 120000 });
+      // detached = own process group on POSIX, so the whole tree can be killed.
+      child = spawn(v.command, { shell: true, cwd: c.cwd, detached: isPosix });
     } catch (e) {
       resolve(reply.code(500).send({ error: 'Spawn failed: ' + e.message }));
       return;
     }
 
     let stdout = '', stderr = '';
+    let settled = false;
+    let timedOut = false;
     const MAX = 200000;
+
+    const killTree = () => {
+      try { if (isPosix) process.kill(-child.pid, 'SIGKILL'); else child.kill('SIGKILL'); }
+      catch (e) { try { child.kill('SIGKILL'); } catch (e2) { /* already gone */ } }
+    };
+    const timer = setTimeout(() => { timedOut = true; killTree(); }, 120000);
+
+    const finish = (code, signal) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      broadcast('command_complete', { jobId: jobId, code: code, command: v.command, cwd: c.cwd });
+      resolve(reply.send({
+        code: code, signal: signal || null, timedOut: timedOut,
+        stdout: stdout,
+        stderr: timedOut ? stderr + '\n[Prometheus: killed after 120s timeout]' : stderr,
+        cwd: c.cwd, command: v.command, jobId: jobId
+      }));
+    };
 
     child.stdout.on('data', function (d) {
       const chunk = d.toString();
@@ -457,14 +472,16 @@ app.post('/run', async (request, reply) => {
     });
 
     child.on('error', function (err) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       broadcast('command_complete', { jobId: jobId, code: -1, error: err.message });
       resolve(reply.code(500).send({ error: err.message, jobId: jobId }));
     });
 
-    child.on('close', function (code) {
-      broadcast('command_complete', { jobId: jobId, code: code, command: v.command, cwd: c.cwd });
-      resolve(reply.send({ code: code, stdout: stdout, stderr: stderr, cwd: c.cwd, command: v.command, jobId: jobId }));
-    });
+    // 'exit' = the shell is gone. If a grandchild still holds the pipes, do not wait forever.
+    child.on('exit', function (code, signal) { setTimeout(() => finish(code, signal), 1500); });
+    child.on('close', function (code, signal) { finish(code, signal); });
   });
 });
 
@@ -500,13 +517,6 @@ app.post('/api/tools/:name/execute', async (request, reply) => {
 
 // Fallback: serve index.html for unmatched GET routes (SPA behavior)
 app.setNotFoundHandler((request, reply) => {
-  if (request.method === 'GET') {
-    const indexPath = path.join(FORGE_DIR, 'index.html');
-    if (fs.existsSync(indexPath)) {
-      reply.type('text/html').send(fs.readFileSync(indexPath, 'utf8'));
-      return;
-    }
-  }
   reply.code(404).send({ error: 'Unknown endpoint' });
 });
 

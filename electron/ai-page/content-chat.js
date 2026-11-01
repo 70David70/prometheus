@@ -45,11 +45,8 @@
   // ---------- timing ----------
   const POLL_MS = 400;          // evaluation tick
   // One settle window (SETTLE_MS): LLMs pause 2-3s before code blocks; shorter windows truncated replies.
-  // Length-limit recovery packs "partial answer + LL_SEP + thinking tail" into one text.
-  // LL_SEP must be identical to LL_SEP in forge/js/main.js.
-  const LL_SEP = '\n\n@@PROMETHEUS_THINKING@@\n\n';
-  const LL_PARTIAL_MAX = 8000;   // chars of the partial answer kept
-  const LL_THINK_MAX = 15000;    // chars of the thinking tail kept
+  // Length-limit recovery constants are now defined in the provider's dom-hooks.js
+  // and attached to the adapter object (adapter.LL_SEP, adapter.LL_PARTIAL_MAX, etc.)
   const SETTLE_MS = 3000;       // stability needed when relying on signals alone
   const MIN_TURN_MS = 1500;     // never complete faster than this after send
   const AWAIT_FIRST_MS = 60000; // give up waiting for the first token
@@ -58,7 +55,7 @@
   // run took ~10 min and the 5-min timeout captured the mid-thinking status
   // card instead of the answer. Cancel capture aborts any in-flight wait.
   const MAX_WAIT_MS = 15 * 60 * 1000;
-  const HEARTBEAT_MS = 10000;   // re-report idle state so a restarted SW recovers
+  const HEARTBEAT_MS = 10000;   // re-report idle state so Forge never shows a stale session label
   const IDLE_POLL_MS = 2000;
 
   // ---------- phases ----------
@@ -146,95 +143,6 @@
     return null;
   }
 
-  // DeepSeek splits very long responses and shows a "Continue" button when
-  // it pauses. The adapter lists candidate selectors; we filter each match by
-  // its visible text so we never click some other neutral-outlined button
-  // that happens to share a class. Returns the clickable element, or null.
-  function findContinueButton() {
-    const list = (S.continueButton || []);
-    for (const sel of list) {
-      for (const el of D.queryAll(sel)) {
-        const text = (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
-        if (text === 'continue' && D.isVisible(el)) return el;
-      }
-    }
-    return null;
-  }
-
-  // Evidence for "why did the click not work": what is really under the button?
-  function continueDiag(btn) {
-    const r = btn.getBoundingClientRect();
-    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    return {
-      cls: (typeof btn.className === 'string' ? btn.className : '').slice(0, 120),
-      rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)],
-      hitIsButton: !!hit && (hit === btn || btn.contains(hit)),
-      hitTag: hit ? hit.tagName + '.' + String(hit.className).slice(0, 60) : null,
-      visibility: document.visibilityState,
-      hasFocus: document.hasFocus()
-    };
-  }
-
-  // Provider-agnostic: only runs if the adapter defines BOTH lengthLimitText
-  // (a regex) and selectors.lengthLimitToast (where the notice may appear).
-  // Only SHORT elements are tested, so the AI's own text (or our prompts that
-  // talk about length limits) can never trigger it.
-  function findLengthLimitNotice() {
-    const re = adapter.lengthLimitText;
-    if (!re || !S.lengthLimitToast || !S.lengthLimitToast.length) return null;
-    for (const sel of S.lengthLimitToast) {
-      for (const el of D.queryAll(sel)) {
-        const t = (el.textContent || '').trim();
-        if (t && t.length < 300 && re.test(t) && D.isVisible(el)) return t;
-      }
-    }
-    return null;
-  }
-
-    // Provider-agnostic: runs only if the adapter lists selectors.newChatButton.
-  // If adapter.newChatIconPath is set, the button must contain an SVG path
-  // that starts with it (icon-only buttons have no text to match).
-  function findNewChatButton() {
-    const sels = S.newChatButton;
-    if (!sels || !sels.length) return null;
-    const sig = adapter.newChatIconPath || '';
-    for (const sel of sels) {
-      for (const el of D.queryAll(sel)) {
-        if (sig) {
-          const path = el.querySelector('svg path');
-          if (!path || !(path.getAttribute('d') || '').startsWith(sig)) continue;
-        }
-        if (D.isVisible(el)) return el;
-      }
-    }
-    return null;
-  }
-
-  // Click "New chat" and wait until the page shows an empty conversation.
-  async function startNewChat() {
-    if (pending) return { ok: false, error: 'A capture is in progress on this tab.' };
-    const btn = findNewChatButton();
-    if (!btn) {
-      return { ok: false, error: 'New chat button not found (is the sidebar collapsed?).' };
-    }
-    const wait = (ms) => new Promise(r => setTimeout(r, ms));
-    const isFresh = () => !!findComposer() && assistantRoots().length === 0;
-
-    log('Clicking New chat', { cls: (typeof btn.className === 'string' ? btn.className : '').slice(0, 100) });
-    try { (D.realClick || ((e) => e.click()))(btn); } catch (e) { warn('New chat click failed:', e); }
-    for (let i = 0; i < 10; i++) {          // ~3 s
-      await wait(300);
-      if (isFresh()) { await wait(800); return { ok: true }; }
-    }
-    // The pointer sequence was ignored: try a plain click once.
-    try { btn.click(); } catch (e) { warn('New chat plain click failed:', e); }
-    for (let i = 0; i < 20; i++) {          // ~6 s
-      await wait(300);
-      if (isFresh()) { await wait(800); return { ok: true }; }
-    }
-    return { ok: false, error: 'Clicked New chat but the page still shows the old conversation.' };
-  }
-
   function assistantRoots() {
     return D.collectVisible(S.assistantRoot);
   }
@@ -248,10 +156,6 @@
   function textOf(root) {
     if (!root) return '';
     const c = contentOf(root) || root;
-    // innerText respects CSS visibility. If the element (or an ancestor)
-    // is display:none at this instant, innerText returns ''. textContent
-    // still holds the raw text. Prefer innerText when it has content so
-    // we keep the "only visible text" behaviour, fall back otherwise.
     const inner = c.innerText || '';
     if (inner.trim()) return inner;
     const raw = c.textContent || '';
@@ -276,9 +180,6 @@
       out.locked = true;
     }
 
-    // FIX: Only consider the send button missing/disabled as a generation signal
-    // if the composer actually has text in it. When the chat is empty, Qwen
-    // intentionally disables the send button, which is normal idle state.
     const composerEmpty = composer && (!composer.value || composer.value.trim().length === 0);
     if (!composerEmpty) {
       const sendHit = D.firstVisible(S.sendButton);
@@ -301,37 +202,29 @@
     return hit ? hit.selector : null;
   }
 
+  let lastCmpAt = 0, lastCmp = false;
   function comparisonActive() {
     if (D.anyVisible(S.comparison)) return true;
     const patterns = (TXT && TXT.comparison) || [];
+    if (!patterns.length) return false;
+    const now = Date.now();
+    if (now - lastCmpAt < 3000) return lastCmp;   // body.innerText is expensive
+    lastCmpAt = now;
     const body = document.body ? (document.body.innerText || '') : '';
-    return patterns.some(re => re.test(body));
+    lastCmp = patterns.some(re => re.test(body));
+    return lastCmp;
   }
 
-  // ---------- STRUCTURAL PROMISE ALGORITHM ----------
-  // Shifts completion detection from "time-based guessing" to "contract verification".
-    function isStructurallyComplete(text) {
-    if (!text || !text.trim()) {
-      console.log('[Prometheus Structural] FAILED: empty text');
-      return false;
-    }
+  function isStructurallyComplete(text) {
+    if (!text || !text.trim()) return false;
 
-    // 1. Triple backticks must be balanced
     const fences = (text.match(/```/g) || []).length;
-    if (fences % 2 !== 0) {
-      console.log('[Prometheus Structural] FAILED: odd fences', { fences, textTail: text.slice(-150) });
-      return false;
-    }
+    if (fences % 2 !== 0) return false;
 
-    // 2. Inline backticks must be balanced in prose
     const prose = text.replace(/```[\s\S]*?```/g, '');
     const proseBackticks = (prose.match(/`/g) || []).length;
-    if (proseBackticks % 2 !== 0) {
-      console.log('[Prometheus Structural] FAILED: odd inline backticks', { proseBackticks, proseTail: prose.slice(-150) });
-      return false;
-    }
+    if (proseBackticks % 2 !== 0) return false;
 
-    // 3. Trailing Structural Headers
     const lines = text.trim().split('\n');
     let lastLine = '';
     for (let i = lines.length - 1; i >= 0; i--) {
@@ -341,13 +234,9 @@
 
     const structuralHeaders = ['FILES:', 'COMMANDS:', 'FIND/REPLACE:', 'PATCHES:', 'MACHINE BLOCK:', 'VERIFICATION:'];
     for (const h of structuralHeaders) {
-      if (lastLine.startsWith(h) || lastLine.endsWith(h) || lastLine === h) {
-        console.log('[Prometheus Structural] FAILED: last line is header', { lastLine, matched: h });
-        return false;
-      }
+      if (lastLine.startsWith(h) || lastLine.endsWith(h) || lastLine === h) return false;
     }
 
-    // 4. THE GOLDEN RULE
     const upperText = text.toUpperCase();
     const closeIdx = text.lastIndexOf('```');
     const openIdx = closeIdx > 0 ? text.lastIndexOf('```', closeIdx - 1) : -1;
@@ -356,27 +245,9 @@
     const hasMachineBlock = upperText.includes('MACHINE BLOCK:') || looksLikeMachineBlock;
     const hasVerification = upperText.includes('VERIFICATION:');
 
-    if (!hasMachineBlock && !hasVerification) {
-      console.log('[Prometheus Structural] FAILED: no MACHINE BLOCK or VERIFICATION', { 
-        hasMachineBlock, 
-        hasVerification,
-        lastBlockPreview: lastBlock.slice(0, 100),
-        upperTextTail: upperText.slice(-200)
-      });
-      return false;
-    }
-
-    console.log('[Prometheus Structural] PASSED', { 
-      fences, 
-      proseBackticks, 
-      lastLine, 
-      hasMachineBlock, 
-      hasVerification 
-    });
+    if (!hasMachineBlock && !hasVerification) return false;
     return true;
   }
-  // --------------------------------------------------
-  // ---------- watcher lifecycle ----------
 
   function stopWatcher() {
     if (watcher) { clearInterval(watcher); watcher = null; }
@@ -389,7 +260,6 @@
     watcher = setInterval(() => {
       try { tick(); }
       catch (e) {
-        // Never let one exception leave a timer running forever.
         warn('Watcher error, stopping:', e);
         stopWatcher();
         pending = null;
@@ -399,42 +269,21 @@
     }, POLL_MS);
   }
 
-    // Called when the length-limit toast is detected. Returns the last
-    // ~2500 characters of the current thinking panel (trimmed to a line
-    // boundary so we don't start mid-sentence). Empty string if the thinking
-    // panel cannot be found.
-    function scrapeThinkingTail() {
-      if (!S.thinkingContent) return '';
-      for (const sel of S.thinkingContent) {
-        const els = D.queryAll(sel);
-        if (!els.length) continue;
-        // Take the LAST matching element — the most recent turn.
-        const last = els[els.length - 1];
-        const raw = (last.textContent || '')
-          .replace(/[ \t]+\n/g, '\n')
-          .replace(/\n{3,}/g, '\n\n')
-          .trim();
-        if (!raw) continue;
-        const MAX = LL_THINK_MAX;
-        if (raw.length <= MAX) return raw;
-        const tail = raw.slice(-MAX);
-        const firstBreak = tail.indexOf('\n');
-        return firstBreak >= 0 ? tail.slice(firstBreak + 1) : tail;
-      }
-      return '';
-    }
-
     function tick() {
     if (!pending) { stopWatcher(); return; }
 
-    // Length-limit detection. DeepSeek shows a "Length limit reached" toast
-    // when the response exceeds the context window. We capture the thinking
-    // tail for Forge to include in the reload prompt, then stop cleanly.
-    const limitNotice = findLengthLimitNotice();
-    if (limitNotice) {
-      const tail = scrapeThinkingTail();
-      log('Length limit notice: "' + limitNotice.slice(0, 120) + '". Capturing thinking tail (' + tail.length + ' chars).');
-      return finish('length-limit', 'Chat length limit reached.', tail, 'length-limit');
+    const ctx = {
+      D, S, TXT, adapter, pending, session,
+      findComposer, assistantRoots, textOf, contentOf,
+      log, warn, setPhase, finish, Phase,
+      updateLastChange: () => { lastChange = Date.now(); }
+    };
+
+    if (adapter.hooks && adapter.hooks.checkInterruptions) {
+      const interruption = adapter.hooks.checkInterruptions(ctx);
+      if (interruption) {
+        return finish(interruption.status, interruption.reason, interruption.data, interruption.how);
+      }
     }
 
     const roots = assistantRoots();
@@ -445,8 +294,15 @@
       const errorHit = D.firstVisible(S.errorCard, root);
       if (errorHit && errorHit.el) {
         const retryHit = D.firstVisible(S.retryButton, errorHit.el);
-        if (retryHit && !D.isDisabled(retryHit.el)) {
-          log('Detected provider error card. Auto-clicking retry...');
+        const MAX_ERROR_RETRIES = 3;
+        const sinceLastRetry = Date.now() - (pending.lastErrorRetryAt || 0);
+        if (retryHit && !D.isDisabled(retryHit.el) && sinceLastRetry > 5000) {
+          pending.errorRetries = (pending.errorRetries || 0) + 1;
+          if (pending.errorRetries > MAX_ERROR_RETRIES) {
+            return finish('failed', 'Provider error persisted after ' + MAX_ERROR_RETRIES + ' automatic retries.', '', 'error-retry-cap');
+          }
+          pending.lastErrorRetryAt = Date.now();
+          log('Detected provider error card. Auto-clicking retry (' + pending.errorRetries + '/' + MAX_ERROR_RETRIES + ')...');
           retryHit.el.click();
           // Reset baseline so we wait for the NEW response
           pending.baselineText = '';
@@ -505,46 +361,10 @@
       return;
     }
 
-    // --- Chunked response (DeepSeek): auto-click the Continue button ---
-    // Adapters without a continueButton selector skip this entirely.
-    if (S.continueButton && S.continueButton.length) {
-      const MAX_FAILED_CLICKS = 5;   // clicks in a row with no new text
-      const RETRY_AFTER_MS = 3000;
-      const contBtn = findContinueButton();
-
-      if (contBtn) {
-        const clicks = pending.continueClicks || 0;
-        const sinceClick = Date.now() - (pending.lastContinueClickAt || 0);
-
-        if (clicks >= MAX_FAILED_CLICKS) {
-          return finish('partial',
-            'The Continue button did not respond after ' + clicks + ' clicks.',
-            text, 'continue-stuck');
-        }
-        if (!pending.awaitingContinue || sinceClick > RETRY_AFTER_MS) {
-          log('Clicking Continue (#' + (clicks + 1) + ')', continueDiag(contBtn));
-          try { D.realClick(contBtn); } catch (e) { warn('Continue click failed:', e); }
-          pending.awaitingContinue = true;
-          pending.lastContinueClickAt = Date.now();
-          pending.continueClicks = clicks + 1;
-          lastChange = Date.now();
-          setPhase(Phase.STREAMING, 'Continue clicked (#' + (clicks + 1) + ')');
-          return;
-        }
-        setPhase(Phase.SETTLING, 'Continue pending...');
-        return;
-      }
-
-      if (pending.awaitingContinue) {
-        // Button gone after our click: it was accepted. Text growth (above)
-        // clears the latch. If nothing grows within 15s, let normal
-        // completion logic decide instead of waiting forever.
-        if (Date.now() - (pending.lastContinueClickAt || 0) < 15000) {
-          setPhase(Phase.SETTLING, 'Continue accepted, awaiting more text...');
-          return;
-        }
-        pending.awaitingContinue = false;
-      }
+    // --- Chunked response hook ---
+    if (adapter.hooks && adapter.hooks.handleChunking) {
+      ctx.currentText = text;
+      if (adapter.hooks.handleChunking(ctx)) return;
     }
 
     const stableFor = Date.now() - lastChange;
@@ -627,12 +447,15 @@
     const root = roots.length ? roots[roots.length - 1] : null;
 
     let text = '';
+    let limitExtra = null;
 
     if (captureStatus === 'length-limit') {
-      // rawText is the THINKING tail. Keep it apart from the partial answer
-      // (the old code overwrote it with the answer, so the tail was lost).
       const partial = root ? (D.toMarkdown(contentOf(root), { selectors: S }) || '').trim() : '';
-      text = (partial ? partial.slice(-LL_PARTIAL_MAX) : '') + LL_SEP + String(rawText || '');
+      const MAX = adapter.LL_PARTIAL_MAX || 8000;
+      limitExtra = {
+        partialAnswer: partial ? partial.slice(-MAX) : '',
+        thinkingTail: String(rawText || '')
+      };
     } else if (root) {
       // Extract via DOM walking (Monaco virtualization handled inside D.extractCodeBlock)
       const md = D.toMarkdown(contentOf(root), { selectors: S });
@@ -652,7 +475,7 @@
     const status = captureStatus === 'length-limit'
       ? 'length-limit'
       : (text ? captureStatus : 'failed');
-    const detail = text
+    const detail = (text || status === 'length-limit')
       ? (reason || '')
       : [reason, 'No assistant text could be extracted.'].filter(Boolean).join(' ');
 
@@ -687,7 +510,9 @@
         captureStatus: status,
         captureReason: detail,
         captureHow: how || '',
-        requestId: requestId
+        requestId: requestId,
+        partialAnswer: limitExtra ? limitExtra.partialAnswer : '',
+        thinkingTail: limitExtra ? limitExtra.thinkingTail : ''
       });
     } catch (e) { warn('Failed to relay response:', e); }
 
@@ -876,28 +701,12 @@
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg) return;
 
-    if (msg.action === 'WAKE_UP') {
-      // This message receipt itself wakes the tab from suspension.
-      // Force a re-evaluation of the DOM state.
-      if (pending) {
-        try { tick(); } catch (e) { }
-      }
-      sendResponse({ ok: true });
-      return;
-    }
 
     if (msg.action === 'INJECT_PROMPT') {
       injectPrompt(msg, sendResponse);
       return true; // async
     }
 
-    if (msg.action === 'PROBE_DOM') {
-      let rep;
-      try { rep = buildProbe(); }
-      catch (e) { sendResponse({ ok: false, error: e.message }); return; }
-      sendResponse({ ok: true, report: rep });
-      return;
-    }
 
         if (msg.action === 'CANCEL_CAPTURE') {
       stopWatcher();
@@ -917,14 +726,19 @@
     }
 
     if (msg.action === 'NEW_CHAT') {
-      startNewChat().then(sendResponse, (e) => sendResponse({ ok: false, error: e.message }));
+      if (adapter.hooks && adapter.hooks.startNewChat) {
+        const ctx = {
+          D, S, TXT, adapter, pending, session,
+          findComposer, assistantRoots, textOf, contentOf,
+          log, warn, setPhase, finish, Phase
+        };
+        adapter.hooks.startNewChat(ctx).then(sendResponse, (e) => sendResponse({ ok: false, error: e.message }));
+      } else {
+        sendResponse({ ok: false, error: 'New chat not supported by this provider.' });
+      }
       return true; // async
     }
 
-    if (msg.action === 'GET_PHASE') {
-      sendResponse({ ok: true, phase: session.phase, reason: session.reason });
-      return;
-    }
   });
 
     startIdlePolling();

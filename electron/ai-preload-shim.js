@@ -8,8 +8,6 @@ const __messageListeners = [];
 globalThis.chrome = {
   runtime: {
     id: 'prometheus-electron',
-    lastError: null,
-    getManifest: () => ({ version: '2.1-electron' }),
     sendMessage: (msg, callback) => {
       ipcRenderer.send('transport:from-view', msg);
       if (typeof callback === 'function') callback({ ok: true });

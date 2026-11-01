@@ -275,6 +275,27 @@
       assert(r.agentState && r.agentState.tool_calls[0].name === 'write_file', 'tool_calls');
     });
 
+    section('Parser — Header strictness');
+
+    await test('Prose like "PLAN B:" is not a section header', () => {
+      const r = parseAgentResponse('STATUS: READY\nSUMMARY: Fine.\nPLAN B: use the fallback.\nPLAN STEP: Do X.');
+      assert(r.summary.includes('PLAN B'), `summary="${r.summary}"`);
+      assert(r.plan === 'Do X.', `plan="${r.plan}"`);
+    });
+
+    await test('"FILES TO CREATE / EDIT" and "ASSUMPTIONS / UNVERIFIED" still work', () => {
+      const r = parseAgentResponse('ASSUMPTIONS / UNVERIFIED: gcc exists.\nFILES TO CREATE / EDIT: none');
+      assert(r.assumptions.includes('gcc'), `assumptions="${r.assumptions}"`);
+    });
+
+    section('PROMETHEUS.md — Nested headings');
+
+    await test('Keeps "## " lines that are part of a section body', () => {
+      const parsed = parsePrometheusMd(formatPrometheusMd({ project: 'Intro\n## Details\nmore', manifest: 'x' }));
+      assert(parsed.project.includes('## Details') && parsed.project.includes('more'), `project="${parsed.project}"`);
+      assert(parsed.manifest === 'x', `manifest="${parsed.manifest}"`);
+    });
+
     const total = passed + failed;
     summary.innerHTML = `<strong>Results: ${passed}/${total} passed, ${failed} failed</strong>`;
     summary.style.borderColor = failed > 0 ? '#f87171' : '#4ade80';

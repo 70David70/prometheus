@@ -2,6 +2,7 @@
 (() => {
   if (window.top !== window) return;   // run only in the main page, not in iframes
   if (globalThis.__cockpitDockManagerLoaded) return;
+  globalThis.__cockpitDockManagerLoaded = true;
 
   const D = globalThis.CockpitDOM;
   const adapter = (globalThis.CockpitAdapters || []).find(a => a.hostTest && a.hostTest.test(location.hostname));
@@ -132,7 +133,7 @@
     while (Date.now() - start < timeoutMs) {
       const item = findProjectItem(name);
       if (item) return item;
-      const count = document.querySelectorAll('.project-item').length;
+      const count = document.querySelectorAll(PROJ.item).length;
       if (count !== lastCount) { lastCount = count; stableSince = Date.now(); }
       else if (Date.now() - start > 6000 && Date.now() - stableSince > 4000) return null;
       await sleep(300);

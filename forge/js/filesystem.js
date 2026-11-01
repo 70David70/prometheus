@@ -8,6 +8,12 @@ import { $, toast, downloadText } from './dom.js';
 
 let projectDirHandle = null;
 
+// One saved folder handle per workspace (the dropdown value is the workspace name).
+function dirKey() {
+  const sel = $("projectSelect");
+  return "projectDir:" + (sel && sel.value ? sel.value : "Default");
+}
+
 export function getProjectDirHandle() { return projectDirHandle; }
 export function setProjectDirHandle(handle) { projectDirHandle = handle; }
 
@@ -71,8 +77,9 @@ export async function updateDirStatus() {
 }
 
 export async function restoreDirectoryHandle() {
+  projectDirHandle = null;
   try {
-    const handle = await idbGet("projectDir");
+    const handle = await idbGet(dirKey());
     if (handle) projectDirHandle = handle;
   } catch (e) {}
   await updateDirStatus();
@@ -87,7 +94,7 @@ export async function selectProjectDirectory() {
   try {
     projectDirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
     try {
-      await idbSet("projectDir", projectDirHandle);
+      await idbSet(dirKey(), projectDirHandle);
     } catch (e) {}
     await updateDirStatus();
     toast("Folder linked: " + projectDirHandle.name);
@@ -143,6 +150,7 @@ function splitSafePath(p) {
 
   if (!parts.length) throw new Error("Empty file path.");
   if (parts.some(part => part === "..")) throw new Error("Unsafe path containing '..'.");
+  if (parts.some(part => part.toLowerCase() === ".git")) throw new Error("Writing inside .git is blocked.");
 
   return parts;
 }

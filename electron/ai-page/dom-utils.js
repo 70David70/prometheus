@@ -23,6 +23,9 @@
     if (!el || !el.getBoundingClientRect) return false;
     const r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) return false;
+    if (typeof el.checkVisibility === 'function') {
+      return el.checkVisibility({ checkVisibilityCSS: true });
+    }
     let p = el;
     while (p && p.nodeType === 1) {
       const s = getComputedStyle(p);
@@ -230,6 +233,17 @@
         // Ensure we have clean newlines
         const cleanCode = block.code.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n');
         out += '\n\n```' + (block.lang || '') + '\n' + cleanCode + '\n```\n\n';
+        return;
+      }
+      if (el.tagName === 'TABLE') {
+        const rows = Array.from(el.querySelectorAll('tr')).map(tr =>
+          Array.from(tr.children).map(c => (c.textContent || '').replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim()));
+        if (rows.length) {
+          const width = Math.max(...rows.map(r => r.length));
+          const line = (r) => '| ' + r.concat(Array(width - r.length).fill('')).join(' | ') + ' |';
+          out += '\n\n' + line(rows[0]) + '\n| ' + Array(width).fill('---').join(' | ') + ' |\n' +
+            rows.slice(1).map(line).join('\n') + '\n\n';
+        }
         return;
       }
       if (el.tagName === 'BR') { out += '\n'; return; }

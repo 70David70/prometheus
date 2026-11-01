@@ -62,7 +62,7 @@ function agentOutputFormat() {
     "7. COMMANDS: if commands must be run, output each command in its own shell block. The first line must be: # COMMAND: short label. You can add (expect <code>) or (expect failure) for expected failures. You can also add (verify \"substring\") to ensure the command's stdout/stderr contains a specific success message. Example: # COMMAND: run tests (verify \"ALL TESTS PASSED\"). CRITICAL: Do NOT use shell operators like &&, ||, pipes |, or redirection >, <. The local bridge security filter blocks these characters. Use simple, separate commands. CRITICAL: Each command runs in a new, stateless shell process. Do NOT use `cd` to change directories, as it will not persist to the next command. Always use paths relative to the project root.",
     "8. MANUAL ACTIONS: if I must click, configure, install, or observe something, list exact steps.",
     "9. VERIFICATION: how I know the step worked.",
-        "10. MACHINE BLOCK: end with a fenced block named agent-state containing JSON with these keys: status, next_action, files, commands, questions, expected_verification, read_files, tool_calls.",
+    "10. MACHINE BLOCK: end with a fenced block named agent-state containing JSON with these keys: status, next_action, files, commands, questions, expected_verification, read_files, tool_calls.",
     "    - tool_calls: Use this array to invoke registered plugins/tools. Format: [{\"name\": \"tool_name\", \"arguments\": { ... }}].",
     "    - CRITICAL: If a registered tool exists for a task (except reading files, see 11), use `tool_calls` INSTEAD of a shell command. Paths inside tool_calls arguments MUST be ABSOLUTE (start with the PROJECT ROOT); relative paths do not resolve against the project.",
     "11. FILE AWARENESS: the FILE MANIFEST above shows the project tree. To see the contents of existing files, list their paths (relative to the PROJECT ROOT) in the read_files array of the machine block, e.g. \"read_files\": [\"myCowsay.c\", \"Makefile\"], and set STATUS to READY. I will load them and return them under RELEVANT CODE in my next message. Do this INSTEAD of a read tool, and send no other actions in that response (they would not be run).",
@@ -104,7 +104,7 @@ const templates = {
       "Continue from the last step. If successful, propose next step. If the report says 'DIAGNOSIS REQUIRED', you MUST analyze the error output, identify the root cause (e.g. syntax error, missing file, wrong path), and propose a corrected file or command. Do NOT blindly retry the exact same failing action."
     ].join("\n")
   },
-    agent_reload: {
+  agent_reload: {
     label: "🔄 Reload: Resume in New Session",
     build: (v) => [
       roleLine(), noMachineLine(), "",
@@ -130,30 +130,7 @@ const templates = {
       "was already completed in the SESSION LOG above."
     ].join("\n")
   },
-    compact: {
-    label: "💾 System: Compact Memory",
-    build: (v) => [
-      roleLine(), noMachineLine(), "",
-      "MEMORY COMPACT MODE:",
-      "The task is DONE. Your ONLY job now is to update the project's long-term memory based on the session log.",
-      "",
-      "Review the SESSION LOG and the work just completed.",
-      "Update the following fields in the MACHINE BLOCK `memory` object. Output the COMPLETE, UPDATED text for each field (not just changes).",
-      "1. project: High-level goal and current state.",
-      "2. decisions: Architectural choices or rules established.",
-      "3. gotchas: Mistakes made or traps to avoid.",
-      "4. manifest: Key files and their purposes.",
-      "5. state: Implementation philosophy or current focus.",
-      "",
-      "If a field is unchanged, you may omit it from the JSON. Keep values concise.",
-      "",
-      "Output format:",
-      "STATUS: DONE",
-      "SUMMARY: Memory updated.",
-      "MACHINE BLOCK: { \"status\": \"DONE\", \"memory\": { ... } }"
-    ].join("\n")
-  },
-    compact: {
+  compact: {
     label: "💾 System: Compact Memory (Claude-style)",
     build: (v) => [
       roleLine(), noMachineLine(), "",
@@ -335,7 +312,7 @@ export async function buildPrompt() {
   // Fetch and inject registered tools
   let toolsSection = "";
   try {
-    const tools = await fetchTools();
+    const tools = ['compact', 'agent_intake'].includes(state.template) ? [] : await fetchTools();
     if (Array.isArray(tools)) {
       if (tools.length > 0) {
         toolsSection = "\n\n### REGISTERED TOOLS (Plugin Capabilities)\n";
