@@ -725,6 +725,23 @@
       return;
     }
 
+    if (msg.action === 'SESSION_PROBE') {
+      if (!(adapter.hooks && adapter.hooks.detectSession)) {
+        sendResponse({ ok: true, supported: false, newSession: false });
+        return;
+      }
+      try {
+        const r = adapter.hooks.detectSession({
+          D, S, adapter, assistantRoots, findComposer, log, warn,
+          project: String(msg.project || '')
+        }) || {};
+        sendResponse({ ok: true, supported: true, newSession: !!r.newSession, detail: r.detail || '' });
+      } catch (e) {
+        sendResponse({ ok: false, error: e.message });
+      }
+      return;
+    }
+
     if (msg.action === 'NEW_CHAT') {
       if (adapter.hooks && adapter.hooks.startNewChat) {
         const ctx = {

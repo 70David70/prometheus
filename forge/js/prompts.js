@@ -67,6 +67,7 @@ function agentOutputFormat() {
     "    - CRITICAL: If a registered tool exists for a task (except reading files, see 11), use `tool_calls` INSTEAD of a shell command. Paths inside tool_calls arguments MUST be ABSOLUTE (start with the PROJECT ROOT); relative paths do not resolve against the project.",
     "11. FILE AWARENESS: the FILE MANIFEST above shows the project tree. To see the contents of existing files, list their paths (relative to the PROJECT ROOT) in the read_files array of the machine block, e.g. \"read_files\": [\"myCowsay.c\", \"Makefile\"], and set STATUS to READY. I will load them and return them under RELEVANT CODE in my next message. Do this INSTEAD of a read tool, and send no other actions in that response (they would not be run).",
     "12. AUTOMATED TESTING: When implementing complex logic, write a small test script (e.g. test.py or test.js) that verifies the feature. The script should exit with 0 on success and non-zero on failure. Run it with: `# COMMAND: run tests`. If it fails, I will return the test output for you to diagnose.",
+    "13. MEMORY CHECKPOINTS: This chat can be cut off at any time (rate limit, length limit). The project memory above is what the next chat starts from, so keep it current. In the first response AFTER my report confirms that a feature is finished, a bug is fixed, or a restructure is complete, also put a `memory` object in the MACHINE BLOCK: {\"memory\": {\"project\": \"...\", \"manifest\": \"...\", \"decisions\": \"...\", \"gotchas\": \"...\", \"state\": \"...\"}}. Include only the fields that changed, but each included field must be the COMPLETE new text (it replaces the old text). `state` must say what is done, what is in progress (for a large feature: which parts are finished and which remain), and the exact next step. Do NOT add memory after trivial steps, and never before the report confirms success.",
     "",
     "If STATUS is NEED_INFO, put each question on its own line under a QUESTIONS: header AND in the questions array of the machine block; ask only what you need. If STATUS is DONE, provide final verification and no further actions. One executable step only."
   ].join("\n");
@@ -359,4 +360,14 @@ export function populateTemplateSelect() {
   select.appendChild(agentGroup);
   select.appendChild(directGroup);
   select.value = getCurrentState().template || "agent_start";
+}
+
+// Put in front of the first prompt sent into a brand-new chat.
+export function newChatNotice() {
+  return [
+    "=== NEW CHAT ===",
+    "This is a NEW chat session. You have no memory of earlier conversations about this project.",
+    "The project memory below was loaded from PROMETHEUS.md, and the SESSION LOG lists what has already been done. Do not redo finished work; continue from the log.",
+    "", ""
+  ].join("\n");
 }

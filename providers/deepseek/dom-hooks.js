@@ -164,9 +164,18 @@
     return false;
   }
 
+  // A DeepSeek chat is new when the page is the base URL and no reply is on screen.
+  const NEW_CHAT_URL = 'https://chat.deepseek.com/';
+  function detectSession(ctx) {
+    const here = location.origin + location.pathname;   // ignore ?query and #hash
+    const isNew = here === NEW_CHAT_URL && ctx.assistantRoots().length === 0;
+    return { newSession: isNew, detail: here };
+  }
+
   adapter.hooks = {
     checkInterruptions,
     handleChunking,
-    startNewChat
+    startNewChat,
+    detectSession
   };
 })();

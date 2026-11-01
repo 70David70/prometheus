@@ -8,7 +8,7 @@ import {
     loadCurrentStateToUI, scheduleSave, switchProject, loadStarter,
     updateLastAgentState, deleteProject
 } from './state.js';
-import { buildPrompt, populateTemplateSelect } from './prompts.js';
+import { buildPrompt, populateTemplateSelect, newChatNotice } from './prompts.js';
 import { parseAgentResponse } from './parser.js';
 import {
     bridgeSettings, loadSettings, saveSettings, bridgeHeaders,
@@ -114,19 +114,22 @@ function renderTargetTabs(tabs, selected) {
 }
 
 // ---------- Dock (dedicated AI window) ----------
-const dockState = { stage: 'none', detail: '', provider: null, project: '', tabId: null };
+// One dock state per agent (agent id = tab id). Only dock-capable agents have one.
+const dockStates = new Map();
+// Agents whose chat is brand new: their next prompt gets the NEW CHAT notice (Step 2).
+const freshSessionTabs = new Set();
 let dockRequestedOnce = false;
 
-function dockProviderGuess() {
-    const t = knownTabs.find(x => x.tabId === selectedTabId);
-    return (t && t.provider) || dockState.provider || 'qwen';
+function selectedDock() {
+    return selectedTabId != null ? (dockStates.get(selectedTabId) || null) : null;
 }
 
 function requestDock(force) {
+    if (selectedTabId == null) return;
     window.postMessage({
         type: 'FROM_COCKPIT',
         action: 'DOCK_ENSURE',
-        provider: dockProviderGuess(),
+        tabId: selectedTabId,
         projectName: $("projectSelect") ? $("projectSelect").value : '',
         force: !!force
     }, '*');
@@ -135,18 +138,19 @@ function requestDock(force) {
 function refreshDockIndicator() {
     const el = $("dockStatus");
     if (!el) return;
-    const s = dockState;
+    const s = selectedDock();
     let text, color;
 
-    if (s.stage === 'none') {
-        text = 'Dock: not open'; color = '#94a3b8';
+    if (!s) {
+        text = selectedTabId == null ? 'Dock: not open' : 'Dock: not used by this site';
+        color = '#94a3b8';
+    } else if (s.stage === 'none') {
+        text = 'Dock: not synced yet'; color = '#94a3b8';
     } else if (s.stage === 'failed') {
         text = 'Dock: failed - ' + (s.detail || 'unknown'); color = '#f87171';
     } else if (s.stage === 'ready') {
         const label = (s.provider || '?') + (s.project ? ' · ' + s.project : '');
-        if (selectedTabId !== s.tabId) {
-            text = 'Dock ready (' + label + '), but the target is another tab'; color = '#facc15';
-        } else if (sessionStatus.state === 'ready') {
+        if (sessionStatus.state === 'ready') {
             text = 'Dock linked ✓ ' + label + ' - ready to send'; color = '#4ade80';
         } else {
             text = 'Dock ' + label + ' - session ' + sessionStatus.state; color = '#facc15';
@@ -157,7 +161,7 @@ function refreshDockIndicator() {
 
     el.textContent = text;
     el.style.color = color;
-    el.title = s.detail || '';
+    el.title = (s && s.detail) || '';
 }
 
 function isSendable(state) {
@@ -332,9 +336,7 @@ async function loadPrometheusMd() {
 let lastMemorySig = '';
 function applyInterviewMemory(parsed) {
     if (!parsed || !parsed.agentState || !parsed.agentState.memory) return false;
-    // Only the memory-producing templates may overwrite long-term memory.
-    const tpl = workspaceStore.get().template;
-    if (tpl !== 'compact' && tpl !== 'agent_intake') return false;
+
     const m = parsed.agentState.memory;
     // Loop mode parses the same reply twice (Parse handler + loop handler).
     const sig = JSON.stringify(m);
@@ -363,8 +365,9 @@ function applyInterviewMemory(parsed) {
         scheduleSave();
         toast("🧠 Long-term memory updated (" + filled + " field" + (filled > 1 ? "s" : "") + ")");
         
-        // PHASE 2: Auto-save to disk
-        savePrometheusMd();
+        savePrometheusMd().then(ok => {
+            if (!ok) toast('⚠️ Memory kept in Forge, but PROMETHEUS.md was NOT written (link the project folder).');
+        });
     }
     return filled > 0;
 }
@@ -1169,7 +1172,10 @@ window.addEventListener('message', (event) => {
     }
 
     if (d.action === 'PING_RESULT') {
-        if (d.dock) Object.assign(dockState, d.dock);
+        if (Array.isArray(d.docks)) {
+            dockStates.clear();
+            for (const ds of d.docks) if (ds.tabId != null) dockStates.set(ds.tabId, ds);
+        }
         // Runs after renderTargetTabs below, so the provider guess sees the fresh tab list.
         setTimeout(() => {
             refreshDockIndicator();
@@ -1204,6 +1210,7 @@ window.addEventListener('message', (event) => {
         if (d.ok) {
             setTransport('Transport: sent, waiting for reply…', '#facc15');
             toast('Prompt sent to AI tab');
+            if (d.tabId != null) freshSessionTabs.delete(d.tabId);   // the chat is no longer new
             // The prompt that just went out included whatever was in CURRENT
             // CODE / DATA at build time. If that included an auto-loaded
             // REQUESTED FILES block, the file contents are now in the AI's
@@ -1324,10 +1331,15 @@ window.addEventListener('message', (event) => {
     }
 
     if (d.action === 'DOCK_STATE') {
-        Object.assign(dockState, {
-            stage: d.stage, detail: d.detail, provider: d.provider,
-            project: d.project, tabId: d.tabId
-        });
+        if (d.removed) {
+            dockStates.delete(d.tabId);
+            freshSessionTabs.delete(d.tabId);
+        } else if (d.tabId != null) {
+            dockStates.set(d.tabId, {
+                stage: d.stage, detail: d.detail, provider: d.provider,
+                project: d.project, tabId: d.tabId
+            });
+        }
         refreshDockIndicator();
     }
 
@@ -1350,6 +1362,16 @@ window.addEventListener('message', (event) => {
             console.warn('[Prometheus] Target changed; dropping pending request', pendingRequestId);
             pendingRequestId = null;
             lastCaptureStatus = 'unknown';
+        }
+    }
+
+    if (d.action === 'SESSION_INFO') {
+        console.log('[Prometheus] Session probe:', d);
+        if (d.newSession) {
+            freshSessionTabs.add(d.tabId);
+            if (d.tabId === selectedTabId) loadPrometheusMd();   // disk -> store, before the next prompt
+        } else {
+            freshSessionTabs.delete(d.tabId);
         }
     }
 
@@ -1484,7 +1506,7 @@ async function sendPromptGuarded(promptText, opts = {}) {
         toast('No target AI tab selected. Open a chat tab and click Refresh.');
         return false;
     }
-    if (dockState.tabId != null && selectedTabId === dockState.tabId) {
+    if (selectedDock()) {
         const ready = await ensureDockReady();
         if (!ready) {
             toast('Dock failed to sync project. Check the AI tab.');
@@ -1493,6 +1515,12 @@ async function sendPromptGuarded(promptText, opts = {}) {
     }
 
     if (opts.remember !== false) lastSentPrompt = promptText;
+    let outgoing = promptText;
+    if (freshSessionTabs.has(selectedTabId) &&
+        !outgoing.includes('=== NEW CHAT ===') &&
+        !outgoing.includes('=== INTERRUPTED SESSION RECOVERY ===')) {
+        outgoing = newChatNotice() + outgoing;
+    }
     pendingRequestId = 'forge_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
     lastCaptureStatus = "unknown";
 
@@ -1500,7 +1528,7 @@ async function sendPromptGuarded(promptText, opts = {}) {
     window.postMessage({
         type: 'FROM_COCKPIT',
         action: 'SEND_PROMPT',
-        prompt: promptText,
+        prompt: outgoing,
         requestId: pendingRequestId
     }, '*');
     return true;
@@ -1526,7 +1554,7 @@ $("dockBtn").addEventListener("click", () => {
     window.postMessage({
         type: 'FROM_COCKPIT',
         action: 'DOCK_ENSURE_AND_SYNC',
-        provider: dockProviderGuess(),
+        tabId: selectedTabId,
         projectName: projectName,
         force: true
     }, '*');
@@ -1539,11 +1567,13 @@ async function ensureDockReady() {
 
     // CRITICAL FIX: Use OR (||). If the dock is open but synced to the WRONG project, 
     // we must force a re-sync before allowing any prompts to be sent.
-    if (dockState.tabId != null && (dockState.stage !== 'ready' || dockState.project !== currentProject)) {
+    const target = selectedTabId;
+    const ds = dockStates.get(target);
+    if (ds && (ds.stage !== 'ready' || ds.project !== currentProject)) {
         window.postMessage({
             type: 'FROM_COCKPIT',
             action: 'DOCK_ENSURE_AND_SYNC',
-            provider: dockProviderGuess(),
+            tabId: target,
             projectName: currentProject,
             force: true
         }, '*');
@@ -1551,8 +1581,9 @@ async function ensureDockReady() {
         // Wait up to 20 seconds for it to become ready AND match the project
         for (let i = 0; i < 40; i++) {
             await sleep(500);
-            if (dockState.stage === 'ready' && dockState.project === currentProject) return true;
-            if (dockState.stage === 'failed') return false;
+            const cur = dockStates.get(target);
+            if (cur && cur.stage === 'ready' && cur.project === currentProject) return true;
+            if (cur && cur.stage === 'failed') return false;
         }
         return false;
     }
