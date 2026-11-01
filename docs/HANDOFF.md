@@ -1,6 +1,6 @@
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 15
+Revision: 16
 Updated: 2026-11-01
 Status: Stage 5 (Electron migration) largely complete. The agent registry is now
 keyed by AGENT ID (not provider). Provider code lives in providers/<name>/.
@@ -8,6 +8,9 @@ New-session detection, memory checkpoints, and the 2026-11 code review fixes
 are applied. Remaining Stage 5 work: 5.8 (packaging), 5.9 (30-minute regression
 run). Next feature work: roadmap step 5 (several agents on one site, §18.3).
 See §17 for the authoritative Stage 5 state and §21 for the review changelog.
+NEXT PLANNED WORK: a UI overhaul that shows the AI conversation inside Forge so
+the user never needs to look at an AI tab (§22). Read §22 before starting it.
+LICENSE: dual PolyForm (Noncommercial OR Small Business), see §2H.
 
 PURPOSE OF THIS FILE
 --------------------
@@ -90,6 +93,19 @@ A review once claimed code was dead that a provider hook actually used
 (`D.realClick`). Before deleting anything, grep for users across forge/,
 electron/, providers/ and plugins/ (exclude electron/ai-preload.generated.js).
 Say "unverified" about files you could not read.
+
+H. License and ownership (decided 2026-11-01)
+The repo is source-available, dual-licensed: PolyForm Noncommercial 1.0.0 OR
+PolyForm Small Business 1.0.0 (user picks whichever applies). Goal: individuals
+and small businesses are free, including selling what they build WITH Prometheus;
+large companies must obtain a separate license from the author (acquirable code).
+Consequences for future sessions:
+- Do not copy GPL/AGPL or otherwise incompatible code into the repo.
+- Keep sole copyright: the README says contributors agree the author may relicense.
+- Do not suggest switching to MIT/Apache. Do not mention money in the README
+  (user preference). .github/FUNDING.yml provides the sponsor button instead.
+- Files: LICENSE (header + both official PolyForm texts, unmodified),
+  README.md, .github/FUNDING.yml. All three are committed (not gitignored).
 
 ===============================================================================
 3. PROJECT HISTORY
@@ -535,10 +551,11 @@ a. 5.8 packaging (vendor esm.sh libs, asar paths, providers/**, icons).
 b. 5.9 30-minute covered-window regression run, then update README.
 c. Agent roadmap step 5 (§18.3).
 d. Evidence-gated cleanups: NOISE_CLASS, Monaco (§10).
-e. Housekeeping: rmdir providers/chatgpt providers/claude; verify the README
-   edits proposed in the 2026-11 review (providers folder, DeepSeek supported,
-   no ai-page/adapters.js reference); add a NEW_CHAT scenario to
-   tests/transport.test.js; add a Qwen startNewChat hook.
+e. Housekeeping: rmdir providers/chatgpt providers/claude; README was rewritten
+   2026-11-01 (replace the your-username placeholders, check the plugin-guide
+   anchor); add a NEW_CHAT scenario to tests/transport.test.js; add a Qwen
+   startNewChat hook. Review docs/STRUCTURE.md (not reviewed since the provider
+   split; likely stale).
 
 ===============================================================================
 18. TARGET ARCHITECTURE: AGENTS
@@ -739,3 +756,73 @@ Tests last seen: bridge 22/22, forge/tests.html 18/18.
 
 Items intentionally NOT done (with reasons): NOISE_CLASS token matching and the
 Monaco real fix (need evidence, §10); NEW_CHAT scenario in the transport test.
+
+===============================================================================
+22. PLANNED: IN-APP CHAT UI OVERHAUL (NOT STARTED; design notes, UNVERIFIED)
+===============================================================================
+
+Goal (user): redesign Forge into a true "harness" where the AI conversation is
+shown INSIDE the app, so a normal user never looks at the AI page. This extends
+the §19.2 decision (the user does not watch AI tabs). AI views stay alive but
+hidden; Forge becomes the only thing the user sees.
+
+Working agreement still applies: absolute beginner, small verified steps,
+FIND/REPLACE patches, rules §2A-§2G. Do NOT rewrite Forge in one go.
+
+What the current code gives you (facts from the source):
+- The transport reports only PHASES (SESSION_STATE_CHANGED) and the FINAL reply
+  (RECEIVE_RESPONSE). It sends NO streaming text. A live chat view needs a new
+  progress message, e.g. content-chat tick -> RESPONSE_PROGRESS {requestId, text}
+  (throttled, markdown via D.toMarkdown) -> transport pass-through -> Forge.
+  Adding a message changes the transport golden test: read the diff, then --update.
+- Forge knows every prompt it sent (sendPromptGuarded) and every reply it got, but
+  stores only the latest aiResponse. A chat view needs a per-agent/per-project
+  message history (put it in IndexedDB with the other large fields; keep
+  localStorage small; clean it up in deleteProject / Clear All).
+- Prompts are huge (memory + log + tools + contract). The chat should show the
+  user's TASK and the AI's reply, not the whole built prompt; keep the full
+  prompt available behind a "show prompt" control.
+- Forge JS addresses the DOM by element id everywhere (main.js, loop.js,
+  bridge.js, store bindings via bindElement, filesystem.js reads projectSelect /
+  projectPath). Moving or removing elements breaks them silently. Either keep the
+  ids, or first introduce a thin view layer and migrate one panel at a time.
+- Several agents are coming (§18.3 step 5). Per-agent state is needed:
+  pendingRequestId, lastCaptureStatus and the loop state are single values today.
+
+Hard requirements and traps:
+1. SECURITY: AI output is untrusted. Forge holds the bridge token and can run
+   commands. Rendering AI markdown into the Forge page MUST be sanitized (e.g.
+   DOMPurify after marked) or rendered in a sandboxed iframe, with no scripts and
+   no remote images/links auto-loaded. Never use innerHTML with raw AI text.
+2. ESCAPE HATCH: some situations still need the real page: first login, captchas,
+   Google sign-in, "choose a response" comparison screens (phase needs_input),
+   provider error cards, cookie banners. Keep a "Show AI page" action (the
+   views exist; showTab(agentId) already shows one) and surface needs_input /
+   unavailable states clearly in the chat UI. §19.2 forbids auto-focus and
+   "look here" nagging: show the state and let the user choose.
+3. Hidden views must keep working: throttling was verified for Qwen hidden
+   behind another tab (K3), not for rendering/DOM updates in other providers.
+   Streaming capture while hidden is UNVERIFIED for DeepSeek.
+4. Streaming cost: toMarkdown of a long reply every 400 ms tick is expensive;
+   throttle progress messages (e.g. 1 per second) and send only the active reply.
+5. Provider facts stay in providers/<name>/ (§2C); the chat UI must not know
+   Qwen/DeepSeek details.
+6. The loop (auto-parse/execute/approval gate) must keep working: the approval
+   gate and the checklist panels need a place in the new layout.
+
+Suggested order (verify each before the next):
+ 1. Add RESPONSE_PROGRESS end to end (content-chat -> transport -> Forge console
+    log only). Verify on Qwen and DeepSeek with the AI tab hidden.
+ 2. Add the message history store (IndexedDB) and record sent/received messages;
+    still no new UI. Verify export/import/delete keep it consistent.
+ 3. Add a minimal read-only chat panel (sanitized markdown) next to the existing UI.
+ 4. Make the chat the main surface; move prompt builder, memory, execution
+    targets, plugins into secondary panels (keep element ids or migrate with a
+    view layer).
+ 5. Escape-hatch controls and needs_input handling.
+ 6. Remove the old textarea-centric layout last.
+
+Files the next session has NOT seen (ask the user to paste before touching them):
+forge/css/style.css, docs/STRUCTURE.md, package.json, bridge-server/plugin-loader.js,
+bridge-server/plugin-registry.js, tests/transport.test.js, plugins/*/ (except
+example-tool), electron/tabbar.html as currently on disk.
