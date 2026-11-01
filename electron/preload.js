@@ -1,6 +1,5 @@
 // electron/preload.js
-const { contextBridge, ipcRenderer } = require('electron');
-contextBridge.exposeInMainWorld('prometheusElectron', { isElectron: true });
+const { ipcRenderer } = require('electron');
 
 // Replaces extension/content-cockpit.js. Forge still talks with window.postMessage;
 // this file relays those messages to the main process and posts the replies back.

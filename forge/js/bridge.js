@@ -37,6 +37,7 @@ export function appendToTerminal(jobId, stream, chunk) {
     span.className = stream; // 'stdout' or 'stderr'
     span.textContent = chunk;
     outEl.appendChild(span);
+    while (outEl.childNodes.length > 3000) outEl.removeChild(outEl.firstChild);
 
     // Auto-scroll to bottom
     outEl.scrollTop = outEl.scrollHeight;
@@ -83,14 +84,6 @@ export function connectBridgeEvents() {
 
     eventSource.addEventListener('connected', () => {
         console.log('[Prometheus SSE] Connected to bridge push spine');
-    });
-
-    eventSource.onmessage = (e) => {
-        console.log('[Prometheus SSE] Message:', e.data);
-    };
-
-    eventSource.addEventListener('test_ping', (e) => {
-        console.log('[Prometheus SSE] 🎉 Received push from bridge:', JSON.parse(e.data));
     });
 
     // --- LIVE COMMAND STREAMING ---
@@ -225,6 +218,7 @@ export async function checkBridgeConnection(quiet) {
 
         // Establish the persistent SSE push channel
         connectBridgeEvents();
+        window.dispatchEvent(new Event('bridge-authenticated'));
 
         if (el) {
             el.textContent =

@@ -1,19 +1,19 @@
 // forge/js/main.js
 import { $, toast, copyText, downloadText, autoGrow, sleep, setTransport, updateLoopStatus, askUser } from './dom.js';
-import { bindElement, workspaceStore } from './store.js';
+import { bindElement, workspaceStore, loadLargeFieldsFromIDB, saveLargeFieldsToIDB, clearAllLargeFieldsIDB } from './store.js';
 import {
     stateFields, defaultProjectState,
     getGlobalData, setGlobalData, clearAllData, saveGlobal,
     migrateAndLoadGlobal, getCurrentState,
     loadCurrentStateToUI, scheduleSave, switchProject, loadStarter,
-    updateLastAgentState
+    updateLastAgentState, deleteProject
 } from './state.js';
 import { buildPrompt, populateTemplateSelect } from './prompts.js';
 import { parseAgentResponse } from './parser.js';
 import {
     bridgeSettings, loadSettings, saveSettings, bridgeHeaders,
     checkBridgeConnection, executeCommand, findProjectPath,
-    fetchFileContent, loadRequestedFiles, loadProjectTree,
+    loadRequestedFiles, loadProjectTree,
     clearRequestedFilesBlock,
     showTerminal, hideTerminal,
     newJobId, postRun, fetchTools, executeTool
@@ -27,7 +27,7 @@ import {
     loopState, startLoop, stopLoop, buildAndSendReport,
     executeLoopActions, showApprovalGate
 } from './loop.js';
-import { setPromptSender } from './transport.js';
+import { setPromptSender, sendPrompt } from './transport.js';
 
 let lastParsed = null;
 
@@ -329,9 +329,17 @@ async function loadPrometheusMd() {
 // --- END PHASE 2 ---
 
 // Bootstrap interview: capture AI-generated long-term memory
+let lastMemorySig = '';
 function applyInterviewMemory(parsed) {
     if (!parsed || !parsed.agentState || !parsed.agentState.memory) return false;
+    // Only the memory-producing templates may overwrite long-term memory.
+    const tpl = workspaceStore.get().template;
+    if (tpl !== 'compact' && tpl !== 'agent_intake') return false;
     const m = parsed.agentState.memory;
+    // Loop mode parses the same reply twice (Parse handler + loop handler).
+    const sig = JSON.stringify(m);
+    if (sig === lastMemorySig) return false;
+    lastMemorySig = sig;
     let filled = 0;
     
     // FIX: Use workspaceStore.setKey instead of DOM .value so the next prompt sees it
@@ -619,6 +627,7 @@ async function init() {
     window.addEventListener('project-switched', async () => { 
         renderProjectSelect(); 
         requestDock(false);
+        await restoreDirectoryHandle(); // folder handle belongs to the workspace
         await loadPrometheusMd(); // PHASE 2: Load new project's memory
     });
 
@@ -639,6 +648,7 @@ async function init() {
 
     // Load the state into the store (which populates the DOM and awaits IDB)
     await loadCurrentStateToUI();
+    await restoreDirectoryHandle();
     // PHASE 2: Override store with disk file if it exists
     await loadPrometheusMd(); 
 
@@ -684,27 +694,16 @@ async function init() {
         }
     });
 
-    $("deleteProjectBtn").addEventListener("click", () => {
+        $("deleteProjectBtn").addEventListener("click", async () => {
         const data = getGlobalData();
         const current = data.currentProject;
         if (Object.keys(data.projects).length <= 1) {
             alert("Cannot delete last project.");
             return;
         }
-
         if (confirm(`Delete "${current}"?`)) {
-            delete data.projects[current];
-            const remaining = Object.keys(data.projects);
-            const nextProject = remaining[0];
-
-            // Update the current project pointer BEFORE saving UI state, 
-            // otherwise updateCurrentStateFromUI resurrects the deleted project!
-            data.currentProject = nextProject;
-            loadCurrentStateToUI();
-            saveGlobal(data);
-            renderProjectSelect(); // Re-render dropdown after deletion
+            await deleteProject(current);   // fires 'project-switched': dropdown, dock and folder refresh there
             toast(`Deleted ${current}`);
-            requestDock(false);
         }
     });
 
@@ -717,8 +716,16 @@ async function init() {
         if (confirm("Load starter?")) loadStarter();
     });
 
-    $("exportBtn").addEventListener("click", () => {
-        downloadText("cockpit-backup.json", JSON.stringify(getGlobalData(), null, 2));
+    $("exportBtn").addEventListener("click", async () => {
+        const data = JSON.parse(JSON.stringify(getGlobalData()));
+        for (const name of Object.keys(data.projects)) {
+            await loadLargeFieldsFromIDB(name, data.projects[name]);   // hydrate from IndexedDB
+        }
+        const live = getCurrentState();                                 // current project: live values
+        for (const f of ['aiResponse', 'sessionLog', 'currentCode']) {
+            data.projects[data.currentProject][f] = live[f] || '';
+        }
+        downloadText("cockpit-backup.json", JSON.stringify(data, null, 2));
         toast("Exported");
     });
 
@@ -728,10 +735,17 @@ async function init() {
 
         try {
             const imported = JSON.parse(await file.text());
-            if (imported.projects) {
+            if (imported.projects && typeof imported.projects === 'object' && Object.keys(imported.projects).length) {
+                if (!imported.projects[imported.currentProject]) {
+                    imported.currentProject = Object.keys(imported.projects)[0];
+                }
+                for (const [name, proj] of Object.entries(imported.projects)) {
+                    await saveLargeFieldsToIDB(name, proj);   // large fields live in IndexedDB
+                }
                 setGlobalData(imported);
-                loadCurrentStateToUI();
-                scheduleSave();
+                saveGlobal(imported);
+                await loadCurrentStateToUI();
+                window.dispatchEvent(new CustomEvent('project-switched', { detail: imported.currentProject }));
                 toast("Imported");
             }
         } catch (err) {
@@ -741,8 +755,9 @@ async function init() {
         e.target.value = "";
     });
 
-    $("clearBtn").addEventListener("click", () => {
+    $("clearBtn").addEventListener("click", async () => {
         if (confirm("Clear ALL data?")) {
+            await clearAllLargeFieldsIDB();
             clearAllData();
             location.reload();
         }
@@ -961,8 +976,13 @@ async function init() {
         }
     }
 
-    // Wait for bridge connection before loading plugins
-    setTimeout(loadPlugins, 1000);
+    // Tools and plugin UIs need the token, so load them once the bridge accepts it.
+    let pluginsLoaded = false;
+    window.addEventListener('bridge-authenticated', () => {
+        if (pluginsLoaded) return;
+        pluginsLoaded = true;
+        loadPlugins();
+    });
     checkBridgeConnection(true);
 }
 
@@ -986,15 +1006,23 @@ async function handleResponseReceived() {
     const aiStatus = ((parsed.agentState && parsed.agentState.status) || parsed.status || "").toUpperCase();
 
     if (aiStatus.indexOf("DONE") !== -1) {
-        if (loopState.enabled && loopState.autoCompact && !loopState.pendingCompact) {
+        const curTemplate = workspaceStore.get().template;
+        const isMemoryTurn = curTemplate === 'compact' || curTemplate === 'agent_intake';
+        if (loopState.enabled && loopState.autoCompact && !loopState.pendingCompact && !isMemoryTurn) {
             loopState.pendingCompact = true;
-            $("template").value = "compact";
-            updateLoopStatus("Compacting memory (Claude-style)...");
+            workspaceStore.setKey('template', 'compact');
+            updateLoopStatus("Compacting memory...");
             const prompt = await buildPrompt();
-            await sendPrompt(prompt);
+            const sent = await sendPrompt(prompt, { waitMs: 20000 });
+            if (!sent) {
+                loopState.pendingCompact = false;
+                workspaceStore.setKey('template', 'agent_start');
+                stopLoop("⚠️ Could not send the memory-compact prompt. Loop stopped.");
+            }
             return;
         } else {
             loopState.pendingCompact = false;
+            workspaceStore.setKey('template', 'agent_start');
             stopLoop("✅ AI reports DONE. Task complete!");
             return;
         }
@@ -1186,6 +1214,8 @@ window.addEventListener('message', (event) => {
         } else {
             setTransport('Transport: ' + (d.error || 'send failed'), '#f87171');
             toast('Send failed: ' + (d.error || 'unknown'));
+            if (!d.requestId || d.requestId === pendingRequestId) pendingRequestId = null;
+            if (loopState.enabled) stopLoop('⚠️ Send failed: ' + (d.error || 'unknown') + '. Loop stopped.');
         }
     }
 
@@ -1327,7 +1357,7 @@ window.addEventListener('message', (event) => {
         if (!d.ok && d.error) toast('Dock: ' + d.error);
     }
 
-    if (d.action === 'RELOAD_RESULT' || d.action === 'NEW_CHAT_RESULT') {
+    if (d.action === 'NEW_CHAT_RESULT') {
         if (!d.ok) {
             // Keep the recovery prompt so you can open a new chat by hand and press Send.
             $("promptOut").value = buildLengthLimitReloadPrompt(pendingThinkingTail, pendingPartialAnswer);
@@ -1347,13 +1377,6 @@ window.addEventListener('message', (event) => {
             pendingThinkingTail = null;
         });
     }
-    if (d.action === 'SESSION_STATES') {
-        if (d.selectedTabId != null) selectedTabId = d.selectedTabId;
-        if (Array.isArray(d.states) && d.states.length) {
-            const mine = d.states.find(s => s.tabId === selectedTabId) || d.states[0];
-            updateSessionStatus(mine.state, mine.reason, mine.tabUrl, mine.tabId);
-        }
-    }
 });
 
 // ---------- Length-limit auto-recovery ----------
@@ -1366,16 +1389,14 @@ const LENGTH_LIMIT_MAX_CONSECUTIVE = 2;
 let lengthLimitConsecutive = 0;
 let pendingThinkingTail = null;
 let pendingPartialAnswer = null;
-// Must be identical to LL_SEP in electron/ai-page/content-chat.js.
-const LL_SEP = '\n\n@@PROMETHEUS_THINKING@@\n\n';
 
 // Resend the ORIGINAL prompt (project memory, task, session log, tools, output
 // contract) in the new chat, plus a recovery block with what the previous
 // chat had produced. Falls back to the old minimal prompt if no prompt was sent.
 function buildLengthLimitReloadPrompt(thinkingTail, partialAnswer) {
-    if (!lastSentPrompt) return buildLengthLimitReloadPromptLegacy(thinkingTail);
-    // If lastSentPrompt is itself a recovery prompt, keep only the original part.
-    const base = lastSentPrompt.split('\n=== INTERRUPTED SESSION RECOVERY ===')[0];
+    const original = lastSentPrompt || ($("promptOut") ? $("promptOut").value : '');
+    // If the stored prompt is itself a recovery prompt, keep only the original part.
+    const base = original.split('\n=== INTERRUPTED SESSION RECOVERY ===')[0];
 
     const thinking = thinkingTail && thinkingTail.trim()
         ? thinkingTail.trim()
@@ -1407,43 +1428,6 @@ function buildLengthLimitReloadPrompt(thinkingTail, partialAnswer) {
     ].join('\n');
 }
 
-function buildLengthLimitReloadPromptLegacy(thinkingTail) {
-    const task = ($("task") && $("task").value) || '(no task set — infer from prior thinking)';
-    const constraints = ($("constraints") && $("constraints").value) || '(none)';
-    const manifest = ($("manifest") && $("manifest").value) || '(not set)';
-    const tail = thinkingTail && thinkingTail.trim()
-        ? '```\n' + thinkingTail.trim() + '\n```'
-        : '(thinking tail not available — proceed from the task description)';
-
-    return [
-        'ROLE: You are resuming after a context-length interruption.',
-        '',
-        '### WHAT HAPPENED',
-        'Your previous response was cut off because DeepSeek hit its context limit while you were still thinking. The response never reached a final answer. Below is the tail of your thinking at the moment of the interruption.',
-        '',
-        '### PREVIOUS THINKING (last ~2500 characters)',
-        tail,
-        '',
-        '### WHAT TO DO NOW',
-        '1. Do NOT iterate through multiple candidate designs. Commit to one solution and produce the final output.',
-        '2. Prefer a single complete file over drafts.',
-        '3. Keep any prose brief. The budget is for the deliverable, not exploration.',
-        '',
-        '### TASK',
-        task,
-        '',
-        '### CONSTRAINTS',
-        constraints,
-        '',
-        '### CURRENT FILE MANIFEST',
-        manifest,
-        '',
-        '### OUTPUT CONTRACT',
-        'End your response with a ```agent-state``` JSON block containing at least:',
-        '{ "status": "READY" | "NEED_INFO" | "BLOCKED" | "DONE", "next_action": "..." }',
-        ''
-    ].join('\n');
-}
 
 function handleLengthLimitCapture(d) {
     if (lengthLimitConsecutive >= LENGTH_LIMIT_MAX_CONSECUTIVE) {
@@ -1454,10 +1438,8 @@ function handleLengthLimitCapture(d) {
     }
 
     lengthLimitConsecutive++;
-    const packed = typeof d.text === 'string' ? d.text : '';
-    const sepAt = packed.indexOf(LL_SEP);
-    pendingPartialAnswer = sepAt >= 0 ? (packed.slice(0, sepAt).trim() || null) : null;
-    pendingThinkingTail = (sepAt >= 0 ? packed.slice(sepAt + LL_SEP.length) : packed).trim() || null;
+    pendingPartialAnswer = (typeof d.partialAnswer === 'string' && d.partialAnswer.trim()) || null;
+    pendingThinkingTail = (typeof d.thinkingTail === 'string' && d.thinkingTail.trim()) || null;
 
     toast(`DeepSeek hit length limit. Reloading and resuming with thinking context (attempt ${lengthLimitConsecutive}/${LENGTH_LIMIT_MAX_CONSECUTIVE})…`);
     setTransport('Transport: starting a new chat after length limit…', '#facc15');
@@ -1470,20 +1452,16 @@ async function finishLengthLimitReload() {
     // login state re-check, etc.) before we try to type into the composer.
     await sleep(2000);
 
-    const prompt = buildLengthLimitReloadPrompt(pendingThinkingTail);
+    const prompt = buildLengthLimitReloadPrompt(pendingThinkingTail, pendingPartialAnswer);
     pendingThinkingTail = null;
+    pendingPartialAnswer = null;
 
     $("promptOut").value = prompt;
     pendingRequestId = 'forge_ll_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
     lastCaptureStatus = 'unknown';
 
     setTransport('Transport: sending resume prompt…', '#facc15');
-    window.postMessage({
-        type: 'FROM_COCKPIT',
-        action: 'SEND_PROMPT',
-        prompt: prompt,
-        requestId: pendingRequestId
-    }, '*');
+    await sendPromptGuarded(prompt, { waitMs: 20000, remember: false });
 }
 // ---------- End length-limit recovery ----------
 

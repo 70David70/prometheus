@@ -616,6 +616,8 @@ P2 — Synthetic events are not trusted events
 --------------------------------------------
 The current Qwen Dock click sequence works, but another provider or a future Qwen update may reject `isTrusted: false` events. If that happens, do not immediately invent complex hacks. Re-run evidence-based diagnostics and consider MAIN-world injection or debugger-based input only with explicit user approval.
 
+UI plugins run through new Function in the Forge page and can post FROM_COCKPIT messages, so they can drive the AI tabs. Acceptable on loopback; only load plugins you trust.
+
 P2 — Bridge SSE token appears in query string
 ---------------------------------------------
 This is acceptable for a local loopback tool but should be revisited during the WebSocket upgrade (2.1b) or Electron migration (Stage 5).
@@ -687,15 +689,6 @@ node tests/bridge.test.js
 node tests/transport.test.js
 ```
 
-C. Extension changes
---------------------
-After changing any file under `extension/`:
-
-1. Reload the extension in `chrome://extensions`.
-2. Refresh the Forge page (`http://127.0.0.1:4321/`).
-3. Close any existing Dock popup.
-4. Reopen the Dock popup through Forge.
-
 D. Parser changes
 -----------------
 After changing `forge/js/parser.js`, open `http://127.0.0.1:4321/tests.html` and verify all tests pass.
@@ -735,108 +728,7 @@ After Electron migration is complete:
 
 (This section remains unchanged. 8-point definition of done.)
 
-===============================================================================
-15. IMMEDIATE NEXT SESSION INSTRUCTIONS
-===============================================================================
 
-**PRIORITY: STAGE 5 — ELECTRON DESKTOP APPLICATION MIGRATION**
-
-The current browser extension model has reached its architectural limits. Window throttling causes unreliable agentic loops when Forge is maximized. The solution is to migrate to a standalone Electron application.
-
-STEP A — Phase 5.1: Scaffold Electron App
------------------------------------------
-Create the Electron project structure:
-1. Initialize `electron/` directory at repository root
-2. Create `electron/main.js` (Electron main process)
-3. Create `electron/preload.js` (secure bridge between main and renderer)
-4. Install Electron: `npm install --save-dev electron electron-builder`
-5. Add npm scripts to root `package.json`:
-   - `"electron:dev": "electron ."`
-   - `"electron:build": "electron-builder"`
-6. Configure `package.json` with `"main": "electron/main.js"`
-
-STEP B — Phase 5.2: Merge Bridge into Electron Main Process
------------------------------------------------------------
-Move `bridge-server/bridge.js` logic into `electron/main.js`:
-1. Import Fastify and plugin loader directly in main process
-2. Start Fastify server on startup (can use random port or keep 4321)
-3. Expose Bridge APIs to renderer via `contextBridge` in preload script
-4. Eliminate HTTP localhost calls - use IPC instead for better performance
-5. Migrate plugin system to work in Electron main process context
-
-STEP C — Phase 5.3: Implement Anti-Throttling
-----------------------------------------------
-Add Chromium command-line flags before `app.whenReady()`:
-```javascript
-app.commandLine.appendSwitch('disable-renderer-backgrounding');
-app.commandLine.appendSwitch('disable-background-timer-throttling');
-app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-```
-
-Configure BrowserWindow:
-```javascript
-const mainWindow = new BrowserWindow({
-  webPreferences: {
-    backgroundThrottling: false,
-    preload: path.join(__dirname, 'preload.js')
-  }
-});
-```
-
-STEP D — Phase 5.4: Build Multi-Tab Interface
------------------------------------------------
-Replace dock popup with embedded BrowserView:
-1. Create tab management UI in Forge (HTML/CSS/JS)
-2. For each AI agent tab, create a `BrowserView` instance
-3. Load AI chat URLs (Qwen, Claude, etc.) in BrowserView
-4. Implement tab switching logic (show/hide BrowserViews)
-5. Inject content scripts (from `extension/content-chat.js`) into each BrowserView
-6. Maintain isolated session/cookies per BrowserView
-
-STEP E — Phase 5.5: Migrate Extension Logic
--------------------------------------------
-Convert extension code to Electron preload scripts:
-1. Move `content-chat.js` logic into preload script for agent BrowserViews
-2. Move `content-cockpit.js` logic into preload script for Forge renderer
-3. Replace `chrome.runtime.sendMessage` with `ipcRenderer.invoke`
-4. Replace `chrome.tabs.sendMessage` with direct BrowserView webContents execution
-5. Update `adapters.js` to work in Electron context (no changes needed - pure data)
-
-STEP F — Phase 5.6: Optimize for Low-End Devices
-------------------------------------------------
-Reduce memory footprint:
-1. Enable sandboxing for renderer processes
-2. Lazy-load BrowserViews (create on tab switch, destroy unused)
-3. Disable Node integration in renderers (only main process has Node)
-4. Use `webPreferences.nodeIntegration = false` for all BrowserViews
-5. Implement view recycling (reuse BrowserView instances when possible)
-
-STEP G — Phase 5.7: Package and Distribute
-------------------------------------------
-Configure electron-builder:
-1. Add `build` configuration to `package.json`
-2. Configure icons for Windows/macOS/Linux
-3. Test packaged app on all three platforms
-4. Create installer scripts (`.exe`, `.dmg`, `.AppImage`)
-5. Document installation process in README
-
-STEP H — Phase 5.8: Regression Testing and Deprecation
-------------------------------------------------------
-Verify full functionality:
-1. Run `tests/bridge.test.js` against Electron-embedded Bridge
-2. Run `forge/tests.html` in Electron renderer
-3. Test full agentic loop: prompt → AI response → parse → execute → report
-4. Test MCP plugins in Electron context
-5. Test file operations, command execution, project switching
-6. Once verified, deprecate browser extension model
-7. Update README to reflect Electron-only installation
-8. Archive `extension/` directory (keep for reference)
-
-**POST-MIGRATION PRIORITIES (Stage 6):**
-- Revisit Stage 3 (Heartbeat Scheduler) - now easier with Electron's persistent main process
-- Revisit Stage 4 (Account Pooling) - implement as Electron plugin
-- Add more MCP server integrations (SQLite, GitHub, Puppeteer)
-- Consider Android companion app (separate mobile stack)
 
 ===============================================================================
 16. FINAL GUIDANCE TO THE NEXT AI
@@ -849,24 +741,10 @@ The user's central goal is a dependable, extensible local tool that can use free
 **Current State:**
 The foundation is rock solid: Fastify handles the backend, nanostores handle the frontend state, IDB handles large data, and automated tests guard the critical paths. The Agentic Plugin Architecture is fully realized, meaning the AI can now natively invoke tools and external APIs via the `tool_calls` contract. MCP integration has been proven end-to-end. The AI can now automatically maintain its own context via `PROMETHEUS.md`.
 
-**The Problem:**
-The browser extension model has hit an architectural wall. Chrome's aggressive background throttling makes the dock popup unreliable when Forge is maximized. This causes slow response capture, unstable loops, and requires manual intervention.
-
-**The Solution:**
-Migrate to Electron. This is not a rewrite - it's an evolution. The Forge UI, Bridge logic, plugin system, and agentic loop remain largely unchanged. Only the transport layer changes from "browser extension + popup windows" to "Electron main process + embedded BrowserViews."
-
-**Why Electron?**
-- Programmatic control over Chromium's throttling behavior
-- Native multi-tab interface in a single window
-- Merges Bridge into main process (eliminates HTTP localhost overhead)
-- Cross-platform (Windows, macOS, Linux) with single codebase
-- Leverages existing Node.js expertise and plugin system
 
 **What About Android?**
 Android support is deferred. Electron doesn't support Android, and building a mobile agentic framework requires a completely different stack (React Native + WebView + mobile-optimized Bridge). Desktop is the primary use case. Android can be added later as a companion viewer if needed.
 
-**Your Mission:**
-Execute Stage 5 (Electron migration) following the 8-step implementation plan in Section 15. Each step is a discrete, testable milestone. Do not skip steps. Do not attempt to build everything at once. Follow the evidence-driven philosophy: implement one phase, test it thoroughly, then proceed to the next.
 
 **Success Criteria:**
 When Stage 5 is complete, the user should be able to:
@@ -1228,7 +1106,7 @@ work, and those 4 are now consumed as Electron preload sources. The folder
 name was lying to future readers. Reorganized as:
 
 MOVED:
-- extension/adapters.js     -> electron/ai-page/adapters.js
+- extension/adapters.js     -> providers/<name>/adapter.js
 - extension/dom-utils.js    -> electron/ai-page/dom-utils.js
 - extension/content-chat.js -> electron/ai-page/content-chat.js
 - extension/dock-manager.js -> electron/ai-page/dock-manager.js
@@ -1314,7 +1192,7 @@ electron/providers.js
 - capabilities.projects=false keeps DeepSeek out of DOCK_PROVIDERS, so
   auto-dock is correctly skipped on connect.
 
-electron/ai-page/adapters.js
+providers/<name>/adapter.js
 - New deepseek entry. Notable selectors:
   - sendButton: 'div.ds-button--primary.ds-button--circle.bd74640a' — the
     'bd74640a' class hash distinguishes send from stop (both share base classes).
@@ -1361,7 +1239,7 @@ Chosen strategy (user decisions 2026-10-30):
 
 All four files below carry the implemented code:
 
-electron/ai-page/adapters.js
+providers/<name>/adapter.js
 - DeepSeek adapter carries:
   - lengthLimitToast: ['.ds-toast--error', '.ds-toast']
   - thinkingContent: ['.ds-think-content .ds-markdown', '.ds-think-content']

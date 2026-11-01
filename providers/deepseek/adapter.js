@@ -113,7 +113,6 @@
         comparison: [],
 
         codeHeader: ['[class*="code-header"]'],
-        codeNoise: ['[class*="header"]', '[class*="gutter"]', '[class*="line-number"]']
       },
     textSignals: { comparison: [] }
   });

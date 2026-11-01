@@ -72,7 +72,7 @@ Together, these components give AI models access to real development tools while
 
 ### 🖥️ Provider Agnosticism
 
-- **Multi-provider support:** Qwen is fully supported today. DeepSeek can be connected for login, but cannot yet send or receive prompts (adapter pending). Claude and ChatGPT adapters exist in the codebase; enabling them means adding an entry to `electron/providers.js`.
+- **Multi-provider support:** Qwen and DeepSeek are supported. Each site is a folder in `providers/<name>/` (`metadata.js`, `adapter.js`, optional `dom-hooks.js`); adding such a folder adds a site to the picker.
 - **Auto-dock on connect:** Connecting a Qwen agent automatically syncs it to the current Forge project, so the first prompt always goes to the right place.
 - **Response-capture state machine:** Handles streaming responses, pauses, and completion detection with structural-completeness checks.
 - **Project-aware navigation:** Docks navigate the AI's own project sidebar before a prompt is sent.
@@ -176,7 +176,7 @@ Prometheus is organized into three layers: Forge (the UI), Electron (the desktop
 ### Prerequisites
 
 - **Node.js 18 or later**.
-- **An account with a supported AI chat provider** (Qwen today — fully supported; DeepSeek can be connected for login but cannot yet send or receive prompts).
+- **An account with a supported AI chat provider** (Qwen or DeepSeek).
 
 ### 1. Clone and Install
 
@@ -409,7 +409,7 @@ Automated regression suites, including `tests/bridge.test.js`, `tests/transport.
 
 ### 4. 🧩 Extensibility Through Interfaces
 
-Provider-specific logic belongs in pure-data adapters (`electron/ai-page/adapters.js`). Plugin behavior should remain separate from core application logic.
+Provider-specific logic belongs in `providers/<name>/` (`adapter.js` data, `dom-hooks.js` behavior). Plugin behavior should remain separate from core application logic.
 
 The `tool_calls` contract lets AI models invoke registered capabilities without requiring the framework to hardcode each tool.
 
@@ -435,7 +435,6 @@ qwen-manual-Harness/
 │   ├── tabbar.html             # Tab bar (Forge + agents + picker)
 │   ├── tabbar-preload.js       # Tab bar script
 │   └── ai-page/                # Code injected into AI chat tabs
-│       ├── adapters.js         # Provider selectors and configuration
 │       ├── dom-utils.js        # DOM helpers (Markdown, code blocks)
 │       ├── content-chat.js     # Response-capture state machine
 │       └── dock-manager.js     # Project-aware dock synchronization
@@ -461,6 +460,19 @@ qwen-manual-Harness/
 │   ├── git-auto-commit/        # Example UI plugin
 │   └── mcp-filesystem/         # MCP integration example
 │
+|
+├── providers/
+|   ├── deepseek/
+|   |   ├── adapter.js
+|   |   ├── dom-hooks.js
+|   |   └── metadata.js
+|   |
+|   └── qwen/
+|       ├── adapter.js
+|       └── metadata.js
+|
+|
+|
 ├── tests/                      # Node-based regression suites
 │   ├── bridge.test.js          # Bridge API tests
 │   ├── transport.test.js       # Transport event replay
@@ -503,7 +515,7 @@ qwen-manual-Harness/
 - ✅ Model picker and **+ Connect agent** replace the old static site tabs.
 - ✅ Auto-dock on connect for providers with a project system.
 - ✅ Per-agent close button; logins persist across reconnects.
-- 🚧 DeepSeek adapter (page selectors still pending).
+- ✅ DeepSeek adapter (send, capture, Continue handling, length-limit recovery).
 - 🚧 Multi-agent on the same site, same account.
 - 🚧 Desktop packaging for Windows, macOS, and Linux.
 

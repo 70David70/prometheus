@@ -18,7 +18,15 @@ app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 const PORT = process.env.QWEN_BRIDGE_PORT || 4321;
 const FORGE_URL = `http://127.0.0.1:${PORT}/`;
 
-if (!app.requestSingleInstanceLock()) app.quit();
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
+
+function openExternalSafe(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol === 'https:' || u.protocol === 'http:') shell.openExternal(url);
+  } catch (e) { /* bad URL: ignore */ }
+}
 
 async function waitForBridge(timeoutMs = 20000) {
   const deadline = Date.now() + timeoutMs;
@@ -98,6 +106,7 @@ async function createWindow() {
     if (!url.startsWith(FORGE_URL)) { e.preventDefault(); shell.openExternal(url); }
   });
 
+  if (app.isPackaged) process.env.PROMETHEUS_GEN_DIR = app.getPath('userData');
   const AI_PRELOAD = buildAiPreload();
   const transport = registerTransport({
     forgeContents: forge.webContents,
@@ -232,11 +241,11 @@ async function createWindow() {
     const view = bodyViews.get(agentId);
     bodyViews.delete(agentId);
     agentInfo.delete(agentId);
+    transport.removeAgent(agentId);
     if (view) {
       try { win.contentView.removeChildView(view); } catch (e) { /* already removed */ }
       try { view.webContents.close(); } catch (e) { /* already destroyed */ }
     }
-    transport.removeAgent(agentId);
     if (activeId === agentId) showTab('forge');
     else sendTabState();
   }
@@ -260,5 +269,5 @@ async function createWindow() {
   layout();
 }
 
-app.whenReady().then(createWindow);
+if (gotLock) app.whenReady().then(createWindow);
 app.on('window-all-closed', () => app.quit());

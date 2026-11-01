@@ -178,10 +178,37 @@ async function test(name, fn) {
   console.log('\n🧩 Plugins');
 
   await test('GET /plugins returns plugin list', async () => {
-    const res = await fetch(`${BASE}/plugins`);
+    const res = await fetch(`${BASE}/plugins`, { headers: AUTH });
     assert(res.status === 200, `Expected 200, got ${res.status}`);
     const data = await res.json();
     assert(Array.isArray(data.plugins), 'Expected plugins array');
+  });
+
+  await test('GET /plugins without token returns 401', async () => {
+    const res = await fetch(`${BASE}/plugins`);
+    assert(res.status === 401, `Expected 401, got ${res.status}`);
+  });
+
+  await test('GET /api/tools without token returns 401', async () => {
+    const res = await fetch(`${BASE}/api/tools`);
+    assert(res.status === 401, `Expected 401, got ${res.status}`);
+  });
+
+  await test('GET /api/tools with token returns a tools array', async () => {
+    const res = await fetch(`${BASE}/api/tools`, { headers: AUTH });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    const data = await res.json();
+    assert(Array.isArray(data.tools), 'Expected tools array');
+  });
+
+  await test('Unknown static file returns 404, not index.html', async () => {
+    const res = await fetch(`${BASE}/js/does-not-exist.js`);
+    assert(res.status === 404, `Expected 404, got ${res.status}`);
+  });
+
+  await test('Plugin source route refuses node_modules', async () => {
+    const res = await fetch(`${BASE}/plugin/mcp-filesystem/node_modules/x.js`);
+    assert(res.status === 400, `Expected 400, got ${res.status}`);
   });
 
   // ── Static File Serving ────────────────────────────────────────

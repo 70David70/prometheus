@@ -1,10 +1,10 @@
+// electron/ai-page/providers/qwen.js
 (function() {
   globalThis.CockpitAdapters.push({
     id: 'qwen',
     name: 'Qwen',
     hostTest: /(^|\.)(qwen|qwenlm)\.ai$/i,
-    dock: {        homeUrl: 'https://chat.qwen.ai/',
-        window: { width: 520, height: 780 },
+    dock: {
         sidebar: '.sidebar-side',
         sidebarCollapsed: ['sidebar-hide-side', 'sidebar-floating-collapse'],
         expandButton: '.sidebar-side-fold-container-open',
@@ -16,15 +16,13 @@
           itemHeader: '.project-item-header',
           itemLeft: '.project-item-left',
           selectedClass: 'project-item-selected',
-          createButton: [],
           createText: /new\s+project/i,
           nameInput: [
             '.pnn-edit__input',
             '.ant-modal input[type="text"]',
             '[role="dialog"] input',
             '.ant-modal input'
-          ],
-          confirmText: /create|confirm|ok|save|done|add/i
+          ]
         }
     },
     selectors: {
@@ -118,18 +116,6 @@
           '[class*="code-header"]',
           '[class*="header-wrapper"]'
         ],
-        codeNoise: [
-          '.qwen-markdown-code-header-wrapper',
-          '.qwen-markdown-code-header-actions',
-          '[class*="code-header"]',
-          '[class*="header-wrapper"]',
-          '[class*="header-actions"]',
-          '[class*="collapse"]',
-          '[class*="gutter"]',
-          '[class*="line-number"]',
-          '[class*="line-numbers"]',
-          '[class*="linenumber"]'
-        ]
       },
     textSignals: { comparison: [/which response do you prefer/i, /select one to continue/i] }
   });

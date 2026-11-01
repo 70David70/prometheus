@@ -4,7 +4,7 @@
 // renamed without a migration plan — existing browser workspace data lives under them.
 
 import { $, toast } from './dom.js';
-import { workspaceStore, loadLargeFieldsFromIDB, saveLargeFieldsToIDB } from './store.js';
+import { workspaceStore, loadLargeFieldsFromIDB, saveLargeFieldsToIDB, deleteLargeFieldsFromIDB } from './store.js';
 
 export const stateFields = [
   "project", "decisions", "gotchas", "manifest",
@@ -28,12 +28,14 @@ export const defaultProjectState = {
 // Accessed through getters/setters so ES module bindings stay live.
 let globalData = { currentProject: "Default", projects: {} };
 let saveTimer = null;
+let switching = false; // true while the current project pointer and the store disagree
 
 function flushScheduledSave() {
     if (saveTimer === null) return;
 
     clearTimeout(saveTimer);
     saveTimer = null;
+    saveLargeFieldsToIDB(globalData.currentProject, getCurrentState()); // fire-and-forget, single transaction
     saveGlobal(globalData);
 }
 
@@ -128,13 +130,11 @@ export async function migrateAndLoadGlobal() {
   // NEW: Migrate large fields from localStorage to IDB to clean up the payload
   const LARGE_FIELDS = ['aiResponse', 'sessionLog', 'currentCode'];
   for (const [name, proj] of Object.entries(parsed.projects)) {
-      for (const field of LARGE_FIELDS) {
-          if (proj[field] && typeof proj[field] === 'string' && proj[field].length > 1000) {
-              await saveLargeFieldsToIDB(name, proj);
-              proj[field] = '';
-              changed = true;
-          }
-      }
+      const isBig = (f) => typeof proj[f] === 'string' && proj[f].length > 1000;
+      if (!LARGE_FIELDS.some(isBig)) continue;
+      await saveLargeFieldsToIDB(name, proj);          // once, before anything is blanked
+      for (const f of LARGE_FIELDS) if (isBig(f)) proj[f] = '';
+      changed = true;
   }
 
   if (changed) saveGlobal(parsed);
@@ -201,10 +201,13 @@ export async function switchProject(name) {
     await saveLargeFieldsToIDB(globalData.currentProject, getCurrentState());
     saveGlobal(globalData);
 
-    globalData.currentProject = name;
-    await loadLargeFieldsFromIDB(name, globalData.projects[name]);
-
-    await loadCurrentStateToUI();
+    switching = true;
+    try {
+        globalData.currentProject = name;
+        await loadCurrentStateToUI();   // hydrates from IndexedDB itself
+    } finally {
+        switching = false;
+    }
     saveGlobal(globalData);
     // Dispatch event for main.js to update workspace dropdown
     window.dispatchEvent(new CustomEvent('project-switched', { detail: name }));
@@ -218,7 +221,7 @@ export function updateLastAgentState(stateJson) {
   saveGlobal(globalData);
 }
 
-export function loadStarter() {
+export async function loadStarter() {
   const starter = {
     project: "Project: My 2D game\nEngine: Godot 4.3\nLanguage: GDScript",
     decisions: "- Use GDScript only.\n- JSON for item data.",
@@ -233,14 +236,17 @@ export function loadStarter() {
     template: "agent_start"
   };
 
-  globalData.projects[globalData.currentProject] = { ...defaultProjectState, ...starter };
-  loadCurrentStateToUI();
+  const merged = { ...defaultProjectState, ...starter };
+  globalData.projects[globalData.currentProject] = merged;
+  await saveLargeFieldsToIDB(globalData.currentProject, merged); // IDB wins on hydrate, so seed it
+  await loadCurrentStateToUI();
   scheduleSave();
   toast("Starter loaded");
 }
 
 // Sync Store -> globalData in memory
 workspaceStore.listen((newState) => {
+    if (switching) return;
     if (!globalData.projects || !globalData.projects[globalData.currentProject]) return;
     
     // SAFETY: Only merge known workspace fields, never overwrite the projects object itself
@@ -250,3 +256,22 @@ workspaceStore.listen((newState) => {
     
     Object.assign(globalData.projects[globalData.currentProject], safeState);
 });
+
+export async function deleteProject(name) {
+    if (!globalData.projects[name] || Object.keys(globalData.projects).length <= 1) return false;
+    if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; }
+    switching = true;
+    try {
+        delete globalData.projects[name];
+        await deleteLargeFieldsFromIDB(name);
+        if (globalData.currentProject === name) {
+            globalData.currentProject = Object.keys(globalData.projects)[0];
+            await loadCurrentStateToUI();
+        }
+        saveGlobal(globalData);
+    } finally {
+        switching = false;
+    }
+    window.dispatchEvent(new CustomEvent('project-switched', { detail: globalData.currentProject }));
+    return true;
+}

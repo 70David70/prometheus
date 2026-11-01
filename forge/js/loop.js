@@ -37,6 +37,7 @@ export function startLoop() {
 
 export function stopLoop(reason) {
   loopState.enabled = false;
+  loopState.pendingCompact = false;
   $("loopToggleBtn").textContent = "Enable Auto-Loop";
   $("loopToggleBtn").style.background = "";
   $("loopToggleBtn").style.borderColor = "";
@@ -255,7 +256,11 @@ export async function executeLoopActions(parsed) {
   if (parsed.agentState && parsed.agentState.tool_calls && parsed.agentState.tool_calls.length) {
     const tr = await loopExecuteTools(parsed.agentState.tool_calls);
     if (!tr.ok) allOk = false;
-    execResults.push(...tr.results.map(r => ({ command: `TOOL:${r.name}`, ok: r.ok, error: r.result })));
+    execResults.push(...tr.results.map(r => ({
+      command: `TOOL:${r.name}`,
+      ok: r.ok,
+      error: typeof r.result === 'object' ? JSON.stringify(r.result) : String(r.result)
+    })));
     reportParts.push("TOOLS EXECUTED:\n" + tr.results.map(r => {
       const statusIcon = r.ok ? "✓" : "✗";
       const argsStr = r.args ? JSON.stringify(r.args) : "{}";
