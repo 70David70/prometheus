@@ -229,6 +229,13 @@ async function createWindow() {
       });
     }
 
+    // Sites without a project dock: check right after the page loads whether the chat is new.
+    if (!(provider.capabilities && provider.capabilities.projects)) {
+      view.webContents.once('did-finish-load', () => {
+        if (bodyViews.has(agentId)) transport.probeSession(agentId, '');
+      });
+    }
+
     view.webContents.loadURL(provider.url);
     showTab(agentId);
     return agentId;

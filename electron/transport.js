@@ -111,16 +111,14 @@ function registerTransport({ forgeContents, providers }) {
   // dock-capable agent that has been registered (dock.tabId != null); otherwise
   // the "not open" snapshot. windowId is omitted because Forge's dockState does
   // not contain that field and never read it.
-  function currentDockSnapshot() {
-    for (const a of agents.values()) {
-      if (!DOCK_PROVIDERS.has(a.providerId)) continue;
-      if (a.dock && a.dock.tabId != null) return publicDock(a.dock);
-    }
-    return { stage: 'none', detail: '', provider: null, project: '', tabId: null };
+  function currentDocks() {
+    return Array.from(agents.values())
+      .filter((a) => a.dock && a.dock.tabId != null)
+      .map((a) => publicDock(a.dock));
   }
 
   // Ask the script inside an agent's page to do something, and wait for its answer.
-  function askView(agent, msg) {
+  function askView(agent, msg, timeoutMs) {
     const wc = agent && agent.view;
     if (!wc || wc.isDestroyed()) {
       return Promise.resolve({ ok: false, error: 'That AI tab is not open yet. Click its tab once and let the page load.' });
@@ -130,7 +128,7 @@ function registerTransport({ forgeContents, providers }) {
       const timer = setTimeout(() => {
         pendingReplies.delete(replyId);
         resolve({ ok: false, error: 'The AI page did not answer in time. Reload that tab and retry.' });
-      }, VIEW_REPLY_TIMEOUT_MS);
+      }, timeoutMs || VIEW_REPLY_TIMEOUT_MS);
       pendingReplies.set(replyId, { resolve, timer });
       wc.send('transport:to-view', { msg, replyId });
     });
@@ -139,8 +137,8 @@ function registerTransport({ forgeContents, providers }) {
   // Called by main.js when the user connects an agent. Returns the agent id, or
   // null for an unknown site. Connecting a site that already has an agent
   // returns the existing agent instead of making a second one.
-  function createAgent(providerId) {
-    const existing = agentForProvider(providerId);
+  function createAgent(providerId, opts) {
+    const existing = (opts && opts.allowDuplicate) ? null : agentForProvider(providerId);
     if (existing) return existing.id;
     const provider = providers.find((p) => p.id === providerId);
     if (!provider) return null;
@@ -230,19 +228,35 @@ function registerTransport({ forgeContents, providers }) {
         const m = /Project "([^"]+)"/.exec(msg.detail || '');
         project = (m && m[1]) || prev.requestedProject || '';
       }
-      setDockState(agent, {
+      const applyDock = () => setDockState(agent, {
         stage: msg.stage || 'none',
         detail: msg.detail || '',
         project,
         provider: agent.providerId,
         tabId
       });
+      // On "ready", find out first whether the chat is new, so Forge already
+      // knows it by the time it sees the dock is ready.
+      if (msg.stage === 'ready') probeSession(agent.id, project).then(applyDock, applyDock);
+      else applyDock();
       return;
     }
 
     // dock-manager's "I'm here" ping. No state change needed: attachView
     // has already published dock.tabId for this agent.
-    if (msg.action === 'DOCK_HELLO') return;
+    // A new document with a dock-manager has just loaded. If a dock was in
+    // progress, the old document (and its setup run) is gone: ask the new one.
+    if (msg.action === 'DOCK_HELLO') {
+      const want = agent.dockWant;
+      const stage = getDockState(agent).stage;
+      const inProgress = stage === 'loading' || stage === 'selecting' || stage === 'creating';
+      if (want && inProgress && want.retries < 3) {
+        want.retries++;
+        console.log('[transport] page replaced while docking; re-sending dock request (' + want.retries + '/3)');
+        askView(agent, { action: 'DOCK_SETUP', project: want.project });
+      }
+      return;
+    }
   });
 
   // Answers from AI pages to our questions.
@@ -263,30 +277,19 @@ function registerTransport({ forgeContents, providers }) {
   //                           connect. Always re-runs the sync.
   // Returns a { ok, error?, skipped?, deferred? } object; the caller wraps
   // it with action: 'DOCK_RESULT'. Real progress arrives via DOCK_STATE.
-  function handleDockRequest(providerId, projectName, isHard, force) {
+  function handleDockRequest(agentId, projectName, isHard, force) {
     force = force || isHard;
 
-    if (!providerId) {
-      return { ok: false, error: 'No provider specified for dock sync.' };
+    const agent = agentId == null ? null : agents.get(Number(agentId));
+    if (!agent) {
+      if (!isHard && !force) return { ok: true, deferred: true };
+      return { ok: false, error: 'No AI tab is selected. Connect an agent first, then try Dock & Sync again.' };
     }
-
-    const agent = agentForProvider(providerId);
+    const providerId = agent.providerId;
 
     if (!DOCK_PROVIDERS.has(providerId)) {
       if (!isHard) return { ok: true, skipped: true };
-      const label = agent ? agent.label : providerId;
-      return { ok: false, error: label + ' has no project sync.' };
-    }
-
-    if (!agent) {
-      if (!isHard && !force) return { ok: true, deferred: true };
-      const known = providers.find((p) => p.id === providerId);
-      return {
-        ok: false,
-        error: known
-          ? 'Connect a ' + known.label + ' agent first, then try Dock & Sync again.'
-          : 'Unknown provider: ' + providerId
-      };
+      return { ok: false, error: agent.label + ' has no project sync.' };
     }
 
     const wc = agent.view;
@@ -303,6 +306,7 @@ function registerTransport({ forgeContents, providers }) {
       return { ok: true };
     }
 
+    agent.dockWant = { project: projectName, retries: 0 };   // remembered so a page reload mid-dock can resume
     setDockState(agent, {
       stage: 'selecting',
       detail: 'Syncing project "' + projectName + '"',
@@ -339,7 +343,7 @@ function registerTransport({ forgeContents, providers }) {
         const tabs = describeTabs();
         return [{
           action: 'PING_RESULT', ok: true, aiTabs: tabs.length, tabs,
-          selectedTabId: selectedAgentId, urls: tabs.map((t) => t.url), dock: currentDockSnapshot()
+          selectedTabId: selectedAgentId, urls: tabs.map((t) => t.url), docks: currentDocks()
         }];
       }
 
@@ -394,8 +398,11 @@ function registerTransport({ forgeContents, providers }) {
 
       case 'DOCK_ENSURE':
       case 'DOCK_ENSURE_AND_SYNC': {
+        let target = selectedAgentId;
+        if (d.tabId != null) target = Number(d.tabId);
+        else if (d.provider) { const a = agentForProvider(d.provider); target = a ? a.id : null; }
         const result = handleDockRequest(
-          d.provider || null,
+          target,
           String(d.projectName || ''),
           d.action === 'DOCK_ENSURE_AND_SYNC',
           d.force === true
@@ -427,18 +434,12 @@ function registerTransport({ forgeContents, providers }) {
 
     // If the removed agent was the last dock-capable one, tell Forge the dock
     // is gone so its "Dock: ready · project" label does not linger.
-    if (DOCK_PROVIDERS.has(agent.providerId)) {
-      let anyOtherDockAgent = false;
-      for (const a of agents.values()) {
-        if (DOCK_PROVIDERS.has(a.providerId)) { anyOtherDockAgent = true; break; }
-      }
-      if (!anyOtherDockAgent) {
-        pushToForge({
-          action: 'DOCK_STATE',
-          stage: 'none', detail: '', project: '',
-          provider: null, tabId: null
-        });
-      }
+    if (agent.dock) {
+      pushToForge({
+        action: 'DOCK_STATE',
+        stage: 'none', detail: '', project: '',
+        provider: agent.providerId, tabId: agent.id, removed: true
+      });
     }
 
     pushToForge({
@@ -456,10 +457,25 @@ function registerTransport({ forgeContents, providers }) {
   function dockEnsure(agentId, projectName) {
     const agent = agents.get(agentId);
     if (!agent) return { ok: false, error: 'Unknown agent id: ' + agentId };
-    return handleDockRequest(agent.providerId, projectName, true, true);
+    return handleDockRequest(agent.id, projectName, true, true);
   }
 
-  return { createAgent, attachView, removeAgent, dockEnsure };
+
+    // Ask the page (its provider hook decides) whether the chat is brand new.
+  async function probeSession(agentId, project) {
+    const agent = agents.get(agentId);
+    if (!agent || !agent.view) return;
+    const res = await askView(agent, { action: 'SESSION_PROBE', project: project || '' }, 3000);
+    if (!agents.has(agent.id)) return;
+    agent.newSession = !!(res && res.ok && res.newSession);
+    console.log('[transport] session probe', agent.providerId, JSON.stringify(res));
+    pushToForge({
+      action: 'SESSION_INFO', tabId: agent.id, newSession: agent.newSession,
+      supported: !!(res && res.supported), detail: (res && (res.detail || res.error)) || ''
+    });
+  }
+
+  return { createAgent, attachView, removeAgent, dockEnsure, probeSession };
 }
 
 module.exports = { registerTransport };

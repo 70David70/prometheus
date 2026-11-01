@@ -20,7 +20,6 @@
             "reason": "not opened yet",
             "phase": "",
             "selected": true,
-            "isDock": false,
             "displayLabel": "Qwen (not opened yet)"
           }
         ]
@@ -44,7 +43,6 @@
             "reason": "not opened yet",
             "phase": "",
             "selected": true,
-            "isDock": false,
             "displayLabel": "Qwen (not opened yet)"
           },
           {
@@ -56,7 +54,6 @@
             "reason": "not opened yet",
             "phase": "",
             "selected": false,
-            "isDock": false,
             "displayLabel": "DeepSeek (not opened yet)"
           }
         ]
@@ -84,7 +81,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen (not opened yet)"
             },
             {
@@ -96,7 +92,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek (not opened yet)"
             }
           ],
@@ -105,13 +100,7 @@
             "https://chat.qwen.ai/",
             "https://chat.deepseek.com/"
           ],
-          "dock": {
-            "stage": "none",
-            "detail": "",
-            "provider": null,
-            "project": "",
-            "tabId": null
-          }
+          "docks": []
         }
       ]
     }
@@ -138,7 +127,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": false,
-              "isDock": false,
               "displayLabel": "Qwen (not opened yet)"
             },
             {
@@ -150,7 +138,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "DeepSeek (not opened yet)"
             }
           ]
@@ -168,7 +155,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": false,
-              "isDock": false,
               "displayLabel": "Qwen (not opened yet)"
             },
             {
@@ -180,7 +166,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "DeepSeek (not opened yet)"
             }
           ]
@@ -242,7 +227,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen (not opened yet)"
             },
             {
@@ -254,7 +238,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek (not opened yet)"
             }
           ]
@@ -272,7 +255,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen (not opened yet)"
             },
             {
@@ -284,7 +266,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek (not opened yet)"
             }
           ]
@@ -421,8 +402,8 @@
       "reply": [
         {
           "action": "DOCK_RESULT",
-          "ok": false,
-          "error": "No provider specified for dock sync."
+          "ok": true,
+          "deferred": true
         }
       ]
     }
@@ -439,7 +420,7 @@
         {
           "action": "DOCK_RESULT",
           "ok": false,
-          "error": "nope has no project sync."
+          "error": "No AI tab is selected. Connect an agent first, then try Dock & Sync again."
         }
       ]
     }
@@ -456,7 +437,7 @@
         {
           "action": "DOCK_RESULT",
           "ok": true,
-          "skipped": true
+          "deferred": true
         }
       ]
     }
@@ -521,7 +502,6 @@
               "reason": "",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen"
             },
             {
@@ -533,7 +513,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek (not opened yet)"
             }
           ],
@@ -542,13 +521,15 @@
             "https://chat.qwen.ai/",
             "https://chat.deepseek.com/"
           ],
-          "dock": {
-            "stage": "none",
-            "detail": "",
-            "project": "",
-            "provider": "qwen",
-            "tabId": 1
-          }
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
         }
       ]
     }
@@ -662,7 +643,6 @@
               "reason": "",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen"
             },
             {
@@ -674,7 +654,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek (not opened yet)"
             }
           ],
@@ -683,13 +662,15 @@
             "https://chat.qwen.ai/",
             "https://chat.deepseek.com/"
           ],
-          "dock": {
-            "stage": "selecting",
-            "detail": "Opening project \"alpha\"",
-            "project": "",
-            "provider": "qwen",
-            "tabId": 1
-          }
+          "docks": [
+            {
+              "stage": "selecting",
+              "detail": "Opening project \"alpha\"",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
         }
       ]
     }
@@ -706,16 +687,15 @@
     }
   },
   {
-    "kind": "forge-push",
+    "kind": "to-view-101",
     "data": {
-      "channel": "transport:to-forge",
+      "channel": "transport:to-view",
       "payload": {
-        "action": "DOCK_STATE",
-        "stage": "ready",
-        "detail": "Project \"alpha\" is open and ready",
-        "project": "alpha",
-        "provider": "qwen",
-        "tabId": 1
+        "msg": {
+          "action": "SESSION_PROBE",
+          "project": "alpha"
+        },
+        "replyId": 2
       }
     }
   },
@@ -740,7 +720,6 @@
               "reason": "",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen"
             },
             {
@@ -752,7 +731,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek (not opened yet)"
             }
           ],
@@ -761,15 +739,44 @@
             "https://chat.qwen.ai/",
             "https://chat.deepseek.com/"
           ],
-          "dock": {
-            "stage": "ready",
-            "detail": "Project \"alpha\" is open and ready",
-            "project": "alpha",
-            "provider": "qwen",
-            "tabId": 1
-          }
+          "docks": [
+            {
+              "stage": "selecting",
+              "detail": "Opening project \"alpha\"",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
         }
       ]
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "selecting",
+        "detail": "Syncing project \"alpha\"",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "to-view-101",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "DOCK_SETUP",
+          "project": "alpha"
+        },
+        "replyId": 3
+      }
     }
   },
   {
@@ -811,7 +818,7 @@
           "action": "DOCK_SETUP",
           "project": "alpha"
         },
-        "replyId": 2
+        "replyId": 4
       }
     }
   },
@@ -836,7 +843,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 2,
+      "replyId": 4,
       "res": {
         "ok": true
       }
@@ -865,7 +872,7 @@
           "action": "DOCK_SETUP",
           "project": "beta"
         },
-        "replyId": 3
+        "replyId": 5
       }
     }
   },
@@ -889,7 +896,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 3,
+      "replyId": 5,
       "res": {
         "ok": false,
         "error": "boom"
@@ -933,7 +940,7 @@
           "action": "DOCK_SETUP",
           "project": "gamma"
         },
-        "replyId": 4
+        "replyId": 6
       }
     }
   },
@@ -957,7 +964,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 4,
+      "replyId": 6,
       "res": null
     }
   },
@@ -998,7 +1005,7 @@
           "action": "DOCK_SETUP",
           "project": "delta"
         },
-        "replyId": 5
+        "replyId": 7
       }
     }
   },
@@ -1022,7 +1029,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 5,
+      "replyId": 7,
       "res": {
         "ok": true
       }
@@ -1040,16 +1047,15 @@
     }
   },
   {
-    "kind": "forge-push",
+    "kind": "to-view-101",
     "data": {
-      "channel": "transport:to-forge",
+      "channel": "transport:to-view",
       "payload": {
-        "action": "DOCK_STATE",
-        "stage": "ready",
-        "detail": "finished without a name",
-        "project": "delta",
-        "provider": "qwen",
-        "tabId": 1
+        "msg": {
+          "action": "SESSION_PROBE",
+          "project": "delta"
+        },
+        "replyId": 8
       }
     }
   },
@@ -1122,7 +1128,6 @@
               "reason": "",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen"
             },
             {
@@ -1134,7 +1139,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek (not opened yet)"
             }
           ],
@@ -1143,13 +1147,15 @@
             "https://chat.qwen.ai/",
             "https://chat.deepseek.com/"
           ],
-          "dock": {
-            "stage": "none",
-            "detail": "",
-            "project": "",
-            "provider": "qwen",
-            "tabId": 1
-          }
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
         }
       ]
     }
@@ -1164,7 +1170,7 @@
           "prompt": "hello",
           "requestId": "r1"
         },
-        "replyId": 6
+        "replyId": 9
       }
     }
   },
@@ -1172,7 +1178,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 6,
+      "replyId": 9,
       "res": {
         "ok": true
       }
@@ -1206,7 +1212,7 @@
           "prompt": "again",
           "requestId": "r2"
         },
-        "replyId": 7
+        "replyId": 10
       }
     }
   },
@@ -1214,7 +1220,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 7,
+      "replyId": 10,
       "res": {
         "ok": false,
         "error": "Typed the prompt but the composer did not clear."
@@ -1306,7 +1312,6 @@
               "reason": "Receiving response",
               "phase": "streaming",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen [busy]"
             },
             {
@@ -1318,7 +1323,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek (not opened yet)"
             }
           ],
@@ -1327,13 +1331,15 @@
             "https://chat.qwen.ai/",
             "https://chat.deepseek.com/"
           ],
-          "dock": {
-            "stage": "none",
-            "detail": "",
-            "project": "",
-            "provider": "qwen",
-            "tabId": 1
-          }
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
         }
       ]
     }
@@ -1431,7 +1437,6 @@
               "reason": "",
               "phase": "idle",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen [ready]"
             },
             {
@@ -1443,7 +1448,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek (not opened yet)"
             }
           ],
@@ -1452,13 +1456,15 @@
             "https://chat.qwen.ai/",
             "https://chat.deepseek.com/"
           ],
-          "dock": {
-            "stage": "none",
-            "detail": "",
-            "project": "",
-            "provider": "qwen",
-            "tabId": 1
-          }
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
         }
       ]
     }
@@ -1489,6 +1495,8 @@
         "captureStatus": "complete",
         "captureReason": "",
         "captureHow": "marker:x",
+        "partialAnswer": "",
+        "thinkingTail": "",
         "requestId": "r1",
         "tabId": 1,
         "fromSelectedTab": true
@@ -1517,6 +1525,8 @@
         "captureStatus": "unknown",
         "captureReason": "",
         "captureHow": "",
+        "partialAnswer": "",
+        "thinkingTail": "",
         "requestId": null,
         "tabId": 1,
         "fromSelectedTab": true
@@ -1547,6 +1557,8 @@
         "captureStatus": "failed",
         "captureReason": "Cancelled by user.",
         "captureHow": "",
+        "partialAnswer": "",
+        "thinkingTail": "",
         "requestId": "r2",
         "tabId": 1,
         "fromSelectedTab": true
@@ -1561,7 +1573,7 @@
         "msg": {
           "action": "CANCEL_CAPTURE"
         },
-        "replyId": 8
+        "replyId": 11
       }
     }
   },
@@ -1569,7 +1581,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 8,
+      "replyId": 11,
       "res": {
         "ok": true
       }
@@ -1597,7 +1609,7 @@
         "msg": {
           "action": "CANCEL_CAPTURE"
         },
-        "replyId": 9
+        "replyId": 12
       }
     }
   },
@@ -1605,7 +1617,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 9,
+      "replyId": 12,
       "res": {
         "ok": false,
         "error": "nothing to cancel"
@@ -1635,7 +1647,7 @@
         "msg": {
           "action": "CANCEL_CAPTURE"
         },
-        "replyId": 10
+        "replyId": 13
       }
     }
   },
@@ -1643,7 +1655,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 10
+      "replyId": 13
     }
   },
   {
@@ -1730,7 +1742,6 @@
               "reason": "",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen"
             },
             {
@@ -1742,7 +1753,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek (not opened yet)"
             }
           ],
@@ -1751,13 +1761,15 @@
             "https://chat.qwen.ai/",
             "https://chat.deepseek.com/"
           ],
-          "dock": {
-            "stage": "none",
-            "detail": "",
-            "project": "",
-            "provider": "qwen",
-            "tabId": 1
-          }
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
         }
       ]
     }
@@ -1870,7 +1882,6 @@
               "reason": "",
               "phase": "",
               "selected": false,
-              "isDock": false,
               "displayLabel": "Qwen"
             },
             {
@@ -1882,7 +1893,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "DeepSeek (not opened yet)"
             }
           ]
@@ -1900,7 +1910,6 @@
               "reason": "",
               "phase": "",
               "selected": false,
-              "isDock": false,
               "displayLabel": "Qwen"
             },
             {
@@ -1912,7 +1921,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "DeepSeek (not opened yet)"
             }
           ]
@@ -1948,7 +1956,7 @@
           "prompt": "to deepseek",
           "requestId": "r6"
         },
-        "replyId": 11
+        "replyId": 14
       }
     }
   },
@@ -1956,7 +1964,7 @@
     "kind": "view-reply",
     "data": {
       "view": 102,
-      "replyId": 11,
+      "replyId": 14,
       "res": {
         "ok": true
       }
@@ -2059,6 +2067,8 @@
         "captureStatus": "complete",
         "captureReason": "",
         "captureHow": "",
+        "partialAnswer": "",
+        "thinkingTail": "",
         "requestId": "r6",
         "tabId": 2,
         "fromSelectedTab": true
@@ -2087,7 +2097,6 @@
               "reason": "",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen"
             },
             {
@@ -2099,7 +2108,6 @@
               "reason": "Unsupported provider host: chat.deepseek.com",
               "phase": "unsupported",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek [unavailable]"
             }
           ]
@@ -2117,7 +2125,6 @@
               "reason": "",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen"
             },
             {
@@ -2129,7 +2136,6 @@
               "reason": "Unsupported provider host: chat.deepseek.com",
               "phase": "unsupported",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek [unavailable]"
             }
           ]
@@ -2160,6 +2166,8 @@
         "captureStatus": "complete",
         "captureReason": "",
         "captureHow": "",
+        "partialAnswer": "",
+        "thinkingTail": "",
         "requestId": "r6",
         "tabId": 2,
         "fromSelectedTab": false
@@ -2187,7 +2195,6 @@
               "reason": "",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen"
             },
             {
@@ -2199,7 +2206,6 @@
               "reason": "Unsupported provider host: chat.deepseek.com",
               "phase": "unsupported",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek [unavailable]"
             }
           ],
@@ -2208,13 +2214,15 @@
             "https://chat.qwen.ai/",
             "https://chat.deepseek.com/"
           ],
-          "dock": {
-            "stage": "none",
-            "detail": "",
-            "project": "",
-            "provider": "qwen",
-            "tabId": 1
-          }
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
         }
       ]
     }
@@ -2237,13 +2245,7 @@
           "tabs": [],
           "selectedTabId": null,
           "urls": [],
-          "dock": {
-            "stage": "none",
-            "detail": "",
-            "provider": null,
-            "project": "",
-            "tabId": null
-          }
+          "docks": []
         }
       ]
     }
@@ -2327,7 +2329,7 @@
         {
           "action": "DOCK_RESULT",
           "ok": false,
-          "error": "Connect a Qwen agent first, then try Dock & Sync again."
+          "error": "No AI tab is selected. Connect an agent first, then try Dock & Sync again."
         }
       ]
     }
@@ -2344,7 +2346,7 @@
         {
           "action": "DOCK_RESULT",
           "ok": false,
-          "error": "Connect a Qwen agent first, then try Dock & Sync again."
+          "error": "No AI tab is selected. Connect an agent first, then try Dock & Sync again."
         }
       ]
     }
@@ -2361,7 +2363,7 @@
         {
           "action": "DOCK_RESULT",
           "ok": false,
-          "error": "nope has no project sync."
+          "error": "No AI tab is selected. Connect an agent first, then try Dock & Sync again."
         }
       ]
     }
@@ -2390,7 +2392,6 @@
             "reason": "not opened yet",
             "phase": "",
             "selected": true,
-            "isDock": false,
             "displayLabel": "Qwen (not opened yet)"
           }
         ]
@@ -2432,7 +2433,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen (not opened yet)"
             }
           ],
@@ -2440,13 +2440,7 @@
           "urls": [
             "https://chat.qwen.ai/"
           ],
-          "dock": {
-            "stage": "none",
-            "detail": "",
-            "provider": null,
-            "project": "",
-            "tabId": null
-          }
+          "docks": []
         }
       ]
     }
@@ -2486,7 +2480,6 @@
               "reason": "",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen"
             }
           ],
@@ -2494,13 +2487,15 @@
           "urls": [
             "https://chat.qwen.ai/"
           ],
-          "dock": {
-            "stage": "none",
-            "detail": "",
-            "project": "",
-            "provider": "qwen",
-            "tabId": 1
-          }
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
         }
       ]
     }
@@ -2522,7 +2517,6 @@
             "reason": "",
             "phase": "",
             "selected": true,
-            "isDock": false,
             "displayLabel": "Qwen"
           },
           {
@@ -2534,7 +2528,6 @@
             "reason": "not opened yet",
             "phase": "",
             "selected": false,
-            "isDock": false,
             "displayLabel": "DeepSeek (not opened yet)"
           }
         ]
@@ -2623,7 +2616,6 @@
               "reason": "",
               "phase": "idle",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen [ready]"
             },
             {
@@ -2635,7 +2627,6 @@
               "reason": "Unsupported provider host: chat.deepseek.com",
               "phase": "unsupported",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek [unavailable]"
             }
           ],
@@ -2644,13 +2635,15 @@
             "https://chat.qwen.ai/",
             "https://chat.deepseek.com/"
           ],
-          "dock": {
-            "stage": "none",
-            "detail": "",
-            "project": "",
-            "provider": "qwen",
-            "tabId": 1
-          }
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
         }
       ]
     }
@@ -2721,6 +2714,8 @@
         "captureStatus": "complete",
         "captureReason": "",
         "captureHow": "",
+        "partialAnswer": "",
+        "thinkingTail": "",
         "requestId": "d1",
         "tabId": 1,
         "fromSelectedTab": true
@@ -2749,7 +2744,6 @@
               "reason": "",
               "phase": "idle",
               "selected": false,
-              "isDock": false,
               "displayLabel": "Qwen [ready]"
             },
             {
@@ -2761,7 +2755,6 @@
               "reason": "Unsupported provider host: chat.deepseek.com",
               "phase": "unsupported",
               "selected": true,
-              "isDock": false,
               "displayLabel": "DeepSeek [unavailable]"
             }
           ]
@@ -2779,7 +2772,6 @@
               "reason": "",
               "phase": "idle",
               "selected": false,
-              "isDock": false,
               "displayLabel": "Qwen [ready]"
             },
             {
@@ -2791,7 +2783,6 @@
               "reason": "Unsupported provider host: chat.deepseek.com",
               "phase": "unsupported",
               "selected": true,
-              "isDock": false,
               "displayLabel": "DeepSeek [unavailable]"
             }
           ]
@@ -2840,6 +2831,8 @@
         "captureStatus": "complete",
         "captureReason": "",
         "captureHow": "",
+        "partialAnswer": "",
+        "thinkingTail": "",
         "requestId": "d1",
         "tabId": 1,
         "fromSelectedTab": false
@@ -2868,7 +2861,6 @@
               "reason": "",
               "phase": "idle",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen [ready]"
             },
             {
@@ -2880,7 +2872,6 @@
               "reason": "Unsupported provider host: chat.deepseek.com",
               "phase": "unsupported",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek [unavailable]"
             }
           ]
@@ -2898,7 +2889,6 @@
               "reason": "",
               "phase": "idle",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen [ready]"
             },
             {
@@ -2910,7 +2900,6 @@
               "reason": "Unsupported provider host: chat.deepseek.com",
               "phase": "unsupported",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek [unavailable]"
             }
           ]
@@ -2983,16 +2972,15 @@
     }
   },
   {
-    "kind": "forge-push",
+    "kind": "to-view-201",
     "data": {
-      "channel": "transport:to-forge",
+      "channel": "transport:to-view",
       "payload": {
-        "action": "DOCK_STATE",
-        "stage": "ready",
-        "detail": "Project \"alpha\" is open and ready",
-        "project": "alpha",
-        "provider": "qwen",
-        "tabId": 1
+        "msg": {
+          "action": "SESSION_PROBE",
+          "project": "alpha"
+        },
+        "replyId": 3
       }
     }
   },
@@ -3017,7 +3005,6 @@
               "reason": "",
               "phase": "idle",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen [ready]"
             },
             {
@@ -3029,7 +3016,6 @@
               "reason": "Unsupported provider host: chat.deepseek.com",
               "phase": "unsupported",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek [unavailable]"
             }
           ],
@@ -3038,13 +3024,15 @@
             "https://chat.qwen.ai/",
             "https://chat.deepseek.com/"
           ],
-          "dock": {
-            "stage": "ready",
-            "detail": "Project \"alpha\" is open and ready",
-            "project": "alpha",
-            "provider": "qwen",
-            "tabId": 1
-          }
+          "docks": [
+            {
+              "stage": "selecting",
+              "detail": "Syncing project \"alpha\"",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
         }
       ]
     }
@@ -3070,7 +3058,6 @@
             "reason": "not opened yet",
             "phase": "",
             "selected": true,
-            "isDock": false,
             "displayLabel": "Qwen (not opened yet)"
           }
         ]
@@ -3094,7 +3081,6 @@
             "reason": "not opened yet",
             "phase": "",
             "selected": true,
-            "isDock": false,
             "displayLabel": "Qwen (not opened yet)"
           },
           {
@@ -3106,7 +3092,6 @@
             "reason": "not opened yet",
             "phase": "",
             "selected": false,
-            "isDock": false,
             "displayLabel": "DeepSeek (not opened yet)"
           }
         ]
@@ -3162,7 +3147,6 @@
               "reason": "",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen"
             },
             {
@@ -3174,7 +3158,6 @@
               "reason": "",
               "phase": "",
               "selected": false,
-              "isDock": false,
               "displayLabel": "DeepSeek"
             }
           ],
@@ -3183,13 +3166,15 @@
             "https://chat.qwen.ai/",
             "https://chat.deepseek.com/"
           ],
-          "dock": {
-            "stage": "none",
-            "detail": "",
-            "project": "",
-            "provider": "qwen",
-            "tabId": 1
-          }
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
         }
       ]
     }
@@ -3203,8 +3188,9 @@
         "stage": "none",
         "detail": "",
         "project": "",
-        "provider": null,
-        "tabId": null
+        "provider": "qwen",
+        "tabId": 1,
+        "removed": true
       }
     }
   },
@@ -3225,7 +3211,6 @@
             "reason": "",
             "phase": "",
             "selected": true,
-            "isDock": false,
             "displayLabel": "DeepSeek"
           }
         ]
@@ -3260,7 +3245,6 @@
               "reason": "",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "DeepSeek"
             }
           ],
@@ -3268,13 +3252,7 @@
           "urls": [
             "https://chat.deepseek.com/"
           ],
-          "dock": {
-            "stage": "none",
-            "detail": "",
-            "provider": null,
-            "project": "",
-            "tabId": null
-          }
+          "docks": []
         }
       ]
     }
@@ -3311,13 +3289,7 @@
           "tabs": [],
           "selectedTabId": null,
           "urls": [],
-          "dock": {
-            "stage": "none",
-            "detail": "",
-            "provider": null,
-            "project": "",
-            "tabId": null
-          }
+          "docks": []
         }
       ]
     }
@@ -3353,7 +3325,6 @@
             "reason": "not opened yet",
             "phase": "",
             "selected": true,
-            "isDock": false,
             "displayLabel": "Qwen (not opened yet)"
           }
         ]
@@ -3388,7 +3359,6 @@
               "reason": "not opened yet",
               "phase": "",
               "selected": true,
-              "isDock": false,
               "displayLabel": "Qwen (not opened yet)"
             }
           ],
@@ -3396,13 +3366,7 @@
           "urls": [
             "https://chat.qwen.ai/"
           ],
-          "dock": {
-            "stage": "none",
-            "detail": "",
-            "provider": null,
-            "project": "",
-            "tabId": null
-          }
+          "docks": []
         }
       ]
     }
