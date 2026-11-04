@@ -1,6 +1,8 @@
 // forge/js/main.js
 import { $, toast, copyText, downloadText, autoGrow, sleep, setTransport, updateLoopStatus, askUser } from './dom.js';
-import { bindElement, workspaceStore, loadLargeFieldsFromIDB, saveLargeFieldsToIDB, clearAllLargeFieldsIDB } from './store.js';
+import { bindElement, workspaceStore, loadLargeFieldsFromIDB, saveLargeFieldsToIDB, clearAllLargeFieldsIDB, loadChatHistoryFromIDB, saveChatHistoryToIDB } from './store.js';
+import { marked } from 'marked';
+import DOMPurify from 'dompurify';
 import {
     stateFields, defaultProjectState,
     getGlobalData, setGlobalData, clearAllData, saveGlobal,
@@ -30,6 +32,1110 @@ import {
 import { setPromptSender, sendPrompt } from './transport.js';
 
 let lastParsed = null;
+let chatHistory = []; // §22 Step 2: In-memory chat history for the UI, synced to IDB
+
+// ============================================
+// §22 Phase 1: Sidebar Toggle Logic
+// ============================================
+function setupSidebarToggles() {
+    const leftSidebar = $('leftSidebar');
+    const rightSidebar = $('rightSidebar');
+
+    // Toggle buttons in the top bar
+    const btnToggleLeft = $('btnToggleLeft');
+    const btnToggleRight = $('btnToggleRight');
+    // Collapse buttons inside the sidebars
+    const btnCollapseLeft = $('btnCollapseLeft');
+    const btnCollapseRight = $('btnCollapseRight');
+
+    if (btnToggleLeft) {
+        btnToggleLeft.addEventListener('click', () => {
+            leftSidebar.classList.toggle('collapsed');
+        });
+    }
+    if (btnToggleRight) {
+        btnToggleRight.addEventListener('click', () => {
+            rightSidebar.classList.toggle('collapsed');
+        });
+    }
+    if (btnCollapseLeft) {
+        btnCollapseLeft.addEventListener('click', () => {
+            leftSidebar.classList.add('collapsed');
+        });
+    }
+    if (btnCollapseRight) {
+        btnCollapseRight.addEventListener('click', () => {
+            rightSidebar.classList.add('collapsed');
+        });
+    }
+}
+
+// ============================================
+// §22 Phase 2: Project List, Context Menu, Empty State, Modals
+// ============================================
+
+// --- Modal System ---
+function showModal(title, contentHtml) {
+    const container = $('modalContainer');
+    if (!container) return;
+    container.innerHTML = `
+        <div class="modal-overlay" id="activeModal">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h2>${title}</h2>
+                    <button class="modal-close" onclick="document.getElementById('activeModal').remove()">✕</button>
+                </div>
+                <div class="modal-body">${contentHtml}</div>
+            </div>
+        </div>
+    `;
+    // Close on overlay click
+    container.querySelector('.modal-overlay').addEventListener('click', (e) => {
+        if (e.target === e.currentTarget) e.target.remove();
+    });
+}
+
+// Settings: the real inputs still live in the hidden legacy UI (their existing
+// listeners do the saving). These fields copy values in and out of them.
+function openSettingsModal() {
+    showModal('Settings', `
+        <div class="settings-group">
+            <div class="section-label">Bridge connection</div>
+            <label class="field-caption" for="setBridgeUrl">Bridge URL</label>
+            <input id="setBridgeUrl" type="text">
+            <label class="field-caption" for="setBridgeToken">Bridge token</label>
+            <input id="setBridgeToken" type="password" placeholder="Paste the contents of ~/.config/qwen-cockpit/bridge-token">
+            <div class="settings-row">
+                <button id="setTestBridge">Test bridge</button>
+                <span id="setBridgeStatus" class="hint"></span>
+            </div>
+        </div>
+        <div class="settings-group">
+            <div class="section-label">Project folder</div>
+            <p class="hint">Prometheus needs the folder twice: a path for running commands, and a linked folder for writing files. Both must be the same folder.</p>
+            <label class="field-caption" for="setProjectPath">Path for commands</label>
+            <input id="setProjectPath" type="text" placeholder="/home/you/projects/my-app">
+            <div class="settings-row">
+                <button id="setFindPath">Find by name</button>
+                <button id="setLoadTree">Load project tree</button>
+            </div>
+            <div class="settings-row">
+                <button id="setSelectDir">Link folder for writing files…</button>
+                <span id="setDirStatus" class="hint"></span>
+            </div>
+        </div>
+    `);
+
+    const legacy = (id) => $(id);
+    const mirrorInput = (modalId, legacyId) => {
+        const m = $(modalId), l = legacy(legacyId);
+        if (!m || !l) return;
+        m.value = l.value;
+        m.addEventListener('input', () => {
+            l.value = m.value;
+            l.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        m.addEventListener('change', () => {
+            l.value = m.value;
+            l.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+    };
+    mirrorInput('setBridgeUrl', 'bridgeUrl');
+    mirrorInput('setBridgeToken', 'bridgeToken');
+    mirrorInput('setProjectPath', 'projectPath');
+
+    const proxy = (modalId, legacyId) => {
+        const m = $(modalId);
+        if (m) m.addEventListener('click', () => { const l = legacy(legacyId); if (l) l.click(); });
+    };
+    proxy('setTestBridge', 'testBridgeBtn');
+    proxy('setFindPath', 'findPathBtn');
+    proxy('setLoadTree', 'loadTreeBtn');
+    proxy('setSelectDir', 'selectDirBtn');
+
+    // Keep the status texts live while the modal is open.
+    const mirror = setInterval(() => {
+        const bs = $('setBridgeStatus');
+        if (!bs) { clearInterval(mirror); return; }
+        bs.textContent = (legacy('bridgeStatus') || {}).textContent || '';
+        $('setDirStatus').textContent = (legacy('dirStatus') || {}).textContent || '';
+    }, 400);
+}
+
+// Tools & plugins: reads what loadPlugins() already rendered, and "Run"
+// presses the matching hidden button so the existing logic is reused.
+function openToolsModal() {
+    const cards = Array.from(document.querySelectorAll('#pluginList > div'));
+    showModal('Tools & plugins', '<div id="toolsModalBody"></div>');
+    const body = $('toolsModalBody');
+    if (!body) return;
+
+    if (!cards.length) {
+        const p = document.createElement('p');
+        p.className = 'placeholder-text';
+        p.textContent = 'No tools loaded yet. Open Settings and check that the bridge token is correct.';
+        body.appendChild(p);
+        return;
+    }
+
+    for (const card of cards) {
+        const name = ((card.querySelector('strong') || {}).textContent || 'Plugin').trim();
+        const desc = ((card.querySelector('p') || {}).textContent || (card.querySelector('.hint') || {}).textContent || '').trim();
+        const runBtn = card.querySelector('.run-tool-btn');
+
+        const row = document.createElement('div');
+        row.className = 'tool-card';
+
+        const info = document.createElement('div');
+        const title = document.createElement('div');
+        title.className = 'tool-card-title';
+        title.textContent = name;
+        info.appendChild(title);
+        if (desc) {
+            const d = document.createElement('div');
+            d.className = 'hint';
+            d.textContent = desc;
+            info.appendChild(d);
+        }
+        row.appendChild(info);
+
+        if (runBtn) {
+            const b = document.createElement('button');
+            b.textContent = 'Run';
+            b.addEventListener('click', () => runBtn.click());
+            row.appendChild(b);
+        }
+        body.appendChild(row);
+    }
+
+    const con = $('pluginConsole');
+    if (con) {
+        const label = document.createElement('div');
+        label.className = 'section-label';
+        label.style.padding = '12px 0 6px';
+        label.textContent = 'Plugin log';
+        const pre = document.createElement('pre');
+        pre.className = 'full-prompt-box';
+        pre.textContent = con.textContent;
+        body.appendChild(label);
+        body.appendChild(pre);
+    }
+}
+
+function hideModal() {
+    const modal = $('activeModal');
+    if (modal) modal.remove();
+}
+
+// --- Project List Rendering ---
+function renderProjectList() {
+    const panel = $('projectListPanel');
+    if (!panel) return;
+    panel.innerHTML = '';
+
+    const data = getGlobalData();
+    const projectNames = Object.keys(data.projects || {}).sort();
+
+    const titleHost = $('agentTabsContainer');
+    if (titleHost) {
+        titleHost.textContent = '';
+        const t = document.createElement('button');
+        t.className = 'topbar-title';
+        t.textContent = welcomeMode ? '' : (data.currentProject || 'Prometheus');
+        t.title = 'Close project and go back to the start screen';
+        t.style.display = welcomeMode ? 'none' : '';
+        t.addEventListener('click', showWelcome);
+        titleHost.appendChild(t);
+    }
+
+    if (projectNames.length === 0) {
+        panel.innerHTML = '<p class="placeholder-text">No projects yet.</p>';
+        return;
+    }
+
+    for (const name of projectNames) {
+        const item = document.createElement('div');
+        item.className = 'project-item' + (name === data.currentProject ? ' active' : '');
+        item.dataset.project = name;
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'project-item-name';
+        nameEl.textContent = name;
+
+        const menuBtn = document.createElement('button');
+        menuBtn.className = 'project-item-menu';
+        menuBtn.textContent = '⋯';
+        menuBtn.title = 'Project options';
+
+        // Click project name to switch
+        item.addEventListener('click', () => {
+            enterProject();
+            if (name !== data.currentProject) {
+                switchProject(name);
+                toast(`Switched to ${name}`);
+            }
+        });
+
+        // Click "..." to show context menu
+        menuBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            showProjectMenu(name, e);
+        });
+
+        item.appendChild(nameEl);
+        item.appendChild(menuBtn);
+        panel.appendChild(item);
+    }
+}
+
+// --- Project Context Menu ---
+let activeContextMenu = null;
+
+function showProjectMenu(projectName, event) {
+    // Remove any existing menu
+    hideContextMenu();
+
+    const menu = document.createElement('div');
+    menu.className = 'context-menu';
+    menu.style.left = event.clientX + 'px';
+    menu.style.top = event.clientY + 'px';
+
+    // Rename option
+    const renameBtn = document.createElement('button');
+    renameBtn.className = 'context-menu-item';
+    renameBtn.textContent = '✏️ Rename';
+    renameBtn.addEventListener('click', () => {
+        hideContextMenu();
+        renameProject(projectName);
+    });
+
+    // Delete option
+    const deleteBtn = document.createElement('button');
+    deleteBtn.className = 'context-menu-item danger';
+    deleteBtn.textContent = '🗑️ Delete';
+    deleteBtn.addEventListener('click', () => {
+        hideContextMenu();
+        confirmDeleteProject(projectName);
+    });
+
+    menu.appendChild(renameBtn);
+    menu.appendChild(deleteBtn);
+    document.body.appendChild(menu);
+    activeContextMenu = menu;
+
+    // Adjust position if menu goes off-screen
+    const rect = menu.getBoundingClientRect();
+    if (rect.right > window.innerWidth) {
+        menu.style.left = (window.innerWidth - rect.width - 8) + 'px';
+    }
+    if (rect.bottom > window.innerHeight) {
+        menu.style.top = (window.innerHeight - rect.height - 8) + 'px';
+    }
+
+    // Close on click outside
+    setTimeout(() => {
+        document.addEventListener('click', hideContextMenu);
+    }, 0);
+}
+
+function hideContextMenu() {
+    if (activeContextMenu) {
+        activeContextMenu.remove();
+        activeContextMenu = null;
+    }
+    document.removeEventListener('click', hideContextMenu);
+}
+
+// --- Rename Project ---
+async function renameProject(oldName) {
+    const newName = await askUser(`Rename "${oldName}" to:`, oldName);
+    if (!newName || newName.trim() === '' || newName.trim() === oldName) return;
+
+    const trimmed = newName.trim();
+    const data = getGlobalData();
+
+    if (data.projects[trimmed]) {
+        alert('A project with that name already exists.');
+        return;
+    }
+
+    // Move project data to new name
+    data.projects[trimmed] = data.projects[oldName];
+    delete data.projects[oldName];
+
+    // Update currentProject if it was the renamed one
+    if (data.currentProject === oldName) {
+        data.currentProject = trimmed;
+    }
+
+    saveGlobal(data);
+    renderProjectList();
+    renderProjectSelect(); // Update the legacy dropdown too
+    toast(`Renamed to "${trimmed}"`);
+}
+
+// --- Delete Project (with confirmation) ---
+async function confirmDeleteProject(name) {
+    const data = getGlobalData();
+    if (Object.keys(data.projects).length <= 1) {
+        alert('Cannot delete the last project.');
+        return;
+    }
+    if (confirm(`Delete project "${name}"? This cannot be undone.`)) {
+        await deleteProject(name);
+        renderProjectList();
+        toast(`Deleted "${name}"`);
+    }
+}
+
+// --- Create Project (from sidebar or empty state) ---
+async function createProjectFromUI() {
+    const name = await askUser('Enter new project name:');
+    if (!name || !name.trim()) return;
+    const trimmed = name.trim();
+    const data = getGlobalData();
+    if (data.projects[trimmed]) {
+        alert('Project already exists.');
+        return;
+    }
+    data.projects[trimmed] = { ...defaultProjectState };
+    await switchProject(trimmed);
+    renderProjectList();
+    renderProjectSelect();
+    enterProject();
+    toast(`Created "${trimmed}"`);
+}
+
+// --- Empty State ---
+function showEmptyState() {
+    const empty = $('emptyStatePanel');
+    const chat = $('chatArea');
+    if (empty) empty.style.display = 'flex';
+    if (chat) chat.style.display = 'none';
+}
+
+function hideEmptyState() {
+    if (welcomeMode) return;
+    const empty = $('emptyStatePanel');
+    const chat = $('chatArea');
+    if (empty) empty.style.display = 'none';
+    if (chat) chat.style.display = 'flex';
+}
+
+// ============================================
+// Start screen (welcome mode), file tree, sidebar resizing
+// ============================================
+let welcomeMode = true;
+
+function showWelcome() {
+    welcomeMode = true;
+    renderWelcomeRecent();
+    showEmptyState();
+    for (const id of ['leftSidebar', 'rightSidebar']) {
+        const el = $(id);
+        if (el) el.classList.add('collapsed');
+    }
+    renderProjectList();
+}
+
+function enterProject() {
+    if (!welcomeMode) return;
+    welcomeMode = false;
+    hideEmptyState();
+    const left = $('leftSidebar');
+    if (left) left.classList.remove('collapsed');
+    renderProjectList();
+    refreshFileTree();
+}
+
+function openProjectByName(name) {
+    enterProject();
+    if (name !== getGlobalData().currentProject) switchProject(name);
+    else refreshFileTree();
+}
+
+function renderWelcomeRecent() {
+    const host = $('welcomeRecent');
+    if (!host) return;
+    host.textContent = '';
+    const data = getGlobalData();
+    const names = Object.keys(data.projects || {}).sort();
+    if (!names.length) return;
+    // Last-used project first.
+    names.sort((a, b) => (b === data.currentProject) - (a === data.currentProject));
+
+    const label = document.createElement('div');
+    label.className = 'section-label';
+    label.style.padding = '0 0 4px';
+    label.textContent = 'Open a project';
+    host.appendChild(label);
+
+    for (const name of names) {
+        const b = document.createElement('button');
+        b.className = 'welcome-project';
+        b.textContent = name + (name === data.currentProject ? '   (last opened)' : '');
+        b.addEventListener('click', () => openProjectByName(name));
+        host.appendChild(b);
+    }
+}
+
+// ---- File tree (left sidebar) ----
+let treeTimer = null;
+let treeBusy = false;
+let lastTreePath = '';
+
+function scheduleTreeRefresh() {
+    clearTimeout(treeTimer);
+    treeTimer = setTimeout(refreshFileTree, 800);
+}
+
+function treeMessage(host, text, buttonLabel, onClick) {
+    host.textContent = '';
+    const p = document.createElement('p');
+    p.className = 'placeholder-text';
+    p.style.padding = '24px 12px';
+    p.textContent = text;
+    host.appendChild(p);
+    if (buttonLabel) {
+        const b = document.createElement('button');
+        b.textContent = buttonLabel;
+        b.style.display = 'block';
+        b.style.margin = '0 auto';
+        b.addEventListener('click', onClick);
+        host.appendChild(b);
+    }
+}
+
+async function refreshFileTree() {
+    const host = $('fileTree');
+    const title = $('filesTitle');
+    if (!host || welcomeMode) return;
+
+    const cwd = String(workspaceStore.get().projectPath || '').trim();
+    lastTreePath = cwd;
+
+    if (!cwd) {
+        if (title) title.textContent = 'Files';
+        treeMessage(host, 'No folder set for this project yet.', 'Set folder…', openSettingsModal);
+        return;
+    }
+    if (title) title.textContent = cwd.split('/').filter(Boolean).pop() || cwd;
+
+    if (!bridgeSettings.token) {
+        treeMessage(host, 'Add your bridge token to see the files.', 'Open Settings', openSettingsModal);
+        return;
+    }
+    if (treeBusy) { scheduleTreeRefresh(); return; }
+    treeBusy = true;
+
+    try {
+        const res = await fetch(
+            bridgeSettings.url + '/tree?cwd=' + encodeURIComponent(cwd) + '&depth=3',
+            { headers: bridgeHeaders() }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+            treeMessage(host, 'The bridge rejected the token.', 'Open Settings', openSettingsModal);
+            return;
+        }
+        if (!res.ok || data.error) {
+            treeMessage(host, data.error || ('Could not read the folder (HTTP ' + res.status + ').'));
+            return;
+        }
+
+        host.textContent = '';
+        const box = document.createElement('div');
+        box.className = 'tree-lines';
+        const lines = String(data.tree || '').split('\n').filter(l => l.trim());
+        for (const line of lines.slice(0, 1500)) {
+            const row = document.createElement('div');
+            row.className = 'tree-line' + (/\/\s*$/.test(line) ? ' dir' : '');
+            row.textContent = line; // textContent: file names are untrusted
+            box.appendChild(row);
+        }
+        if (lines.length > 1500 || data.truncated) {
+            const more = document.createElement('div');
+            more.className = 'hint';
+            more.textContent = '… list cut short';
+            box.appendChild(more);
+        }
+        host.appendChild(box);
+    } catch (e) {
+        treeMessage(host, 'Could not reach the bridge.');
+    } finally {
+        treeBusy = false;
+    }
+}
+
+function setupFileTree() {
+    const btn = $('btnRefreshFiles');
+    if (btn) btn.addEventListener('click', () => refreshFileTree());
+
+    for (const ev of ['fileWritten', 'patchApplied', 'commandExecuted']) {
+        window.CockpitAPI.on(ev, scheduleTreeRefresh);
+    }
+    window.addEventListener('project-switched', scheduleTreeRefresh);
+    window.addEventListener('bridge-authenticated', scheduleTreeRefresh);
+    try {
+        // Refresh when the project path changes (set in Settings or via "Find by name").
+        workspaceStore.listen((value) => {
+            if (String((value && value.projectPath) || '').trim() !== lastTreePath) scheduleTreeRefresh();
+        });
+    } catch (e) { /* no listen(): the refresh button still works */ }
+}
+
+// ---- Resizable sidebars, remembered between launches ----
+const LAYOUT_KEY = 'prometheus-ui-layout';
+
+function setupLayoutResize() {
+    const root = document.documentElement;
+    const app = $('appContainer');
+    const cssVar = { left: '--sidebar-width', right: '--right-sidebar-width' };
+    const limits = { left: [200, 560], right: [280, 720] };
+
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}') || {}; } catch (e) { saved = {}; }
+    const persist = () => { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(saved)); } catch (e) { } };
+    const apply = (side, px) => root.style.setProperty(cssVar[side], px + 'px');
+
+    for (const side of ['left', 'right']) {
+        const px = Number(saved[side]);
+        if (px >= limits[side][0] && px <= limits[side][1]) apply(side, px);
+    }
+
+    function wire(handleId, side) {
+        const h = $(handleId);
+        if (!h) return;
+
+        h.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            h.setPointerCapture(e.pointerId);
+            app.classList.add('resizing');
+            h.classList.add('dragging');
+
+            const move = (ev) => {
+                const w = side === 'left'
+                    ? ev.clientX - $('leftSidebar').getBoundingClientRect().left
+                    : window.innerWidth - ev.clientX;
+                const px = Math.max(limits[side][0], Math.min(limits[side][1], Math.round(w)));
+                apply(side, px);
+                saved[side] = px;
+            };
+            const up = () => {
+                h.removeEventListener('pointermove', move);
+                h.removeEventListener('pointerup', up);
+                h.removeEventListener('pointercancel', up);
+                app.classList.remove('resizing');
+                h.classList.remove('dragging');
+                persist();
+            };
+            h.addEventListener('pointermove', move);
+            h.addEventListener('pointerup', up);
+            h.addEventListener('pointercancel', up);
+        });
+
+        h.addEventListener('dblclick', () => {
+            root.style.removeProperty(cssVar[side]);
+            delete saved[side];
+            persist();
+        });
+    }
+    wire('resizerLeft', 'left');
+    wire('resizerRight', 'right');
+}
+
+// --- Wire up Phase 2 buttons ---
+function setupPhase2Buttons() {
+    // Sidebar: New Project
+    const btnNew = $('btnNewProject');
+    if (btnNew) btnNew.addEventListener('click', createProjectFromUI);
+
+    // Sidebar: Settings (placeholder modal)
+    const btnSettings = $('btnOpenSettings');
+    if (btnSettings) {
+        btnSettings.addEventListener('click', () => {
+            openSettingsModal();
+        });
+    }
+
+    // Sidebar: Tools & Plugins (placeholder modal)
+    const btnTools = $('btnOpenTools');
+    if (btnTools) {
+        btnTools.addEventListener('click', () => {
+            openToolsModal();
+        });
+    }
+
+    // Empty State buttons
+    const btnEmptyCreate = $('btnEmptyCreate');
+    if (btnEmptyCreate) btnEmptyCreate.addEventListener('click', createProjectFromUI);
+
+    const btnEmptyOpen = $('btnEmptyOpen');
+    if (btnEmptyOpen) {
+        btnEmptyOpen.addEventListener('click', () => {
+            const leftSidebar = $('leftSidebar');
+            openSettingsModal();
+        });
+    }
+
+    // Show empty state if no projects exist
+    const data = getGlobalData();
+    if (Object.keys(data.projects || {}).length === 0) {
+        showEmptyState();
+    } else {
+        hideEmptyState();
+    }
+}
+
+// ============================================
+// §22 Phase 4: Chat input, template selector, provider picker
+// ============================================
+
+function setupChatInput() {
+    const input = $('chatInput');
+    const sendBtn = $('chatSendBtn');
+    const templateHost = $('templateSelectHost');
+    const templateSelect = $('template');
+
+    // Move the existing template selector into the new input bar.
+    // This keeps all old template logic working unchanged.
+    if (templateHost && templateSelect && templateSelect.parentElement !== templateHost) {
+        templateHost.appendChild(templateSelect);
+    }
+
+    if (input) {
+        autoGrow(input);
+
+        input.addEventListener('input', () => {
+            autoGrow(input);
+        });
+
+        input.addEventListener('keydown', async (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                await sendChatInput();
+            }
+        });
+    }
+
+    if (sendBtn) {
+        sendBtn.addEventListener('click', async () => {
+            await sendChatInput();
+        });
+    }
+
+    const pasteBtn = $('pasteReplyBtn');
+    if (pasteBtn) {
+        pasteBtn.addEventListener('click', () => showPasteReplyCard(workspaceStore.get().aiResponse || ''));
+    }
+
+    const providerBtn = $('providerPickerBtn');
+    if (providerBtn) {
+        providerBtn.title = 'Click: choose an agent. Right-click: close the current AI page.';
+        providerBtn.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            if (selectedTabId == null) { toast('No AI page is open.'); return; }
+            window.postMessage({ type: 'FROM_COCKPIT', action: 'CLOSE_AGENT', tabId: selectedTabId }, '*');
+            toast('Closing AI page…');
+        });
+        providerBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleProviderMenu();
+        });
+    }
+
+    const providerDot = $('providerStatusDot');
+    if (providerDot) {
+        providerDot.addEventListener('click', () => {
+            if (providerDot.classList.contains('red')) {
+                showProviderDebugModal();
+            }
+        });
+    }
+
+    // Close provider menu when clicking anywhere else.
+    document.addEventListener('click', () => {
+        const menu = $('providerMenu');
+        if (menu) menu.classList.remove('open');
+    });
+
+    renderProviderPicker();
+    renderProviderStatus();
+}
+
+async function sendChatInput() {
+    const input = $('chatInput');
+    if (!input) return;
+
+    const typed = input.value.trim();
+
+    // After the loop sends a report, the template stays on "agent_report" (or
+    // "compact"). A new typed task needs the normal start template.
+    if (typed) {
+        const tpl = workspaceStore.get().template;
+        if (tpl === 'agent_report' || tpl === 'compact') {
+            workspaceStore.setKey('template', 'agent_start');
+        }
+    }
+
+    if (typed) {
+        // The visible chat message is exactly what the user typed.
+        lastUserDisplayText = typed;
+
+        // For now, typed chat messages become the TASK field.
+        // Phase 5/6 may introduce a richer message model.
+        workspaceStore.setKey('task', typed);
+        scheduleSave();
+    } else {
+        lastUserDisplayText = workspaceStore.get().task || '';
+    }
+
+    // Build the real prompt from the existing prompt system.
+    let promptText = '';
+    if (typed) {
+        promptText = await buildPrompt();
+    } else {
+        promptText = $("promptOut").value || await buildPrompt();
+    }
+
+    const sent = await sendPromptGuarded(promptText);
+
+    if (sent && typed) {
+        input.value = '';
+        autoGrow(input);
+    }
+}
+
+function toggleProviderMenu() {
+    const menu = $('providerMenu');
+    if (!menu) return;
+    menu.classList.toggle('open');
+}
+
+function renderProviderPicker() {
+    const btn = $('providerPickerBtn');
+    const menu = $('providerMenu');
+    if (!btn || !menu) return;
+
+    const current = knownTabs.find(t => t.tabId === selectedTabId);
+
+    if (current) {
+        const providerMeta = availableProviders.find(p => p.id === current.provider);
+        btn.textContent = providerMeta
+            ? providerMeta.label
+            : `${current.provider || 'agent'} · ${current.title || 'AI tab'}`;
+    } else {
+        btn.textContent = 'Connect provider';
+    }
+
+    menu.innerHTML = '';
+
+    const providers = (availableProviders && availableProviders.length)
+        ? availableProviders
+        : knownTabs.map(t => ({
+            id: t.provider,
+            label: t.provider || t.title || 'Agent',
+            connected: true
+          }));
+
+    if (!providers.length) {
+        const item = document.createElement('div');
+        item.className = 'context-menu-item';
+        item.style.cursor = 'default';
+        item.style.opacity = '0.75';
+        item.textContent = 'No providers available.';
+        menu.appendChild(item);
+        renderProviderStatus();
+        return;
+    }
+
+    for (const p of providers) {
+        const connectedAgent = knownTabs.find(t => t.provider === p.id);
+        const isSelected = !!(connectedAgent && connectedAgent.tabId === selectedTabId);
+
+        const item = document.createElement('button');
+        item.className = 'context-menu-item' + (isSelected ? ' active' : '');
+
+        let suffix = '';
+        if (isSelected) suffix = ' ✓';
+        else if (connectedAgent) suffix = ' (connected)';
+
+        item.textContent = `${p.label || p.id}${p.note ? ' — ' + p.note : ''}${suffix}`;
+
+        item.addEventListener('click', (e) => {
+            e.stopPropagation();
+            menu.classList.remove('open');
+            connectProviderFromUI(p.id);
+        });
+
+        menu.appendChild(item);
+    }
+
+    renderProviderStatus();
+}
+
+function connectProviderFromUI(providerId) {
+    setTransport('Transport: connecting provider…', '#facc15');
+    window.postMessage({
+        type: 'FROM_COCKPIT',
+        action: 'CONNECT_PROVIDER',
+        providerId: providerId
+    }, '*');
+}
+
+function renderProviderStatus() {
+    const dot = $('providerStatusDot');
+    const text = $('providerStatusText');
+    if (!dot || !text) return;
+
+    const state = sessionStatus.state;
+    const reason = sessionStatus.reason || '';
+    const transportText = $('transportStatus') ? $('transportStatus').textContent : '';
+
+    dot.className = 'status-dot';
+    dot.title = '';
+
+    if (state === 'ready') {
+        dot.classList.add('green');
+        text.textContent = 'Agent ready';
+        dot.title = 'Agent is ready.';
+    } else if (state === 'busy') {
+        dot.classList.add('yellow');
+        text.textContent = 'Agent busy';
+        dot.title = reason || 'Agent is busy.';
+    } else if (state === 'needs_input') {
+        dot.classList.add('orange');
+        text.textContent = 'Agent needs input';
+        dot.title = reason || 'The AI page needs your attention.';
+    } else if (state === 'unavailable') {
+        dot.classList.add('red');
+        text.textContent = 'Agent unavailable';
+        dot.title = [reason, transportText].filter(Boolean).join('\n');
+    } else {
+        text.textContent = selectedTabId == null ? 'No agent selected' : 'Agent status unknown';
+        dot.title = selectedTabId == null ? 'No agent selected.' : 'Agent has not reported a status yet.';
+    }
+}
+
+function showProviderDebugModal() {
+    const transportText = $('transportStatus') ? $('transportStatus').textContent : '';
+    const dockText = $('dockStatus') ? $('dockStatus').textContent : '';
+
+    const details = [
+        `State: ${sessionStatus.state}`,
+        `Reason: ${sessionStatus.reason || '(none)'}`,
+        `Tab ID: ${sessionStatus.tabId == null ? '(none)' : sessionStatus.tabId}`,
+        `Tab URL: ${sessionStatus.tabUrl || '(none)'}`,
+        ``,
+        `Transport: ${transportText || '(none)'}`,
+        `Dock: ${dockText || '(none)'}`
+    ].join('\n');
+
+    showModal('🔎 Provider Debug', `<pre style="white-space: pre-wrap; margin:0;">${details}</pre>`);
+}
+
+// ============================================
+// §22 Phase 3: Chat renderer, streaming bubble, full prompt viewer
+// ============================================
+
+let streamingDiv = null;
+let streamingRequestId = null;
+
+// Short view of an AI reply: status, counts and the SUMMARY section.
+function summarizeReply(text) {
+    let p = null;
+    try { p = parseAgentResponse(text); } catch (e) { p = null; }
+
+    const rawStatus = p ? ((p.agentState && p.agentState.status) || p.status || '') : '';
+    const status = String(rawStatus).split('\n')[0].trim().toUpperCase().slice(0, 24);
+
+    const count = (arr, one, many) =>
+        (arr && arr.length) ? arr.length + ' ' + (arr.length === 1 ? one : many) : '';
+    const bits = p ? [
+        count(p.files, 'file', 'files'),
+        count(p.patches, 'patch', 'patches'),
+        count(p.commands, 'command', 'commands'),
+        count(p.readFiles, 'file to read', 'files to read')
+    ].filter(Boolean) : [];
+
+    let summary = (p && p.summary) ? p.summary : '';
+    const fromSummary = !!summary;
+    if (!summary) {
+        const flat = String(text || '').replace(/```[\s\S]*?```/g, '').trim();
+        summary = flat.length > 500 ? flat.slice(0, 500).trimEnd() + '…' : flat;
+    }
+    return { status, bits, summary, fromSummary };
+}
+
+function fillAssistantBubble(bubble, text, streaming) {
+    bubble.textContent = '';
+    const s = summarizeReply(text);
+
+    const metaParts = [s.status, ...s.bits].filter(Boolean);
+    if (metaParts.length && !streaming) {
+        const meta = document.createElement('div');
+        meta.className = 'reply-meta';
+        meta.textContent = metaParts.join(' · ');
+        bubble.appendChild(meta);
+    }
+
+    if (!streaming || s.fromSummary) {
+        const body = document.createElement('div');
+        // SECURITY: markdown from the AI page, sanitized before rendering.
+        body.innerHTML = DOMPurify.sanitize(marked.parse(s.summary || '*(no summary in this reply)*'));
+        bubble.appendChild(body);
+    }
+
+    if (streaming) {
+        const note = document.createElement('div');
+        note.className = 'reply-meta';
+        note.textContent = 'Receiving reply… ' + String(text || '').length + ' characters';
+        bubble.appendChild(note);
+        return;
+    }
+
+    const details = document.createElement('details');
+    details.className = 'full-reply-details';
+    const sum = document.createElement('summary');
+    sum.className = 'full-reply-summary';
+    sum.textContent = 'Show full reply';
+    const full = document.createElement('div');
+    full.className = 'full-reply-body';
+    full.innerHTML = DOMPurify.sanitize(marked.parse(String(text || '')));
+    details.appendChild(sum);
+    details.appendChild(full);
+    details.addEventListener('toggle', () => {
+        sum.textContent = details.open ? 'Hide full reply' : 'Show full reply';
+    });
+    bubble.appendChild(details);
+}
+
+function clearStreamingBubble() {
+    if (streamingDiv) {
+        streamingDiv.remove();
+        streamingDiv = null;
+        streamingRequestId = null;
+    }
+}
+
+function renderStreamingProgress(text, requestId) {
+    const panel = $('chatMessagesPanel');
+    if (!panel) return;
+
+    // If a new request started streaming, replace the old streaming bubble.
+    if (!streamingDiv || !streamingDiv.isConnected || streamingRequestId !== requestId) {
+        clearStreamingBubble();
+
+        const row = document.createElement('div');
+        row.className = 'chat-row assistant';
+
+        const bubble = document.createElement('div');
+        bubble.className = 'chat-bubble assistant streaming';
+
+        row.appendChild(bubble);
+        panel.appendChild(row);
+
+        streamingDiv = bubble;
+        streamingRequestId = requestId;
+    }
+
+    // SECURITY: progress text is markdown from the AI page; sanitize before rendering.
+    fillAssistantBubble(streamingDiv, text || '', true);
+
+    panel.scrollTop = panel.scrollHeight;
+}
+
+function getUserDisplayText() {
+    if (!(lastUserDisplayText && lastUserDisplayText.trim())) {
+        const tpl = workspaceStore.get().template;
+        if (tpl === 'agent_report') return 'Action report sent to the AI';
+        if (tpl === 'compact') return 'Saving project memory…';
+    }
+    // Phase 4's chat input will set lastUserDisplayText to exactly what the user typed.
+    // Until then, use the current TASK as the human-readable message.
+    if (lastUserDisplayText && lastUserDisplayText.trim()) {
+        return lastUserDisplayText.trim();
+    }
+
+    const task = workspaceStore.get().task || '';
+    if (task.trim()) {
+        return task.trim();
+    }
+
+    // Old prompt-builder workflow: no explicit user chat line exists yet.
+    // Show a short label and keep the real generated prompt behind the expander.
+    return 'Generated prompt';
+}
+
+// §22 Step 3 / Phase 3: Render chat history safely into the new chat panel
+function renderChatHistory() {
+    const panel = $('chatMessagesPanel');
+    if (!panel) return;
+
+    clearStreamingBubble();
+    panel.innerHTML = '';
+
+    if (chatHistory.length === 0) {
+        panel.innerHTML = '<p class="placeholder-text">No messages yet. Send a prompt to begin.</p>';
+        return;
+    }
+
+    for (const msg of chatHistory) {
+        const row = document.createElement('div');
+
+        if (msg.role === 'user') {
+            row.className = 'chat-row user';
+
+            const bubble = document.createElement('div');
+            bubble.className = 'chat-bubble user';
+
+            // Show only the user-facing text, not the full generated prompt.
+            // For old history entries that stored the full prompt in `text`,
+            // collapse them to a short label and expose the full prompt below.
+            let userDisplay = msg.text || '';
+            if (!msg.fullPrompt && userDisplay.length > 300) {
+                userDisplay = 'Generated prompt';
+            }
+            bubble.textContent = userDisplay;
+
+            // If we stored the full generated prompt, add an expander button.
+            const fullPrompt = msg.fullPrompt || (msg.text && msg.text.length > 300 ? msg.text : '');
+            if (fullPrompt && fullPrompt !== userDisplay) {
+                const details = document.createElement('details');
+                details.className = 'full-prompt-details';
+
+                const summary = document.createElement('summary');
+                summary.className = 'full-prompt-summary';
+                summary.textContent = '🔍 View full generated prompt';
+
+                const fullBox = document.createElement('pre');
+                fullBox.className = 'full-prompt-box';
+                fullBox.textContent = fullPrompt; // textContent is safe
+
+                details.appendChild(summary);
+                details.appendChild(fullBox);
+                bubble.appendChild(details);
+            }
+
+            row.appendChild(bubble);
+
+        } else if (msg.role === 'assistant') {
+            row.className = 'chat-row assistant';
+
+            const bubble = document.createElement('div');
+            bubble.className = 'chat-bubble assistant';
+
+            // SECURITY: parse markdown, then sanitize.
+            fillAssistantBubble(bubble, msg.text || '', false);
+
+            row.appendChild(bubble);
+        }
+
+        panel.appendChild(row);
+    }
+
+    panel.scrollTop = panel.scrollHeight;
+}
 
 // Capture completion is separate from transport connectivity and session readiness.
 // Manually pasted/edited response text is treated as user-provided input.
@@ -41,6 +1147,7 @@ let lastCaptureStatus = "unknown";
 let pendingRequestId = null;
 let selectedTabId = null;
 let knownTabs = [];
+let availableProviders = []; // §22 Phase 4.1: full provider list from transport
 
 // Session state of the SELECTED target tab only.
 // 'ready' | 'busy' | 'needs_input' | 'unavailable' | 'unknown'
@@ -74,6 +1181,7 @@ function updateSessionStatus(state, reason, tabUrl, tabId) {
     el.style.color = SESSION_COLORS[state] || '#94a3b8';
     el.title = reason || '';
     refreshDockIndicator();
+    renderProviderStatus(); // §22 Phase 4
 }
 
 function renderTargetTabs(tabs, selected) {
@@ -111,6 +1219,8 @@ function renderTargetTabs(tabs, selected) {
         selectedTabId = knownTabs[0].tabId;
         sel.value = String(selectedTabId);
     }
+
+    renderProviderPicker(); // §22 Phase 4
 }
 
 // ---------- Dock (dedicated AI window) ----------
@@ -255,6 +1365,7 @@ window.CockpitAPI = {
 
         try {
             const { data } = await postRun(cmd, cwd, jobId);
+            this.emit('commandExecuted', { command: cmd, cwd: cwd, result: data });
             return data;
         } catch (e) {
             return { code: -1, error: e.message, stdout: '', stderr: '' };
@@ -279,6 +1390,246 @@ window.CockpitAPI = {
         try { localStorage.setItem(`cockpit-plugin-${id}`, JSON.stringify(obj)); } catch (e) { }
     }
 };
+
+// ============================================
+// §22 Phase 1.1: Workspace Activity Feed & Mini-Terminal
+// (Must be AFTER window.CockpitAPI is defined)
+// ============================================
+function initWorkspacePanel() {
+    const workspacePanel = $('workspacePanel');
+    if (!workspacePanel) return;
+    
+    workspacePanel.innerHTML = `
+        <div class="workspace-feed" id="workspaceFeed">
+            <p class="placeholder-text">Workspace activity will appear here.</p>
+        </div>
+        <div class="workspace-terminal" id="workspaceTerminal">
+            <div class="workspace-terminal-bar">
+                <span class="workspace-terminal-header" id="wsTerminalCmd">$ ready</span>
+                <button id="wsTermClear" title="Clear terminal output">Clear</button>
+                <button id="wsTermMax" title="Make the terminal big (Esc to restore)">⤢ Maximize</button>
+            </div>
+            <pre class="workspace-terminal-output" id="wsTerminalOut">Waiting for commands...</pre>
+        </div>
+    `;
+    
+    // Parsed-reply details are rendered into #checklist (legacy UI). Show it here.
+    const checklistEl = $('checklist');
+    const feedEl = $('workspaceFeed');
+    if (checklistEl && feedEl) feedEl.after(checklistEl);
+
+    // Wire up toolbar buttons to existing legacy functions
+    const wsBuildPromptBtn = $('wsBuildPromptBtn');
+    const wsParseBtn = $('wsParseBtn');
+    const wsWriteFilesBtn = $('wsWriteFilesBtn');
+    const wsApplyPatchesBtn = $('wsApplyPatchesBtn');
+    const wsLoopToggleBtn = $('wsLoopToggleBtn');
+    
+    if (wsBuildPromptBtn) {
+        wsBuildPromptBtn.addEventListener('click', async () => {
+            await loadProjectTree({ silent: true });
+            $("promptOut").value = await buildPrompt();
+            toast("Prompt built");
+        });
+    }
+    
+    if (wsParseBtn) {
+        wsParseBtn.addEventListener('click', async () => {
+            // Trigger the legacy parse button
+            const parseBtn = $('parseBtn');
+            if (parseBtn) parseBtn.click();
+        });
+    }
+    
+    if (wsWriteFilesBtn) {
+        wsWriteFilesBtn.addEventListener('click', async () => {
+            await writeAllFiles(lastParsed);
+        });
+    }
+    
+    if (wsApplyPatchesBtn) {
+        wsApplyPatchesBtn.addEventListener('click', async () => {
+            await applyAllPatches(lastParsed);
+        });
+    }
+    
+    if (wsLoopToggleBtn) {
+        const loopLabel = wsLoopToggleBtn.querySelector('.btn-label');
+        const syncLoopButton = () => {
+            const on = !!loopState.enabled;
+            wsLoopToggleBtn.classList.toggle('on', on);
+            if (loopLabel) loopLabel.textContent = on ? 'Auto-loop: ON' : 'Auto-loop';
+
+            const banner = $('loopBanner');
+            if (banner) {
+                banner.style.display = on ? 'flex' : 'none';
+                const bt = $('loopBannerText');
+                if (bt) bt.textContent = ($('loopStatus') || {}).textContent || 'Loop: armed';
+                const stopBtn = $('loopBannerStop');
+                if (stopBtn) stopBtn.onclick = () => { const b = $('loopStopBtn'); if (b) b.click(); };
+            }
+        };
+        wsLoopToggleBtn.addEventListener('click', () => {
+            const loopToggleBtn = $('loopToggleBtn');
+            if (loopToggleBtn) loopToggleBtn.click();
+            syncLoopButton();
+        });
+        // The loop can also stop by itself (DONE, errors), so watch the legacy loop controls.
+        const loopWatch = new MutationObserver(syncLoopButton);
+        for (const id of ['loopToggleBtn', 'loopStatus']) {
+            const el = $(id);
+            if (el) loopWatch.observe(el, { childList: true, characterData: true, subtree: true, attributes: true });
+        }
+        syncLoopButton();
+    }
+}
+
+// Right sidebar: three tabs (Reply / Activity / Terminal) so each gets the full height.
+function setupWorkspaceTabs() {
+    const panel = $('workspacePanel');
+    if (!panel || $('wsTabs')) return;
+
+    const prev = panel.previousElementSibling;
+    if (prev && prev.classList.contains('section-label')) prev.remove();
+
+    const defs = [
+        { id: 'reply', label: 'Reply', nodes: [$('checklist')] },
+        { id: 'activity', label: 'Activity', nodes: [$('workspaceFeed')] },
+    ];
+
+    const bar = document.createElement('div');
+    bar.className = 'ws-tabs';
+    bar.id = 'wsTabs';
+    panel.before(bar);
+
+    const tabs = {}, panes = {};
+    let active = 'reply';
+
+    function show(id) {
+        if (!panes[id]) return;
+        active = id;
+        for (const k of Object.keys(panes)) {
+            panes[k].classList.toggle('active', k === id);
+            tabs[k].classList.toggle('active', k === id);
+        }
+        tabs[id].classList.remove('has-new');
+    }
+    function flag(id) {
+        if (id !== active && tabs[id]) tabs[id].classList.add('has-new');
+    }
+
+    for (const d of defs) {
+        const pane = document.createElement('div');
+        pane.className = 'ws-pane';
+        d.nodes.forEach(n => { if (n) pane.appendChild(n); });
+        panel.appendChild(pane);
+        panes[d.id] = pane;
+
+        const tab = document.createElement('button');
+        tab.className = 'ws-tab';
+        tab.textContent = d.label;
+        tab.addEventListener('click', () => show(d.id));
+        bar.appendChild(tab);
+        tabs[d.id] = tab;
+    }
+    show('reply');
+    window.showWsTab = show;
+
+    // Terminal: docked at the bottom of the sidebar, visible on every tab.
+    const term = $('workspaceTerminal');
+    if (term) {
+        panel.after(term);
+        const maxBtn = $('wsTermMax');
+        const clearBtn = $('wsTermClear');
+        const setMax = (on) => {
+            term.classList.toggle('maximized', on);
+            if (maxBtn) maxBtn.textContent = on ? '⤡ Restore' : '⤢ Maximize';
+        };
+        if (maxBtn) maxBtn.addEventListener('click', () => setMax(!term.classList.contains('maximized')));
+        if (clearBtn) clearBtn.addEventListener('click', () => { const o = $('wsTerminalOut'); if (o) o.textContent = ''; });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && term.classList.contains('maximized')) setMax(false);
+        });
+    }
+
+    // Parsed a reply -> jump to it. Other events only light a dot on their tab.
+    window.CockpitAPI.on('responseParsed', (p) => {
+        show('reply');
+        const hasActions = p && ((p.files || []).length || (p.patches || []).length || (p.commands || []).length);
+        const rs = $('rightSidebar');
+        if (hasActions && rs) rs.classList.remove('collapsed');
+    });
+    for (const ev of ['fileWritten', 'patchApplied', 'commandExecuted']) {
+        window.CockpitAPI.on(ev, () => flag('activity'));
+    }
+    // A command starts -> show its live output.
+    const origShow = window.showWorkspaceTerminal;
+    window.showWorkspaceTerminal = function (command) {
+        if (origShow) origShow(command);
+        const rs = $('rightSidebar');
+        if (rs) rs.classList.remove('collapsed');
+    };
+}
+
+function addActivity(type, title, detail) {
+    const feed = $('workspaceFeed');
+    if (!feed) return;
+    
+    const placeholder = feed.querySelector('.placeholder-text');
+    if (placeholder) placeholder.remove();
+
+    const icons = { file: '📄', patch: '🩹', command: '⚙️', tool: '🛠️' };
+    const item = document.createElement('div');
+    item.className = 'activity-item';
+    const time = new Date().toLocaleTimeString();
+    
+    // Escape HTML to prevent XSS from AI output
+    const safeDetail = detail ? `<div class="activity-detail">${detail.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</div>` : '';
+    
+    item.innerHTML = `
+        <div class="activity-header">
+            <span><span class="activity-icon">${icons[type] || '⚡'}</span><span class="activity-title">${title}</span></span>
+            <span>${time}</span>
+        </div>
+        ${safeDetail}
+    `;
+    
+    feed.prepend(item);
+    while (feed.children.length > 50) feed.removeChild(feed.lastChild);
+}
+
+// Expose to window so bridge.js can stream terminal output here
+window.showWorkspaceTerminal = function(command) {
+    const term = $('workspaceTerminal');
+    const cmd = $('wsTerminalCmd');
+    const out = $('wsTerminalOut');
+    if (!term) return;
+    term.style.display = 'flex';
+    cmd.textContent = '$ ' + command;
+    out.innerHTML = '';
+};
+
+window.appendWorkspaceTerminal = function(stream, chunk) {
+    const out = $('wsTerminalOut');
+    if (!out) return;
+    const span = document.createElement('span');
+    span.className = stream;
+    span.textContent = chunk;
+    out.appendChild(span);
+    out.scrollTop = out.scrollHeight;
+};
+
+// Hook into CockpitAPI events
+window.CockpitAPI.on('fileWritten', (data) => {
+    addActivity('file', 'File Written', data.path);
+});
+window.CockpitAPI.on('patchApplied', (data) => {
+    addActivity('patch', 'Patch Applied', data.path);
+});
+window.CockpitAPI.on('commandExecuted', (data) => {
+    const status = data.result.code === 0 ? '✅' : '❌';
+    addActivity('command', `Command ${status}`, `$ ${data.command}`);
+});
 // -------------------------------------------------------------------
 
 
@@ -370,6 +1721,138 @@ function applyInterviewMemory(parsed) {
         });
     }
     return filled > 0;
+}
+
+// Manual fallback: the user pastes the AI's answer when automatic capture
+// failed or only returned part of it. Opens by itself on a bad capture.
+function showPasteReplyCard(prefill) {
+    const host = $('chatActionHost');
+    if (!host) return;
+    const old = $('pasteReplyCard');
+    if (old) old.remove();
+
+    const card = document.createElement('div');
+    card.className = 'action-card';
+    card.id = 'pasteReplyCard';
+
+    const title = document.createElement('div');
+    title.className = 'action-card-title';
+    title.textContent = 'Paste the AI\'s reply';
+    card.appendChild(title);
+
+    const hint = document.createElement('p');
+    hint.className = 'hint';
+    hint.style.margin = '0 0 8px';
+    hint.textContent = 'Copy the full answer from the AI page (top right: View AI page), paste it here, then continue. Prometheus will treat it as the reply.';
+    card.appendChild(hint);
+
+    const ta = document.createElement('textarea');
+    ta.value = prefill || '';
+    ta.placeholder = 'Paste the AI answer here…';
+    card.appendChild(ta);
+
+    const buttons = document.createElement('div');
+    buttons.className = 'action-card-buttons';
+    const cancel = document.createElement('button');
+    cancel.textContent = 'Cancel';
+    cancel.addEventListener('click', () => card.remove());
+    const use = document.createElement('button');
+    use.className = 'btn-primary';
+    use.textContent = 'Use this reply';
+    use.addEventListener('click', () => {
+        const text = ta.value.trim();
+        if (!text) { toast('Paste the reply first.'); return; }
+
+        pendingRequestId = null;
+        clearStreamingBubble();
+
+        // Replace a half-captured assistant message instead of adding a duplicate.
+        const last = chatHistory[chatHistory.length - 1];
+        if (last && last.role === 'assistant' && last.status !== 'complete' && last.status !== 'manual') {
+            last.text = text;
+            last.status = 'manual';
+        } else {
+            chatHistory.push({ role: 'assistant', text, timestamp: Date.now(), requestId: null, status: 'manual' });
+        }
+        saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
+        renderChatHistory();
+
+        workspaceStore.setKey('aiResponse', text);
+        lastCaptureStatus = 'manual';
+        scheduleSave();
+        card.remove();
+
+        // The existing Parse handler also continues the loop when it is armed.
+        const parseBtn = $('parseBtn');
+        if (parseBtn) parseBtn.click();
+    });
+    buttons.appendChild(cancel);
+    buttons.appendChild(use);
+    card.appendChild(buttons);
+
+    host.insertBefore(card, host.firstChild);
+    card.scrollIntoView({ block: 'nearest' });
+    ta.focus();
+}
+
+// Shown in the chat when the AI asks questions. Replaces the old
+// "scroll down to Report Results" flow (that lives in the hidden legacy UI).
+function showQuestionsCard(questionsText) {
+    const host = $('chatActionHost');
+    if (!host) return;
+    const old = $('questionsCard');
+    if (old) old.remove();
+
+    let qLines = String(questionsText || '').split('\n');
+    const jsonStart = qLines.findIndex(l => /^\s*[{`]/.test(l));
+    if (jsonStart !== -1) qLines = qLines.slice(0, jsonStart);
+    const questions = qLines.map(q => q.trim()).filter(Boolean);
+    const prefill = questions.map((q, i) => `Q${i + 1}: ${q}\nA${i + 1}: `).join('\n\n');
+
+    const card = document.createElement('div');
+    card.className = 'action-card';
+    card.id = 'questionsCard';
+
+    const title = document.createElement('div');
+    title.className = 'action-card-title';
+    title.textContent = `The AI is asking ${questions.length} question${questions.length === 1 ? '' : 's'}`;
+    card.appendChild(title);
+
+    const hint = document.createElement('p');
+    hint.className = 'hint';
+    hint.style.margin = '0 0 8px';
+    hint.textContent = 'Type your answer after each "A:" line, then send. The loop stays armed.';
+    card.appendChild(hint);
+
+    const ta = document.createElement('textarea');
+    ta.value = prefill;
+    card.appendChild(ta);
+
+    const buttons = document.createElement('div');
+    buttons.className = 'action-card-buttons';
+    const dismiss = document.createElement('button');
+    dismiss.textContent = 'Dismiss';
+    dismiss.addEventListener('click', () => card.remove());
+    const send = document.createElement('button');
+    send.className = 'btn-primary';
+    send.textContent = 'Send answers';
+    send.addEventListener('click', async () => {
+        if (ta.value.trim() === prefill.trim()) {
+            toast('Write your answers first.');
+            return;
+        }
+        send.disabled = true;
+        const ok = await buildAndSendReport('success', ta.value);
+        if (ok) card.remove();
+        else send.disabled = false;
+    });
+    buttons.appendChild(dismiss);
+    buttons.appendChild(send);
+    card.appendChild(buttons);
+
+    host.insertBefore(card, host.firstChild);
+    card.scrollIntoView({ block: 'nearest' });
+    ta.focus();
 }
 
 function renderChecklist(parsed) {
@@ -627,11 +2110,17 @@ async function init() {
 
     // Populate workspace dropdown
     renderProjectSelect();
-    window.addEventListener('project-switched', async () => { 
+    window.addEventListener('project-switched', async (e) => { 
         renderProjectSelect(); 
+        renderProjectList(); // §22 Phase 2: Update sidebar highlight
         requestDock(false);
         await restoreDirectoryHandle(); // folder handle belongs to the workspace
         await loadPrometheusMd(); // PHASE 2: Load new project's memory
+        const newProject = e.detail || getGlobalData().currentProject;
+        chatHistory = await loadChatHistoryFromIDB(newProject);
+        console.log('[Prometheus] Switched project; loaded chat history:', chatHistory.length, 'messages');
+        renderChatHistory();
+        hideEmptyState(); // §22 Phase 2: Show chat when a project is active
     });
 
     // NEW: Bind all UI elements to the Reactive Store
@@ -654,8 +2143,20 @@ async function init() {
     await restoreDirectoryHandle();
     // PHASE 2: Override store with disk file if it exists
     await loadPrometheusMd(); 
+    chatHistory = await loadChatHistoryFromIDB(getGlobalData().currentProject);
+    console.log('[Prometheus] Loaded chat history:', chatHistory.length, 'messages');
+    renderChatHistory();
 
     populateTemplateSelect();
+    setupSidebarToggles(); // §22 Phase 1: Wire up sidebar toggles
+    setupPhase2Buttons();  // §22 Phase 2: Wire up project list, empty state, modals
+    renderProjectList();   // §22 Phase 2: Render the sidebar project list
+    setupChatInput();      // §22 Phase 4: Wire chat input, template selector, provider picker
+    initWorkspacePanel();
+    setupWorkspaceTabs();
+    setupLayoutResize();
+    setupFileTree();
+    showWelcome();  // §22 Phase 6: Wire up the right sidebar workspace
 
     for (const id of stateFields) {
         const el = $(id);
@@ -817,6 +2318,13 @@ async function init() {
         renderChecklist(parsed);
         applyInterviewMemory(parsed);
         toast("Parsed");
+        {
+            const st = ((parsed.agentState && parsed.agentState.status) || parsed.status || '').toUpperCase();
+            const loopHandles = loopState.enabled && loopState.autoParse;
+            if (!loopHandles && st.indexOf('NEED_INFO') !== -1 && parsed.questions && parsed.questions.trim()) {
+                showQuestionsCard(parsed.questions);
+            }
+        }
         // The loop handler performs parsing and requested-file loading itself.
         if (loopState.enabled && loopState.autoParse) {
             await handleResponseReceived();
@@ -998,6 +2506,10 @@ async function init() {
 
 async function handleResponseReceived() {
     updateLoopStatus("Parsing response...");
+    for (const staleId of ['loopApprovalGate', 'questionsCard']) {
+        const stale = $(staleId);
+        if (stale) stale.remove();
+    }
     const parsed = parseAgentResponse($("aiResponse").value);
     lastParsed = parsed;
     if (parsed.agentState) {
@@ -1042,41 +2554,7 @@ async function handleResponseReceived() {
         if (parsed.readFiles && parsed.readFiles.length) await loadRequestedFiles(parsed.readFiles);
         updateLoopStatus("AI is asking questions — answer below; loop stays armed.");
 
-        // Auto-scroll to the checklist to show the questions prominently
-        const checklist = $("checklist");
-        const questionCount = parsed.questions
-            ? parsed.questions.split('\n').filter(q => q.trim()).length
-            : 0;
-        if (checklist) {
-            checklist.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
-
-        // Add a prominent banner at the top of the checklist
-        if (checklist) {
-            const banner = document.createElement('div');
-            banner.id = 'needInfoBanner';
-            banner.style.cssText = 'background: #1d4ed8; border: 2px solid #3b82f6; border-radius: 8px; padding: 12px; margin-bottom: 16px; color: white; font-weight: bold;';
-
-            banner.innerHTML = `<h3 style="margin: 0 0 8px; color: #fbbf24;">🤔 AI is asking ${questionCount} question${questionCount !== 1 ? 's' : ''}</h3>
-            <p style="margin: 0; font-size: 14px;">Review the questions below, then scroll down to the Report Results section and provide answers.</p>`;
-
-            checklist.insertBefore(banner, checklist.firstChild);
-        }
-
-        // Pre-fill the report output with an answer template
-        if (parsed.questions) {
-            const questions = parsed.questions.split('\n').filter(q => q.trim());
-            const template = "ANSWERS:\n" + questions.map((q, i) => `${i + 1}. [your answer to: "${q.trim()}"]`).join('\n');
-            $("reportOutput").value = template;
-            autoGrow($("reportOutput"));
-
-            // Auto-focus the report output after a short delay (let the scroll finish)
-            setTimeout(() => {
-                $("reportOutput").focus();
-            }, 500);
-        }
-
-        toast(`${questionCount || 'Questions'} from AI — answer below and click Build Report.`);
+                showQuestionsCard(parsed.questions);
         return;
     }
 
@@ -1172,6 +2650,10 @@ window.addEventListener('message', (event) => {
     }
 
     if (d.action === 'PING_RESULT') {
+        if (Array.isArray(d.providers)) {
+            availableProviders = d.providers;
+        }
+
         if (Array.isArray(d.docks)) {
             dockStates.clear();
             for (const ds of d.docks) if (ds.tabId != null) dockStates.set(ds.tabId, ds);
@@ -1211,6 +2693,22 @@ window.addEventListener('message', (event) => {
             setTransport('Transport: sent, waiting for reply…', '#facc15');
             toast('Prompt sent to AI tab');
             if (d.tabId != null) freshSessionTabs.delete(d.tabId);   // the chat is no longer new
+
+            // §22 Phase 3: Record user message.
+            // `text` is what the user sees.
+            // `fullPrompt` is the complete generated prompt, hidden behind an expander.
+            chatHistory.push({ 
+                role: 'user', 
+                text: getUserDisplayText(),
+                fullPrompt: lastSentPrompt,
+                timestamp: Date.now(), 
+                requestId: d.requestId 
+            });
+            saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
+            renderChatHistory();
+
+            // The typed text has been recorded; clear the one-shot marker.
+            lastUserDisplayText = '';
             // The prompt that just went out included whatever was in CURRENT
             // CODE / DATA at build time. If that included an auto-loaded
             // REQUESTED FILES block, the file contents are now in the AI's
@@ -1242,6 +2740,20 @@ window.addEventListener('message', (event) => {
             return;
         }
         pendingRequestId = null;
+        clearStreamingBubble(); // §22 Phase 3: final response replaces streaming bubble
+
+        // §22 Step 2: Record assistant message in chat history
+        if (typeof d.text === 'string' && d.text.trim()) {
+            chatHistory.push({ 
+                role: 'assistant', 
+                text: d.text, 
+                timestamp: Date.now(), 
+                requestId: d.requestId,
+                status: d.captureStatus
+            });
+            saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
+            renderChatHistory();
+        }
 
         const allowedStatuses = ["complete", "partial", "failed", "length-limit"];
         lastCaptureStatus = allowedStatuses.includes(d.captureStatus)
@@ -1272,6 +2784,7 @@ window.addEventListener('message', (event) => {
         });
 
         if (lastCaptureStatus !== "complete" || !capturedText.trim()) {
+            showPasteReplyCard(capturedText);
             const reason = d.captureReason
                 ? " " + d.captureReason
                 : "";
@@ -1314,8 +2827,18 @@ window.addEventListener('message', (event) => {
                 toast("Response handling failed. No further automatic step was started.");
             });
         } else {
-            toast("Complete AI response captured. Click Parse response.");
+            toast("Reply captured and parsed.");
+            const autoParseBtn = $('parseBtn');
+            if (autoParseBtn) autoParseBtn.click();
         }
+    }
+
+    // §22 Phase 3: Render streaming progress in the chat panel
+    if (d.action === 'RESPONSE_PROGRESS') {
+        if (d.tabId === selectedTabId) {
+            renderStreamingProgress(d.text || '', d.requestId);
+        }
+        return;
     }
 
     if (d.action === 'SESSION_STATE_CHANGED') {
@@ -1372,6 +2895,16 @@ window.addEventListener('message', (event) => {
             if (d.tabId === selectedTabId) loadPrometheusMd();   // disk -> store, before the next prompt
         } else {
             freshSessionTabs.delete(d.tabId);
+        }
+    }
+
+    if (d.action === 'CONNECT_PROVIDER_RESULT') {
+        if (!d.ok) {
+            toast('Provider connect failed: ' + (d.error || 'unknown'));
+            setTransport('Transport: provider connect failed', '#f87171');
+        } else {
+            setTransport('Transport: provider connected', '#4ade80');
+            pingTransport();
         }
     }
 
@@ -1493,6 +3026,7 @@ async function finishLengthLimitReload() {
 // opts.waitMs: how long to wait for the session to become sendable.
 // opts.remember: false for recovery prompts, so lastSentPrompt stays the original.
 let lastSentPrompt = '';
+let lastUserDisplayText = ''; // §22 Phase 3: exact text typed by the user; Phase 4 input will fill this
 
 async function sendPromptGuarded(promptText, opts = {}) {
     const deadline = Date.now() + (opts.waitMs || 0);

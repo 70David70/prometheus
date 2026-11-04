@@ -333,23 +333,65 @@ export async function executeLoopActions(parsed) {
 }
 
 export function showApprovalGate(parsed) {
-  const container = $("checklist");
-  const gate = document.createElement("div");
-  gate.className = "checklist-section";
-  gate.id = "loopApprovalGate";
-  gate.style.borderColor = "#3b82f6";
-  gate.innerHTML =
-    '<h3 style="color:#3b82f6;">⏯ LOOP APPROVAL GATE</h3>' +
-    '<p class="hint" style="margin-bottom:10px;">' +
-    (parsed.files.length || 0) + ' file(s), ' + (parsed.patches.length || 0) + ' patch(es), ' + (parsed.commands.length || 0) + ' command(s), ' + ((parsed.agentState && parsed.agentState.tool_calls ? parsed.agentState.tool_calls.length : 0) || 0) + ' tool(s) ready. Review below, then continue.' +
-    '</p>' +
-    '<div class="toolbar">' +
-    '<button id="loopExecuteBtn" style="background:#166534; border-color:#15803d;">▶ Execute & Continue Loop</button>' +
-    '<button id="loopPauseBtn">⏸ Pause Loop</button>' +
-    '</div>';
-  container.insertBefore(gate, container.firstChild);
+  // The card sits in the chat, right above the input, where it cannot be missed.
+  const host = $("chatActionHost") || $("checklist");
+  const old = $("loopApprovalGate");
+  if (old) old.remove();
 
-  $("loopExecuteBtn").addEventListener("click", async () => {
+  // Show exactly what will happen. AI output is untrusted, so use textContent only.
+  const toolCalls = (parsed.agentState && parsed.agentState.tool_calls) || [];
+  const items = [];
+  (parsed.files || []).forEach(f => items.push(["write", f.filename]));
+  (parsed.patches || []).forEach(p => items.push(["patch", p.path]));
+  toolCalls.forEach(t => items.push(["tool", t.name]));
+  (parsed.commands || []).forEach(c => items.push(["run", typeof c === "object" ? c.text : c]));
+
+  const gate = document.createElement("div");
+  gate.className = "action-card";
+  gate.id = "loopApprovalGate";
+
+  const title = document.createElement("div");
+  title.className = "action-card-title";
+  title.textContent = "Approve " + items.length + " action" + (items.length === 1 ? "" : "s") + "?";
+  gate.appendChild(title);
+
+  const list = document.createElement("ul");
+  list.className = "action-list";
+  for (const [tag, text] of items.slice(0, 40)) {
+    const li = document.createElement("li");
+    const t = document.createElement("span");
+    t.className = "action-tag";
+    t.textContent = tag;
+    const v = document.createElement("span");
+    v.textContent = text;
+    li.appendChild(t);
+    li.appendChild(v);
+    list.appendChild(li);
+  }
+  if (items.length > 40) {
+    const li = document.createElement("li");
+    li.textContent = "… and " + (items.length - 40) + " more";
+    list.appendChild(li);
+  }
+  gate.appendChild(list);
+
+  const buttons = document.createElement("div");
+  buttons.className = "action-card-buttons";
+  const pauseBtn = document.createElement("button");
+  pauseBtn.id = "loopPauseBtn";
+  pauseBtn.textContent = "Pause loop";
+  const execBtn = document.createElement("button");
+  execBtn.id = "loopExecuteBtn";
+  execBtn.className = "btn-primary";
+  execBtn.textContent = "Approve & run";
+  buttons.appendChild(pauseBtn);
+  buttons.appendChild(execBtn);
+  gate.appendChild(buttons);
+
+  host.insertBefore(gate, host.firstChild);
+  gate.scrollIntoView({ block: "nearest" });
+
+  execBtn.addEventListener("click", async () => {
     const g = $("loopApprovalGate");
     if (g) g.remove();
 
@@ -360,7 +402,7 @@ export function showApprovalGate(parsed) {
 
     await executeLoopActions(parsed);
   });
-  $("loopPauseBtn").addEventListener("click", () => {
+  pauseBtn.addEventListener("click", () => {
     const g = $("loopApprovalGate");
     if (g) g.remove();
     stopLoop("paused at approval gate");

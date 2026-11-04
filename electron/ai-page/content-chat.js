@@ -90,8 +90,10 @@
   let lastChange = 0;
   let watcher = null;
   let idlePoller = null;
-    let lastReportAt = 0;
+  let lastReportAt = 0;
   let lastReportKey = '';
+  let lastProgressAt = 0;
+  const PROGRESS_THROTTLE_MS = 1000; // Throttle progress to 1/sec to avoid DOM thrashing
 
   // ---------- state reporting ----------
 
@@ -215,6 +217,23 @@
     return lastCmp;
   }
 
+  // Generic "a human must act" check: visible, large bot-check frames.
+  // Small invisible-captcha badges are ignored on purpose.
+  function humanCheckReason() {
+    try {
+      const frames = document.querySelectorAll(
+        'iframe[src*="recaptcha/api2/bframe"], iframe[src*="hcaptcha.com"][src*="challenge"], iframe[src*="challenges.cloudflare.com"]'
+      );
+      for (const f of frames) {
+        const r = f.getBoundingClientRect();
+        if (D.isVisible(f) && r.width > 200 && r.height > 100) {
+          return 'A human check (CAPTCHA) is showing in the AI page';
+        }
+      }
+    } catch (e) { /* never break capture for this */ }
+    return '';
+  }
+
   function isStructurallyComplete(text) {
     if (!text || !text.trim()) return false;
 
@@ -316,6 +335,16 @@
     }
     // -----------------------------
 
+    const humanCheck = humanCheckReason();
+    if (humanCheck) {
+      lastChange = Date.now();
+      setPhase(Phase.NEEDS_INPUT, humanCheck);
+      if (Date.now() - pending.startedAt > MAX_WAIT_MS) {
+        return finish('partial', 'Timed out waiting for the human check.', '');
+      }
+      return;
+    }
+
     const text = root ? textOf(root) : '';
     const elapsed = Date.now() - pending.startedAt;
     const sig = generationSignals();
@@ -357,6 +386,20 @@
       if (pending.awaitingContinue && grew) {
         pending.awaitingContinue = false;
         pending.continueClicks = 0; // the last click worked; the cap counts failures in a row
+      }
+
+      // §22 Step 1: Throttled streaming progress for the in-app chat UI
+      const now = Date.now();
+      if (pending && pending.requestId && now - lastProgressAt >= PROGRESS_THROTTLE_MS) {
+        lastProgressAt = now;
+        const md = D.toMarkdown(contentOf(root), { selectors: S }) || text;
+        try {
+          chrome.runtime.sendMessage({
+            action: 'RESPONSE_PROGRESS',
+            requestId: pending.requestId,
+            text: md
+          });
+        } catch (e) { /* context invalidated */ }
       }
       return;
     }
@@ -541,6 +584,8 @@
         } else {
           setPhase(Phase.STREAMING, sig.reason + ' (not initiated by Prometheus)');
         }
+      } else if (humanCheckReason()) {
+        setPhase(Phase.NEEDS_INPUT, humanCheckReason());
       } else if (comparisonActive()) {
         setPhase(Phase.NEEDS_INPUT, 'Response selection is pending');
       } else if (!findComposer()) {

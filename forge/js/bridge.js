@@ -19,6 +19,7 @@ let activeJobId = null;
 export function showTerminal(jobId, command) {
     activeJobId = jobId;
     const panel = $("liveTerminal");
+    if (typeof window.showWorkspaceTerminal === 'function') window.showWorkspaceTerminal(command);
     const cmdEl = $("terminalCommand");
     const outEl = $("terminalOutput");
     if (!panel || !cmdEl || !outEl) return;
@@ -31,6 +32,7 @@ export function showTerminal(jobId, command) {
 export function appendToTerminal(jobId, stream, chunk) {
     if (jobId !== activeJobId) return;
     const outEl = $("terminalOutput");
+    if (typeof window.appendWorkspaceTerminal === 'function') window.appendWorkspaceTerminal(stream, chunk);
     if (!outEl) return;
 
     const span = document.createElement("span");
@@ -46,6 +48,10 @@ export function appendToTerminal(jobId, stream, chunk) {
 export function finalizeTerminal(jobId, code) {
     if (jobId !== activeJobId) return;
     const outEl = $("terminalOutput");
+    if (typeof window.appendWorkspaceTerminal === 'function') {
+        const stream = code === 0 ? 'stdout' : 'stderr';
+        window.appendWorkspaceTerminal(stream, `\n\n[Process exited with code ${code}]\n`);
+    }
     if (!outEl) return;
 
     const exitLine = document.createElement("span");
@@ -180,7 +186,6 @@ export async function checkBridgeConnection(quiet) {
 
         if (health.tokenRequired && !bridgeSettings.token) {
             bridgeConnected = false;
-            document.body.style.borderTop = "3px solid #a16207";
 
             if (el) {
                 el.textContent = "Bridge online, but a token is required.";
@@ -214,7 +219,6 @@ export async function checkBridgeConnection(quiet) {
         }
 
         bridgeConnected = true;
-        document.body.style.borderTop = "3px solid #166534";
 
         // Establish the persistent SSE push channel
         connectBridgeEvents();
@@ -231,7 +235,6 @@ export async function checkBridgeConnection(quiet) {
 
     } catch (e) {
         bridgeConnected = false;
-        document.body.style.borderTop = "3px solid #7f1d1d";
 
         if (eventSource) {
             eventSource.close();

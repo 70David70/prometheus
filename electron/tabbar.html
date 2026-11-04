@@ -4,26 +4,18 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
   <style>
-    body { margin: 0; background: #0b1220; font-family: system-ui, sans-serif; }
-    #bar { display: flex; align-items: center; gap: 12px; padding: 6px 8px; }
-    #tabs, #connect { display: flex; gap: 6px; align-items: center; }
+    html, body { overflow: hidden; }
+    body { box-sizing: border-box; height: 40px; margin: 0; background: #12151c; border-bottom: 1px solid #232936; font-family: system-ui, sans-serif; font-size: 13px; -webkit-font-smoothing: antialiased; user-select: none; }
+    #bar { display: flex; align-items: center; gap: 12px; padding: 0 10px; height: 39px; box-sizing: border-box; }
+    #tabs, #connect { display: flex; gap: 4px; align-items: center; height: 100%; }
     #connect { margin-left: auto; }
-    button, select { background: #1a2744; color: #cbd5e1; border: 1px solid #28406b; border-radius: 6px; padding: 6px 12px; font-size: 14px; }
+    button, select { background: #171b24; color: #a3acbf; border: 1px solid #2d3545; border-radius: 6px; padding: 5px 12px; font-size: 13px; font-family: inherit; }
     button { cursor: pointer; }
-    button.active { background: #1d4ed8; border-color: #3b82f6; color: white; }
-    button.connect { background: #14532d; border-color: #166534; color: white; }
+    button:hover { background: #222836; color: #e8ebf2; }
+    button.connect { background: #3b6cf6; border-color: #3b6cf6; color: white; }
     button:disabled { opacity: 0.45; cursor: default; }
-    #tabs button { display: inline-flex; align-items: center; }
     .tab-label { vertical-align: middle; }
-    .tab-close {
-      display: inline-block;
-      margin-left: 8px;
-      padding: 0 4px;
-      border-radius: 3px;
-      font-size: 15px;
-      line-height: 1;
-      opacity: 0.55;
-    }
+    .tab-close { display: inline-block; margin-left: 8px; padding: 0 4px; border-radius: 3px; font-size: 15px; line-height: 1; opacity: 0.55; }
     .tab-close:hover { opacity: 1; background: rgba(255,255,255,0.15); }
     select { min-width: 190px; }
   </style>

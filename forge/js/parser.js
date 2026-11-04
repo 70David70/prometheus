@@ -251,6 +251,21 @@ export function parseAgentResponse(text) {
     else if (key === "READ FILES") result.readFilesText = content;
   }
 
+  // Recovery: if the capture lost the ``` fences, the machine block arrives as
+  // plain text. Find the JSON object around "status" and parse it anyway.
+  let recovered = false;
+  if (!result.agentState) {
+    const at = text.search(/"status"\s*:/);
+    if (at !== -1) {
+      const open = text.lastIndexOf('{', at);
+      const close = text.lastIndexOf('}');
+      if (open !== -1 && close > open) {
+        const st = extractAgentState({ lang: 'json', code: text.slice(open, close + 1) });
+        if (st) { result.agentState = st; recovered = true; }
+      }
+    }
+  }
+
   // Merge requested files and questions
   const requested = [];
   if (result.agentState && Array.isArray(result.agentState.read_files)) {
@@ -263,6 +278,21 @@ export function parseAgentResponse(text) {
 
   if (result.agentState && Array.isArray(result.agentState.questions) && !result.questions) {
     result.questions = result.agentState.questions.join('\n');
+  }
+
+  // A recovered block was also swallowed into the QUESTIONS text. Prefer the
+  // structured list; otherwise cut the text at the first JSON-looking line.
+  if (recovered) {
+    const qs = Array.isArray(result.agentState.questions)
+      ? result.agentState.questions.filter(q => typeof q === 'string' && q.trim())
+      : [];
+    if (qs.length) {
+      result.questions = qs.join('\n');
+    } else {
+      const lines = (result.questions || '').split('\n');
+      const cut = lines.findIndex(l => /^\s*[{`]/.test(l));
+      result.questions = (cut === -1 ? lines : lines.slice(0, cut)).join('\n').trim();
+    }
   }
 
   return result;

@@ -13,7 +13,7 @@ const { ipcMain } = require('electron');
 
 const VIEW_REPLY_TIMEOUT_MS = 20000;
 
-function registerTransport({ forgeContents, providers }) {
+function registerTransport({ forgeContents, providers, connectProvider, closeAgent, onTargetChanged }) {
   // Sites whose page exposes a "dock" (project selection). Derived from
   // providers.js so there is one source of truth for capabilities.
   const DOCK_PROVIDERS = new Set(
@@ -57,6 +57,16 @@ function registerTransport({ forgeContents, providers }) {
   // The agent Forge sends prompts to. The first agent that connects becomes the
   // target; after that only Forge's "Target AI tab" dropdown changes it.
   let selectedAgentId = null;
+
+  function notifyTargetChanged() {
+    if (typeof onTargetChanged === 'function') {
+      try {
+        onTargetChanged();
+      } catch (e) {
+        console.warn('[transport] onTargetChanged failed:', e.message);
+      }
+    }
+  }
 
   // ---------- dock (project sync) state, one per agent ----------
   // Public shape sent to Forge: { stage, detail, project, provider, tabId }.
@@ -191,8 +201,22 @@ function registerTransport({ forgeContents, providers }) {
         reason: msg.reason || '',
         phase: msg.phase || ''
       };
+      const changed = !agent.session ||
+        agent.session.state !== rec.state || agent.session.reason !== rec.reason;
       agent.session = rec;
       pushToForge(Object.assign({ action: 'SESSION_STATE_CHANGED' }, rec));
+      if (changed) notifyTargetChanged();   // redraw the tab bar (alert flash)
+      return;
+    }
+
+    // §22 Step 1: Pass streaming progress straight through to Forge
+    if (msg.action === 'RESPONSE_PROGRESS') {
+      pushToForge({
+        action: 'RESPONSE_PROGRESS',
+        tabId,
+        requestId: msg.requestId || null,
+        text: typeof msg.text === 'string' ? msg.text : ''
+      });
       return;
     }
 
@@ -341,9 +365,23 @@ function registerTransport({ forgeContents, providers }) {
     switch (d.action) {
       case 'PING': {
         const tabs = describeTabs();
+        const providerList = providers.map((p) => ({
+          id: p.id,
+          label: p.label,
+          note: p.note || '',
+          capabilities: p.capabilities || {},
+          connected: !!agentForProvider(p.id)
+        }));
+
         return [{
-          action: 'PING_RESULT', ok: true, aiTabs: tabs.length, tabs,
-          selectedTabId: selectedAgentId, urls: tabs.map((t) => t.url), docks: currentDocks()
+          action: 'PING_RESULT',
+          ok: true,
+          aiTabs: tabs.length,
+          tabs,
+          selectedTabId: selectedAgentId,
+          urls: tabs.map((t) => t.url),
+          docks: currentDocks(),
+          providers: providerList
         }];
       }
 
@@ -354,6 +392,7 @@ function registerTransport({ forgeContents, providers }) {
         }
         selectedAgentId = id;
         const tabs = describeTabs();
+        notifyTargetChanged();
         return [
           { action: 'SELECT_RESULT', ok: true, selectedTabId: id, tabs },
           { action: 'TARGET_CHANGED', selectedTabId: id, tabs }
@@ -410,6 +449,45 @@ function registerTransport({ forgeContents, providers }) {
         return [Object.assign({ action: 'DOCK_RESULT' }, result)];
       }
 
+      case 'CLOSE_AGENT': {
+        const id = Number(d.tabId != null ? d.tabId : selectedAgentId);
+        if (typeof closeAgent === 'function' && agents.has(id)) closeAgent(id);
+        return [];
+      }
+
+      case 'CONNECT_PROVIDER': {
+        if (typeof connectProvider !== 'function') {
+          return [{
+            action: 'CONNECT_PROVIDER_RESULT',
+            ok: false,
+            error: 'Provider connection is not available.'
+          }];
+        }
+
+        const providerId = String(d.providerId || '');
+        if (!providers.some((p) => p.id === providerId)) {
+          return [{
+            action: 'CONNECT_PROVIDER_RESULT',
+            ok: false,
+            error: 'Unknown provider: ' + providerId
+          }];
+        }
+
+        try {
+          const result = await connectProvider(providerId);
+          return [{
+            action: 'CONNECT_PROVIDER_RESULT',
+            ...(result || { ok: false, error: 'No result from provider connect.' })
+          }];
+        } catch (e) {
+          return [{
+            action: 'CONNECT_PROVIDER_RESULT',
+            ok: false,
+            error: e.message
+          }];
+        }
+      }
+
       default:
         return [];
     }
@@ -448,6 +526,8 @@ function registerTransport({ forgeContents, providers }) {
       tabs: describeTabs()
     });
 
+    notifyTargetChanged();
+
     return true;
   }
 
@@ -475,7 +555,30 @@ function registerTransport({ forgeContents, providers }) {
     });
   }
 
-  return { createAgent, attachView, removeAgent, dockEnsure, probeSession };
+  // §22 Phase 5: allow main.js to select an agent without Forge initiating it.
+  function selectAgent(agentId) {
+    if (!agents.has(agentId)) return false;
+    selectedAgentId = agentId;
+    const tabs = describeTabs();
+    pushToForge({
+      action: 'TARGET_CHANGED',
+      selectedTabId: selectedAgentId,
+      tabs
+    });
+    notifyTargetChanged();
+    return true;
+  }
+
+  return {
+    createAgent,
+    attachView,
+    removeAgent,
+    dockEnsure,
+    probeSession,
+    selectAgent,
+    describeTabs,
+    getSelectedAgentId: () => selectedAgentId
+  };
 }
 
 module.exports = { registerTransport };
