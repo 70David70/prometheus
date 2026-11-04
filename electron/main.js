@@ -4,7 +4,7 @@
 //     "site picker + Connect agent" controls),
 //   - the Forge view,
 //   - one view per connected agent (an AI chat site).
-const { app, BrowserWindow, WebContentsView, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, shell, dialog, Menu } = require('electron');
 const PROVIDERS = require('./providers');
 const { registerTransport } = require('./transport');
 const { buildAiPreload } = require('./build-ai-preload');
@@ -41,6 +41,9 @@ async function waitForBridge(timeoutMs = 20000) {
 }
 
 async function createWindow() {
+  // Remove the native menu bar (File, Edit, View, etc.) — all controls are in the UI.
+  Menu.setApplicationMenu(null);
+
   // If something already answers on the bridge port (for example the old systemd
   // service), starting a second bridge would crash. Say so clearly instead.
   try {
@@ -97,6 +100,36 @@ async function createWindow() {
   bodyViews.set('forge', forge);
   win.contentView.addChildView(forge);
 
+  // The native menu was removed, so its DevTools accelerator is gone.
+  // Restore DevTools manually while the Forge view has focus.
+  forge.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+
+    const key = String(input.key || '').toLowerCase();
+
+    // Ctrl+Shift+I or Cmd+Shift+I
+    if ((input.control || input.meta) && input.shift && key === 'i') {
+      if (forge.webContents.isDevToolsOpened()) {
+        forge.webContents.closeDevTools();
+      } else {
+        forge.webContents.openDevTools({ mode: 'detach' });
+      }
+      event.preventDefault();
+      return;
+    }
+
+    // F12
+    if (key === 'f12') {
+      if (forge.webContents.isDevToolsOpened()) {
+        forge.webContents.closeDevTools();
+      } else {
+        forge.webContents.openDevTools({ mode: 'detach' });
+      }
+      event.preventDefault();
+      return;
+    }
+  });
+
   // Keep the Forge view on Forge only; send other links to the system browser.
   forge.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -110,7 +143,10 @@ async function createWindow() {
   const AI_PRELOAD = buildAiPreload();
   const transport = registerTransport({
     forgeContents: forge.webContents,
-    providers: PROVIDERS
+    providers: PROVIDERS,
+    connectProvider: switchToProvider,
+    closeAgent: (id) => closeAgent(id),
+    onTargetChanged: () => sendTabState()
   });
   forge.webContents.loadURL(FORGE_URL);
 
@@ -127,14 +163,77 @@ async function createWindow() {
     }
   }
 
+  // Alert = the selected agent needs a human. "needs_input" flashes at once;
+  // "unavailable" must last ATTENTION_DELAY_MS so page loads do not flicker.
+  const ATTENTION_DELAY_MS = 4000;
+  let attentionKey = '';
+  let attentionOn = false;
+  let attentionTimer = null;
+
+  function computeAlert(state, reason) {
+    const bad = state === 'needs_input' || state === 'unavailable';
+    if (!bad) {
+      clearTimeout(attentionTimer);
+      attentionKey = '';
+      attentionOn = false;
+      return false;
+    }
+    const key = state + '|' + reason;
+    if (key !== attentionKey) {
+      attentionKey = key;
+      attentionOn = false;
+      clearTimeout(attentionTimer);
+      if (state === 'needs_input') {
+        attentionOn = true;
+      } else {
+        attentionTimer = setTimeout(() => { attentionOn = true; sendTabState(); }, ATTENTION_DELAY_MS);
+      }
+    }
+    return attentionOn;
+  }
+
   function sendTabState() {
-    const tabs = [{ id: 'forge', label: 'Forge' }];
-    for (const [agentId, info] of agentInfo) tabs.push({ id: agentId, label: info.label });
+    if (!tabbar || tabbar.webContents.isDestroyed()) return;
+
+    const transportTabs = (transport && typeof transport.describeTabs === 'function')
+      ? transport.describeTabs()
+      : [];
+
+    const selectedAgent = (transport && typeof transport.getSelectedAgentId === 'function')
+      ? transport.getSelectedAgentId()
+      : null;
+
+    const selectedTransport = transportTabs.find((x) => x.tabId === selectedAgent);
+    const sessionState = selectedTransport ? selectedTransport.state : 'unknown';
+    const alert = computeAlert(sessionState, selectedTransport ? selectedTransport.reason : '');
+
+    // §22 Phase 5.1:
+    // One permanent Main tab only. The provider page lives "under" Main.
+    // It is opened by left-clicking Main and closed/returned by right-clicking Main.
+    const tabs = [{
+      id: 'forge',
+      label: 'Main',
+      state: sessionState,
+      alert,
+      reason: selectedTransport ? selectedTransport.reason : '',
+      provider: selectedTransport ? selectedTransport.provider : ''
+    }];
+
     const connected = new Set(Array.from(agentInfo.values()).map((info) => info.providerId));
     const providers = PROVIDERS.map((p) => ({
-      id: p.id, label: p.label, note: p.note || '', connected: connected.has(p.id)
+      id: p.id,
+      label: p.label,
+      note: p.note || '',
+      connected: connected.has(p.id)
     }));
-    tabbar.webContents.send('tabs:state', { tabs, active: activeId, providers });
+
+    tabbar.webContents.send('tabs:state', {
+      tabs,
+      active: 'forge',
+      selectedAgent: null,
+      showingProvider: activeId !== 'forge',
+      providers
+    });
   }
 
   function showTab(id) {
@@ -177,6 +276,52 @@ async function createWindow() {
     } catch (e) {
       console.warn('[Electron] Could not read Forge project:', e.message);
       return '';
+    }
+  }
+
+  // §22 Phase 4.1: switch the active provider.
+  // Enforces one active AI provider at a time: if another provider is open,
+  // close it before opening the selected one.
+  function switchToProvider(providerId) {
+    const provider = PROVIDERS.find((p) => p.id === providerId);
+    if (!provider) {
+      return { ok: false, error: 'Unknown provider: ' + providerId };
+    }
+
+    // If this provider is already connected, show/select it.
+    for (const [agentId, info] of agentInfo) {
+      if (info.providerId === provider.id) {
+        selectAgentInForge(agentId); // stay in Forge chat; right-click tab to inspect
+        return { ok: true, agentId, reused: true };
+      }
+    }
+
+    // Close existing agent views so only one provider is connected at a time.
+    const existingAgentIds = Array.from(agentInfo.keys());
+    for (const agentId of existingAgentIds) {
+      closeAgent(agentId);
+    }
+
+    const agentId = connectAgent(provider.id);
+    if (agentId == null) {
+      return { ok: false, error: 'Could not connect ' + provider.label };
+    }
+
+    return { ok: true, agentId, created: true };
+  }
+
+  // §22 Phase 5: select an agent while keeping the Forge view visible.
+  function selectAgentInForge(agentId) {
+    if (!agentInfo.has(agentId)) return;
+
+    if (activeId !== 'forge') {
+      showTab('forge');
+    } else {
+      sendTabState();
+    }
+
+    if (transport && typeof transport.selectAgent === 'function') {
+      transport.selectAgent(agentId);
     }
   }
 
@@ -237,7 +382,7 @@ async function createWindow() {
     }
 
     view.webContents.loadURL(provider.url);
-    showTab(agentId);
+    selectAgentInForge(agentId); // §22 Phase 5: stay in Forge chat; right-click tab to inspect provider page
     return agentId;
   }
 
@@ -258,9 +403,45 @@ async function createWindow() {
   }
 
   // Only the tab bar may switch tabs or connect agents.
-  ipcMain.on('tabs:select', (event, id) => {
+  ipcMain.on('tabs:select', (event, payload) => {
     if (event.sender !== tabbar.webContents) return;
-    showTab(id === 'forge' ? 'forge' : Number(id));
+
+    // Compatibility: older tab bar sent a plain id.
+    const id = (payload && typeof payload === 'object') ? payload.id : payload;
+    const mouseButton = (payload && typeof payload === 'object') ? (payload.button || 0) : 0;
+
+    // Safe fallback in case an old/hidden agent tab id ever arrives.
+    if (id !== 'forge') {
+      const agentId = Number(id);
+      if (!agentInfo.has(agentId)) return;
+
+      if (mouseButton === 2) {
+        showTab('forge');
+      } else {
+        showTab(agentId);
+      }
+      return;
+    }
+
+    // §22 Phase 5.1:
+    // Right-click Main: always return to Forge/chat.
+    if (mouseButton === 2) {
+      showTab('forge');
+      return;
+    }
+
+    // Left-click Main:
+    // - if Forge/chat is visible, open the selected provider page
+    // - if provider page is already visible, do nothing
+    const selectedAgent = (transport && typeof transport.getSelectedAgentId === 'function')
+      ? transport.getSelectedAgentId()
+      : null;
+
+    if (activeId !== 'forge') {
+      showTab('forge');
+    } else if (selectedAgent != null && agentInfo.has(selectedAgent)) {
+      showTab(selectedAgent);
+    }
   });
   ipcMain.on('agents:connect', (event, providerId) => {
     if (event.sender !== tabbar.webContents) return;

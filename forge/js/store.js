@@ -81,8 +81,33 @@ export async function loadLargeFieldsFromIDB(projectName, state) {
     return state;
 }
 
+export const CHAT_HISTORY_IDB_KEY = (projectName) => `${IDB_PREFIX}${projectName}-chatHistory`;
+
+export async function saveChatHistoryToIDB(projectName, history) {
+    try {
+        await setMany([[CHAT_HISTORY_IDB_KEY(projectName), history || []]]);
+    } catch (e) {
+        console.warn('IDB chat history save failed:', e);
+    }
+}
+
+export async function loadChatHistoryFromIDB(projectName) {
+    try {
+        const values = await getMany([CHAT_HISTORY_IDB_KEY(projectName)]);
+        return Array.isArray(values[0]) ? values[0] : [];
+    } catch (e) {
+        console.warn('IDB chat history load failed:', e);
+        return [];
+    }
+}
+
 export async function deleteLargeFieldsFromIDB(projectName) {
-    try { await delMany(LARGE_FIELDS.map(f => idbKey(projectName, f))); }
+    try { 
+        await delMany([
+            ...LARGE_FIELDS.map(f => idbKey(projectName, f)),
+            CHAT_HISTORY_IDB_KEY(projectName)
+        ]); 
+    }
     catch (e) { console.warn('IDB delete failed:', e); }
 }
 
