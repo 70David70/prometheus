@@ -1,6 +1,6 @@
 // forge/js/main.js
 import { $, toast, copyText, downloadText, autoGrow, sleep, setTransport, updateLoopStatus, askUser } from './dom.js';
-import { bindElement, workspaceStore, loadLargeFieldsFromIDB, saveLargeFieldsToIDB, clearAllLargeFieldsIDB, loadChatHistoryFromIDB, saveChatHistoryToIDB } from './store.js';
+import { bindElement, workspaceStore, loadLargeFieldsFromIDB, saveLargeFieldsToIDB, clearAllLargeFieldsIDB, loadChatHistoryFromIDB, saveChatHistoryToIDB, renameProjectInIDB } from './store.js';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import {
@@ -17,8 +17,8 @@ import {
     checkBridgeConnection, executeCommand, findProjectPath,
     loadRequestedFiles, loadProjectTree,
     clearRequestedFilesBlock,
-    showTerminal, hideTerminal,
-    newJobId, postRun, fetchTools, executeTool
+    showTerminal, hideTerminal, interruptActiveCommand,
+    newJobId, postRun, fetchTools, executeTool, fetchFileContent
 } from './bridge.js';
 import {
     getProjectDirHandle, restoreDirectoryHandle, selectProjectDirectory,
@@ -32,6 +32,7 @@ import {
 import { setPromptSender, sendPrompt } from './transport.js';
 
 let lastParsed = null;
+let lastTypedForRestore = ''; // the text of the last typed message, restored if the send fails
 let chatHistory = []; // §22 Step 2: In-memory chat history for the UI, synced to IDB
 
 // ============================================
@@ -124,6 +125,37 @@ function openSettingsModal() {
                 <span id="setDirStatus" class="hint"></span>
             </div>
         </div>
+        <div class="settings-group">
+            <div class="section-label">Auto-loop options</div>
+            <label class="settings-row"><input type="checkbox" id="setLoopAutoParse"> Auto-parse replies</label>
+            <label class="settings-row"><input type="checkbox" id="setLoopAutoExecute"> Auto-execute actions</label>
+            <label class="settings-row"><input type="checkbox" id="setLoopRequireApproval"> Ask me before running</label>
+            <label class="settings-row"><input type="checkbox" id="setLoopAutoReport"> Send results back to the AI automatically</label>
+            <div class="settings-row"><span class="field-caption">Max retries</span><input id="setLoopMaxRetries" type="text" style="width:60px"></div>
+        </div>
+        <div class="settings-group">
+            <div class="section-label">Memory (PROMETHEUS.md)</div>
+            <div class="settings-row">
+                <button id="setLoadMd">Load from folder</button>
+                <button id="setSaveMd">Save to folder</button>
+                <button id="setReloadCtx">Reload context</button>
+            </div>
+        </div>
+        <div class="settings-group">
+            <div class="section-label">AI page and starter</div>
+            <div class="settings-row">
+                <button id="setDock">Dock &amp; sync project</button>
+                <button id="setStarter">Load starter</button>
+            </div>
+        </div>
+        <div class="settings-group">
+            <div class="section-label">Backup</div>
+            <div class="settings-row">
+                <button id="setExport">Export</button>
+                <button id="setImport">Import</button>
+                <button id="setClearAll">Clear all data</button>
+            </div>
+        </div>
     `);
 
     const legacy = (id) => $(id);
@@ -152,6 +184,31 @@ function openSettingsModal() {
     proxy('setFindPath', 'findPathBtn');
     proxy('setLoadTree', 'loadTreeBtn');
     proxy('setSelectDir', 'selectDirBtn');
+    proxy('setLoadMd', 'loadMdBtn');
+    proxy('setSaveMd', 'saveMdBtn');
+    proxy('setReloadCtx', 'reloadContextBtn');
+    proxy('setDock', 'dockBtn');
+    proxy('setStarter', 'starterBtn');
+    proxy('setExport', 'exportBtn');
+    proxy('setClearAll', 'clearBtn');
+    const importBtn = $('setImport');
+    if (importBtn) importBtn.addEventListener('click', () => { const f = $('importFile'); if (f) f.click(); });
+
+    for (const [modalId, legacyId] of [
+        ['setLoopAutoParse', 'loopAutoParse'],
+        ['setLoopAutoExecute', 'loopAutoExecute'],
+        ['setLoopRequireApproval', 'loopRequireApproval'],
+        ['setLoopAutoReport', 'loopAutoReport']
+    ]) {
+        const m = $(modalId), l = legacy(legacyId);
+        if (!m || !l) continue;
+        m.checked = l.checked;
+        m.addEventListener('change', () => {
+            l.checked = m.checked;
+            l.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+    }
+    mirrorInput('setLoopMaxRetries', 'loopMaxRetries');
 
     // Keep the status texts live while the modal is open.
     const mirror = setInterval(() => {
@@ -358,6 +415,12 @@ async function renameProject(oldName) {
         alert('A project with that name already exists.');
         return;
     }
+
+    // Put the current big fields on disk first, then move them with the name.
+    if (data.currentProject === oldName) {
+        await saveLargeFieldsToIDB(oldName, getCurrentState());
+    }
+    await renameProjectInIDB(oldName, trimmed);
 
     // Move project data to new name
     data.projects[trimmed] = data.projects[oldName];
@@ -724,6 +787,15 @@ function setupChatInput() {
         });
     }
 
+    const stopBtn = $('chatStopBtn');
+    if (stopBtn) {
+        stopBtn.addEventListener('click', () => {
+            if (loopState.enabled) { const l = $('loopStopBtn'); if (l) l.click(); }
+            const c = $('cancelCaptureBtn');
+            if (c) c.click();
+        });
+    }
+
     const pasteBtn = $('pasteReplyBtn');
     if (pasteBtn) {
         pasteBtn.addEventListener('click', () => showPasteReplyCard(workspaceStore.get().aiResponse || ''));
@@ -767,7 +839,13 @@ async function sendChatInput() {
     const input = $('chatInput');
     if (!input) return;
 
+    if (pendingRequestId) {
+        toast('The AI is still answering. Wait for it, or press Stop.');
+        return;
+    }
+
     const typed = input.value.trim();
+    lastTypedForRestore = typed;
 
     // After the loop sends a report, the template stays on "agent_report" (or
     // "compact"). A new typed task needs the normal start template.
@@ -793,6 +871,7 @@ async function sendChatInput() {
     // Build the real prompt from the existing prompt system.
     let promptText = '';
     if (typed) {
+        await loadProjectTree({ silent: true });   // the old Build button did this; keep the manifest fresh
         promptText = await buildPrompt();
     } else {
         promptText = $("promptOut").value || await buildPrompt();
@@ -931,7 +1010,9 @@ function showProviderDebugModal() {
         `Dock: ${dockText || '(none)'}`
     ].join('\n');
 
-    showModal('🔎 Provider Debug', `<pre style="white-space: pre-wrap; margin:0;">${details}</pre>`);
+    showModal('🔎 Provider Debug', '<pre id="providerDebugPre" style="white-space: pre-wrap; margin:0;"></pre>');
+    const dbg = $('providerDebugPre');
+    if (dbg) dbg.textContent = details;   // textContent: reason and URL come from the AI page
 }
 
 // ============================================
@@ -1406,6 +1487,7 @@ function initWorkspacePanel() {
         <div class="workspace-terminal" id="workspaceTerminal">
             <div class="workspace-terminal-bar">
                 <span class="workspace-terminal-header" id="wsTerminalCmd">$ ready</span>
+                <button id="wsTermInterrupt" title="Send Ctrl+C (SIGINT) to the running process" style="background: #7c2d12; border-color: #9a3412; color: #fecaca;">Stop</button>
                 <button id="wsTermClear" title="Clear terminal output">Clear</button>
                 <button id="wsTermMax" title="Make the terminal big (Esc to restore)">⤢ Maximize</button>
             </div>
@@ -1418,18 +1500,27 @@ function initWorkspacePanel() {
     const feedEl = $('workspaceFeed');
     if (checklistEl && feedEl) feedEl.after(checklistEl);
 
+    const wsInterruptBtn = $('wsTermInterrupt');
+    if (wsInterruptBtn) {
+        wsInterruptBtn.addEventListener('click', interruptActiveCommand);
+    }
+
     // Wire up toolbar buttons to existing legacy functions
     const wsBuildPromptBtn = $('wsBuildPromptBtn');
     const wsParseBtn = $('wsParseBtn');
     const wsWriteFilesBtn = $('wsWriteFilesBtn');
     const wsApplyPatchesBtn = $('wsApplyPatchesBtn');
     const wsLoopToggleBtn = $('wsLoopToggleBtn');
+    const wsReportBtn = $('wsReportBtn');
+    if (wsReportBtn) {
+        wsReportBtn.addEventListener('click', () => showReportCard($('reportOutput') ? $('reportOutput').value : ''));
+    }
     
     if (wsBuildPromptBtn) {
         wsBuildPromptBtn.addEventListener('click', async () => {
             await loadProjectTree({ silent: true });
             $("promptOut").value = await buildPrompt();
-            toast("Prompt built");
+            showPromptCard($("promptOut").value);
         });
     }
     
@@ -1627,6 +1718,7 @@ window.CockpitAPI.on('patchApplied', (data) => {
     addActivity('patch', 'Patch Applied', data.path);
 });
 window.CockpitAPI.on('commandExecuted', (data) => {
+    if (!loopState.enabled) toast('Command finished. Press "Report results" to send the output to the AI.');
     const status = data.result.code === 0 ? '✅' : '❌';
     addActivity('command', `Command ${status}`, `$ ${data.command}`);
 });
@@ -1743,7 +1835,7 @@ function showPasteReplyCard(prefill) {
     const hint = document.createElement('p');
     hint.className = 'hint';
     hint.style.margin = '0 0 8px';
-    hint.textContent = 'Copy the full answer from the AI page (top right: View AI page), paste it here, then continue. Prometheus will treat it as the reply.';
+    hint.textContent = 'Click the Main tab at the very top to open the AI page, copy the full answer, paste it here, then continue. Prometheus will treat it as the reply.';
     card.appendChild(hint);
 
     const ta = document.createElement('textarea');
@@ -1788,6 +1880,104 @@ function showPasteReplyCard(prefill) {
     });
     buttons.appendChild(cancel);
     buttons.appendChild(use);
+    card.appendChild(buttons);
+
+    host.insertBefore(card, host.firstChild);
+    card.scrollIntoView({ block: 'nearest' });
+    ta.focus();
+}
+
+// Shows the built prompt so you can read it, edit it, copy it or send it.
+function showPromptCard(text) {
+    const host = $('chatActionHost');
+    if (!host) return;
+    const old = $('promptCard');
+    if (old) old.remove();
+
+    const card = document.createElement('div');
+    card.className = 'action-card';
+    card.id = 'promptCard';
+
+    const title = document.createElement('div');
+    title.className = 'action-card-title';
+    title.textContent = 'The prompt Prometheus built';
+    card.appendChild(title);
+
+    const ta = document.createElement('textarea');
+    ta.value = text || '';
+    ta.style.minHeight = '200px';
+    ta.addEventListener('input', () => { $('promptOut').value = ta.value; });
+    card.appendChild(ta);
+
+    const buttons = document.createElement('div');
+    buttons.className = 'action-card-buttons';
+    const close = document.createElement('button');
+    close.textContent = 'Close';
+    close.addEventListener('click', () => card.remove());
+    const copy = document.createElement('button');
+    copy.textContent = 'Copy';
+    copy.addEventListener('click', () => copyText(ta.value));
+    const send = document.createElement('button');
+    send.className = 'btn-primary';
+    send.textContent = 'Send this prompt';
+    send.addEventListener('click', async () => {
+        const ok = await sendPromptGuarded(ta.value);
+        if (ok) card.remove();
+    });
+    buttons.append(close, copy, send);
+    card.appendChild(buttons);
+
+    host.insertBefore(card, host.firstChild);
+    card.scrollIntoView({ block: 'nearest' });
+}
+
+// Manual way to send command output (or notes) back to the AI when the loop is off.
+function showReportCard(prefill) {
+    const host = $('chatActionHost');
+    if (!host) return;
+    const old = $('reportCard');
+    if (old) old.remove();
+
+    const card = document.createElement('div');
+    card.className = 'action-card';
+    card.id = 'reportCard';
+
+    const title = document.createElement('div');
+    title.className = 'action-card-title';
+    title.textContent = 'Send results to the AI';
+    card.appendChild(title);
+
+    const select = document.createElement('select');
+    for (const [value, label] of [['success', 'Success'], ['failed', 'Failed'], ['partial', 'Partial']]) {
+        const o = document.createElement('option');
+        o.value = value;
+        o.textContent = label;
+        select.appendChild(o);
+    }
+    select.style.marginBottom = '8px';
+    card.appendChild(select);
+
+    const ta = document.createElement('textarea');
+    ta.value = prefill || '';
+    ta.placeholder = 'Paste command output, errors or notes here…';
+    card.appendChild(ta);
+
+    const buttons = document.createElement('div');
+    buttons.className = 'action-card-buttons';
+    const close = document.createElement('button');
+    close.textContent = 'Close';
+    close.addEventListener('click', () => card.remove());
+    const send = document.createElement('button');
+    send.className = 'btn-primary';
+    send.textContent = 'Send report';
+    send.addEventListener('click', async () => {
+        if (!ta.value.trim()) { toast('Write or paste something first.'); return; }
+        send.disabled = true;
+        const ok = await buildAndSendReport(select.value, ta.value);
+        if (ok) card.remove();
+        else send.disabled = false;
+    });
+    buttons.append(close, send);
     card.appendChild(buttons);
 
     host.insertBefore(card, host.firstChild);
@@ -2391,6 +2581,11 @@ async function init() {
     $("terminalCloseBtn").addEventListener("click", () => {
         hideTerminal();
     });
+    // Terminal interrupt button
+    const termInterruptBtn = $("terminalInterruptBtn");
+    if (termInterruptBtn) {
+        termInterruptBtn.addEventListener("click", interruptActiveCommand);
+    }
     async function loadPlugins() {
         try {
             // 1. Load Registry Tools (Bridge Environment)
@@ -2423,11 +2618,18 @@ async function init() {
             tools.forEach(tool => {
                 const div = document.createElement("div");
                 div.style.cssText = "background: #071021; padding: 12px; border-radius: 6px; border: 1px solid #28406b; font-size: 13px; flex: 1; min-width: 250px;";
-                div.innerHTML = `
-                    <strong>🛠️ ${tool.name}</strong>
-                    <p class="hint" style="margin: 4px 0 8px;">${tool.description}</p>
-                    <button class="run-tool-btn" data-tool="${tool.name}" style="padding: 4px 10px; font-size: 12px; background: #1d4ed8; border-color: #3b82f6;">Run Tool</button>
-                `;
+                const nameEl = document.createElement('strong');
+                nameEl.textContent = '🛠️ ' + tool.name;
+                const descEl = document.createElement('p');
+                descEl.className = 'hint';
+                descEl.style.margin = '4px 0 8px';
+                descEl.textContent = tool.description || '';
+                const runEl = document.createElement('button');
+                runEl.className = 'run-tool-btn';
+                runEl.dataset.tool = tool.name;
+                runEl.textContent = 'Run Tool';
+                runEl.style.cssText = 'padding: 4px 10px; font-size: 12px; background: #1d4ed8; border-color: #3b82f6;';
+                div.append(nameEl, descEl, runEl);
                 list.appendChild(div);
             });
 
@@ -2692,6 +2894,7 @@ window.addEventListener('message', (event) => {
         if (d.ok) {
             setTransport('Transport: sent, waiting for reply…', '#facc15');
             toast('Prompt sent to AI tab');
+            lastTypedForRestore = '';
             if (d.tabId != null) freshSessionTabs.delete(d.tabId);   // the chat is no longer new
 
             // §22 Phase 3: Record user message.
@@ -2719,6 +2922,11 @@ window.addEventListener('message', (event) => {
         } else {
             setTransport('Transport: ' + (d.error || 'send failed'), '#f87171');
             toast('Send failed: ' + (d.error || 'unknown'));
+            const chatBox = $('chatInput');
+            if (chatBox && !chatBox.value.trim() && lastTypedForRestore) {
+                chatBox.value = lastTypedForRestore;
+                autoGrow(chatBox);
+            }
             if (!d.requestId || d.requestId === pendingRequestId) pendingRequestId = null;
             if (loopState.enabled) stopLoop('⚠️ Send failed: ' + (d.error || 'unknown') + '. Loop stopped.');
         }
@@ -2795,6 +3003,10 @@ window.addEventListener('message', (event) => {
                 ")",
                 "#facc15"
             );
+
+            if (loopState.enabled) {
+                updateLoopStatus("⚠️ Capture incomplete. Review and parse manually.");
+            }
 
             if (lastCaptureStatus === "failed") {
                 toast(

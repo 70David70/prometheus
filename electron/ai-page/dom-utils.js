@@ -149,7 +149,7 @@
       }
     }
 
-        // --- MONACO VIRTUALIZATION FIX ---
+    // --- MONACO VIRTUALIZATION FIX ---
     const monacoEl = pre.querySelector('.monaco-editor') || pre.closest('.qwen-markdown-code');
     if (monacoEl) {
       // Monaco Global API (Fallback - works if Monaco is exposed to window)
@@ -215,7 +215,7 @@
       if (node.nodeType === Node.TEXT_NODE) { out += node.textContent; return; }
       if (node.nodeType !== Node.ELEMENT_NODE) return;
 
-            const el = node;
+      const el = node;
       if (SKIP_TAGS.has(el.tagName)) return;
       if (el.getAttribute && el.getAttribute('aria-hidden') === 'true') return;
       // Skip elements flagged as buttons via ARIA. SKIP_TAGS already covers
@@ -288,7 +288,7 @@
     return false;
   }
 
-  function typeInto(el, text) {
+    function typeInto(el, text) {
     el.focus();
     if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
       setNativeValue(el, text);
@@ -309,14 +309,48 @@
     el.dispatchEvent(new KeyboardEvent('keyup', o));
   }
 
-  // Full pointer sequence for buttons that ignore a bare el.click().
-  function realClick(el) {
+    // ---------- trusted input (executed by the main process through CDP) ----------
+  function trusted(msg) {
+    try {
+      if (globalThis.chrome && globalThis.chrome.runtime) {
+        return Promise.resolve(globalThis.chrome.runtime.sendMessage(Object.assign({ action: 'TRUSTED_INPUT' }, msg)));
+      }
+    } catch (e) { /* fall through */ }
+    return Promise.resolve({ ok: false, error: 'no main-process bridge' });
+  }
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function clickTrusted(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { }
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return false;
+    const res = await trusted({ op: 'click', x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height });
+    return !!(res && res.ok);
+  }
+
+  // Click the field (real focus), then insert the text as trusted input.
+  async function typeTrusted(el, text) {
+    if (!el) return false;
+    try { el.focus(); } catch (e) { }
+    if (!(await clickTrusted(el))) return false;
+    await pause(80 + Math.random() * 120);
+    const res = await trusted({ op: 'type', text: String(text == null ? '' : text), replace: true });
+    return !!(res && res.ok);
+  }
+
+  async function pressKeyTrusted(key) {
+    const res = await trusted({ op: 'key', key: key });
+    return !!(res && res.ok);
+  }
+
+  async function realClick(el) {
+    if (await clickTrusted(el)) return true;
+    // Fallback only if the main-process bridge failed: synthetic pointer sequence.
     const r = el.getBoundingClientRect();
     const o = {
       bubbles: true, cancelable: true, composed: true,
-      clientX: Math.round(r.left + r.width / 2),
-      clientY: Math.round(r.top + r.height / 2),
-      button: 0
+      clientX: Math.round(r.left + r.width / 2), clientY: Math.round(r.top + r.height / 2), button: 0
     };
     const p = { pointerId: 1, pointerType: 'mouse', isPrimary: true };
     el.dispatchEvent(new PointerEvent('pointerdown', { ...o, ...p, buttons: 1 }));
@@ -324,6 +358,7 @@
     el.dispatchEvent(new PointerEvent('pointerup', { ...o, ...p, buttons: 0 }));
     el.dispatchEvent(new MouseEvent('mouseup', { ...o, buttons: 0 }));
     el.dispatchEvent(new MouseEvent('click', { ...o, buttons: 0 }));
+    return true;
   }
 
   function isDisabled(el) {
@@ -366,11 +401,12 @@
     };
   }
 
-    globalThis.CockpitDOM = {
+  globalThis.CockpitDOM = {
     SKIP_TAGS, NOISE_CLASS,
     isVisible, queryAll, firstVisible, anyVisible, collectVisible, outermost,
     stripGutterNumbers, findCodeBody, extractCodeBlock, toMarkdown,
-    setNativeValue, typeInto, pressEnter, realClick, isDisabled, scoreSendButton,
+    setNativeValue, typeInto, pressEnter, realClick, clickTrusted, typeTrusted, pressKeyTrusted,
+    isDisabled, scoreSendButton,
     describeTree
   };
 })();

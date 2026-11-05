@@ -51,7 +51,7 @@
     if (isCollapsed) {
       const expandBtn = document.querySelector(DOCK.expandButton);
       if (expandBtn) {
-        expandBtn.click();
+        await realClick(expandBtn);
         await humanSleep(1200, 2000);
       }
     }
@@ -95,8 +95,10 @@
   // Click like a real user. The events go to the element itself and bubble up to its parents,
   // so it works no matter which parent (row, header, ...) owns the click handler.
   // Only ONE click is sent, so a toggle can not be switched twice.
-  function realClick(el) {
+  async function realClick(el) {
     if (!el) return false;
+    try { if (await D.clickTrusted(el)) return true; } catch (e) { }
+    // fallback: synthetic sequence below
     const r = el.getBoundingClientRect();
     const base = {
       bubbles: true, cancelable: true, composed: true, view: window,
@@ -168,7 +170,7 @@
     if (!trigger) trigger = findByText(PROJ.createText || /new\s+project/i, sidebar);
     if (!trigger) return false;
 
-    realClick(trigger);
+    await realClick(trigger);
     await humanSleep(1000, 1800);
 
     const input = await waitFor(() => {
@@ -180,15 +182,15 @@
     }, 6000);
     if (!input) return false;
 
-    input.focus();
     await humanSleep(300, 600);
-    input.value = '';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-    if (nativeSetter) nativeSetter.call(input, name);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-    input.dispatchEvent(new InputEvent('input', { bubbles: true, data: name, inputType: 'insertText' }));
+    if (!(await D.typeTrusted(input, name))) {
+      // fallback: synthetic typing
+      input.focus();
+      const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      if (nativeSetter) nativeSetter.call(input, name);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
 
     await humanSleep(1000, 2000);
 
@@ -203,7 +205,7 @@
 
     if (confirm) {
       await humanSleep(200, 500);
-      confirm.click();
+      await realClick(confirm);
     } else {
       D.pressEnter(input);
     }
@@ -246,7 +248,7 @@
       const row = findProjectItem(project);            // look it up again, the list may re-render
       const target = row && clickTargets(row)[i];
       if (!target) break;
-      realClick(target);
+      await realClick(target);
       selected = !!(await waitFor(() => isProjectSelected(project) || location.href !== beforeUrl, 3500, 150));
       log('Click attempt ' + (i + 1) + ' on .' + String(target.className).split(' ')[0] + ' -> ' + (selected ? 'worked' : 'no effect'));
     }

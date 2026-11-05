@@ -85,7 +85,12 @@ export const CHAT_HISTORY_IDB_KEY = (projectName) => `${IDB_PREFIX}${projectName
 
 export async function saveChatHistoryToIDB(projectName, history) {
     try {
-        await setMany([[CHAT_HISTORY_IDB_KEY(projectName), history || []]]);
+        let h = Array.isArray(history) ? history : [];
+        if (h.length > 300) h = h.slice(-300);
+        // Full prompts are huge. Keep them only for the last 12 messages.
+        const keepFrom = Math.max(0, h.length - 12);
+        h = h.map((m, i) => (i < keepFrom && m.fullPrompt) ? { ...m, fullPrompt: '' } : m);
+        await setMany([[CHAT_HISTORY_IDB_KEY(projectName), h]]);
     } catch (e) {
         console.warn('IDB chat history save failed:', e);
     }
@@ -114,6 +119,23 @@ export async function deleteLargeFieldsFromIDB(projectName) {
 // idb-keyval's default store is used only by Prometheus (folder handles use their own DB).
 export async function clearAllLargeFieldsIDB() {
     try { await clear(); } catch (e) { console.warn('IDB clear failed:', e); }
+}
+
+// Rename: copy the big fields and the chat history to the new name, then remove the old keys.
+export async function renameProjectInIDB(oldName, newName) {
+    try {
+        const fields = [...LARGE_FIELDS, 'chatHistory'];
+        const oldKeys = fields.map(f => idbKey(oldName, f));
+        const values = await getMany(oldKeys);
+        const pairs = [];
+        fields.forEach((f, i) => { if (values[i] !== undefined) pairs.push([idbKey(newName, f), values[i]]); });
+        if (pairs.length) await setMany(pairs);
+        await delMany(oldKeys);
+        return true;
+    } catch (e) {
+        console.warn('IDB rename failed:', e);
+        return false;
+    }
 }
 
 // Expose to window for console debugging

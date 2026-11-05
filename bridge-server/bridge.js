@@ -23,7 +23,7 @@ const ALLOWED_PREFIXES = [
   'npm ', 'npx ', 'node ', 'python ', 'python3 ', 'pip ', 'pip3 ', 'go ', 'cargo ', 'rustc ',
   'git status', 'git diff', 'git log', 'git branch', 'git add', 'git commit',
   'git rm', 'git mv', 'git checkout', 'git stash', 'git show', 'git init', 'git config',
-  'gcc ', 'g++ ', 'clang ', 'clang++ ', 'make ', 'cmake ', 'ninja ', 'dotnet ',
+  'gcc', 'g++', 'clang', 'clang++', 'make', 'cmake', 'ninja', 'dotnet',
   'ldd ', 'nm ', 'valgrind ', 'gdb ', 'objcopy ', 'strip ', 'ar ', 'ranlib ',
   'godot ', 'godot4 ',
   'objdump ', 'readelf ', 'strings ', 'file ', 'hexdump ', 'xxd ', 'binwalk ',
@@ -250,6 +250,7 @@ function safeRead(requested, cwd) {
 
 // ---------- SSE PUSH SPINE ----------
 const sseClients = new Set();
+const runningJobs = new Map();
 
 function broadcast(event, data) {
   const payload = `event: ${event}\ndata: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`;
@@ -424,7 +425,7 @@ app.post('/run', async (request, reply) => {
 
   const jobId = payload.jobId || 'job_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
 
-    return new Promise((resolve) => {
+   return new Promise((resolve) => {
     const isPosix = process.platform !== 'win32';
     let child;
     try {
@@ -435,13 +436,16 @@ app.post('/run', async (request, reply) => {
       return;
     }
 
+    // Track running jobs so the UI can send signals (like Ctrl+C)
+    runningJobs.set(jobId, { child, isPosix });
+
     let stdout = '', stderr = '';
     let settled = false;
     let timedOut = false;
     const MAX = 200000;
 
     const killTree = () => {
-      try { if (isPosix) process.kill(-child.pid, 'SIGKILL'); else child.kill('SIGKILL'); }
+      try { if (isPosix && child.pid) process.kill(-child.pid, 'SIGKILL'); else if (child.pid) child.kill('SIGKILL'); }
       catch (e) { try { child.kill('SIGKILL'); } catch (e2) { /* already gone */ } }
     };
     const timer = setTimeout(() => { timedOut = true; killTree(); }, 120000);
@@ -450,6 +454,7 @@ app.post('/run', async (request, reply) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      runningJobs.delete(jobId);
       broadcast('command_complete', { jobId: jobId, code: code, command: v.command, cwd: c.cwd });
       resolve(reply.send({
         code: code, signal: signal || null, timedOut: timedOut,
@@ -483,6 +488,34 @@ app.post('/run', async (request, reply) => {
     child.on('exit', function (code, signal) { setTimeout(() => finish(code, signal), 1500); });
     child.on('close', function (code, signal) { finish(code, signal); });
   });
+});
+
+// ---------- INTERACTIVE TERMINAL (Send signals like Ctrl+C) ----------
+app.post('/run/:jobId/signal', async (request, reply) => {
+  const jobId = request.params.jobId;
+  const signal = request.body && request.body.signal ? request.body.signal : 'SIGINT';
+  
+  const job = runningJobs.get(jobId);
+  if (!job) {
+    return reply.code(404).send({ error: 'Job not found or already finished.' });
+  }
+  
+  const { child, isPosix } = job;
+  try {
+    // Send signal to the process group to catch shell and children
+    if (isPosix && child.pid) {
+      process.kill(-child.pid, signal);
+    } else if (child.pid) {
+      child.kill(signal);
+    } else {
+      return reply.code(500).send({ error: 'Child process PID not available.' });
+    }
+    return { ok: true, signal };
+  } catch (e) {
+    // ESRCH means process already dead, which is fine
+    if (e.code === 'ESRCH') return { ok: true, signal, note: 'Process already exited' };
+    return reply.code(500).send({ error: 'Failed to send signal: ' + e.message });
+  }
 });
 
 // ---------- STATIC FILE SERVING (Forge UI) ----------

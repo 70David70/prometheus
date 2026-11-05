@@ -100,7 +100,27 @@
             "https://chat.qwen.ai/",
             "https://chat.deepseek.com/"
           ],
-          "docks": []
+          "docks": [],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": true
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": true
+            }
+          ]
         }
       ]
     }
@@ -529,6 +549,26 @@
               "provider": "qwen",
               "tabId": 1
             }
+          ],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": true
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": true
+            }
           ]
         }
       ]
@@ -594,6 +634,19 @@
       "msg": {
         "action": "DOCK_HELLO",
         "provider": "qwen"
+      }
+    }
+  },
+  {
+    "kind": "to-view-101",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "DOCK_SETUP",
+          "project": "alpha"
+        },
+        "replyId": 2
       }
     }
   },
@@ -670,6 +723,26 @@
               "provider": "qwen",
               "tabId": 1
             }
+          ],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": true
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": true
+            }
           ]
         }
       ]
@@ -695,7 +768,7 @@
           "action": "SESSION_PROBE",
           "project": "alpha"
         },
-        "replyId": 2
+        "replyId": 3
       }
     }
   },
@@ -747,6 +820,26 @@
               "provider": "qwen",
               "tabId": 1
             }
+          ],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": true
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": true
+            }
           ]
         }
       ]
@@ -775,7 +868,7 @@
           "action": "DOCK_SETUP",
           "project": "alpha"
         },
-        "replyId": 3
+        "replyId": 4
       }
     }
   },
@@ -818,7 +911,7 @@
           "action": "DOCK_SETUP",
           "project": "alpha"
         },
-        "replyId": 4
+        "replyId": 5
       }
     }
   },
@@ -843,7 +936,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 4,
+      "replyId": 5,
       "res": {
         "ok": true
       }
@@ -872,7 +965,7 @@
           "action": "DOCK_SETUP",
           "project": "beta"
         },
-        "replyId": 5
+        "replyId": 6
       }
     }
   },
@@ -896,7 +989,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 5,
+      "replyId": 6,
       "res": {
         "ok": false,
         "error": "boom"
@@ -940,7 +1033,7 @@
           "action": "DOCK_SETUP",
           "project": "gamma"
         },
-        "replyId": 6
+        "replyId": 7
       }
     }
   },
@@ -964,7 +1057,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 6,
+      "replyId": 7,
       "res": null
     }
   },
@@ -1005,7 +1098,7 @@
           "action": "DOCK_SETUP",
           "project": "delta"
         },
-        "replyId": 7
+        "replyId": 8
       }
     }
   },
@@ -1029,7 +1122,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 7,
+      "replyId": 8,
       "res": {
         "ok": true
       }
@@ -1055,7 +1148,7 @@
           "action": "SESSION_PROBE",
           "project": "delta"
         },
-        "replyId": 8
+        "replyId": 9
       }
     }
   },
@@ -1155,6 +1248,26 @@
               "provider": "qwen",
               "tabId": 1
             }
+          ],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": true
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": true
+            }
           ]
         }
       ]
@@ -1170,7 +1283,7 @@
           "prompt": "hello",
           "requestId": "r1"
         },
-        "replyId": 9
+        "replyId": 10
       }
     }
   },
@@ -1178,7 +1291,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 9,
+      "replyId": 10,
       "res": {
         "ok": true
       }
@@ -1212,7 +1325,7 @@
           "prompt": "again",
           "requestId": "r2"
         },
-        "replyId": 10
+        "replyId": 11
       }
     }
   },
@@ -1220,7 +1333,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 10,
+      "replyId": 11,
       "res": {
         "ok": false,
         "error": "Typed the prompt but the composer did not clear."
@@ -1338,6 +1451,26 @@
               "project": "",
               "provider": "qwen",
               "tabId": 1
+            }
+          ],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": true
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": true
             }
           ]
         }
@@ -1464,6 +1597,26 @@
               "provider": "qwen",
               "tabId": 1
             }
+          ],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": true
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": true
+            }
           ]
         }
       ]
@@ -1573,7 +1726,7 @@
         "msg": {
           "action": "CANCEL_CAPTURE"
         },
-        "replyId": 11
+        "replyId": 12
       }
     }
   },
@@ -1581,7 +1734,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 11,
+      "replyId": 12,
       "res": {
         "ok": true
       }
@@ -1609,7 +1762,7 @@
         "msg": {
           "action": "CANCEL_CAPTURE"
         },
-        "replyId": 12
+        "replyId": 13
       }
     }
   },
@@ -1617,7 +1770,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 12,
+      "replyId": 13,
       "res": {
         "ok": false,
         "error": "nothing to cancel"
@@ -1647,7 +1800,7 @@
         "msg": {
           "action": "CANCEL_CAPTURE"
         },
-        "replyId": 13
+        "replyId": 14
       }
     }
   },
@@ -1655,7 +1808,7 @@
     "kind": "view-reply",
     "data": {
       "view": 101,
-      "replyId": 13
+      "replyId": 14
     }
   },
   {
@@ -1768,6 +1921,26 @@
               "project": "",
               "provider": "qwen",
               "tabId": 1
+            }
+          ],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": true
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": true
             }
           ]
         }
@@ -1956,7 +2129,7 @@
           "prompt": "to deepseek",
           "requestId": "r6"
         },
-        "replyId": 14
+        "replyId": 15
       }
     }
   },
@@ -1964,7 +2137,7 @@
     "kind": "view-reply",
     "data": {
       "view": 102,
-      "replyId": 14,
+      "replyId": 15,
       "res": {
         "ok": true
       }
@@ -2222,6 +2395,26 @@
               "provider": "qwen",
               "tabId": 1
             }
+          ],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": true
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": true
+            }
           ]
         }
       ]
@@ -2245,7 +2438,27 @@
           "tabs": [],
           "selectedTabId": null,
           "urls": [],
-          "docks": []
+          "docks": [],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": false
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": false
+            }
+          ]
         }
       ]
     }
@@ -2440,7 +2653,27 @@
           "urls": [
             "https://chat.qwen.ai/"
           ],
-          "docks": []
+          "docks": [],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": true
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": false
+            }
+          ]
         }
       ]
     }
@@ -2494,6 +2727,26 @@
               "project": "",
               "provider": "qwen",
               "tabId": 1
+            }
+          ],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": true
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": false
             }
           ]
         }
@@ -2642,6 +2895,26 @@
               "project": "",
               "provider": "qwen",
               "tabId": 1
+            }
+          ],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": true
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": true
             }
           ]
         }
@@ -3032,6 +3305,26 @@
               "provider": "qwen",
               "tabId": 1
             }
+          ],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": true
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": true
+            }
           ]
         }
       ]
@@ -3174,6 +3467,26 @@
               "provider": "qwen",
               "tabId": 1
             }
+          ],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": true
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": true
+            }
           ]
         }
       ]
@@ -3252,7 +3565,27 @@
           "urls": [
             "https://chat.deepseek.com/"
           ],
-          "docks": []
+          "docks": [],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": false
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": true
+            }
+          ]
         }
       ]
     }
@@ -3289,7 +3622,27 @@
           "tabs": [],
           "selectedTabId": null,
           "urls": [],
-          "docks": []
+          "docks": [],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": false
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": false
+            }
+          ]
         }
       ]
     }
@@ -3366,7 +3719,27 @@
           "urls": [
             "https://chat.qwen.ai/"
           ],
-          "docks": []
+          "docks": [],
+          "providers": [
+            {
+              "id": "qwen",
+              "label": "Qwen",
+              "note": "",
+              "capabilities": {
+                "projects": true
+              },
+              "connected": true
+            },
+            {
+              "id": "deepseek",
+              "label": "DeepSeek",
+              "note": "",
+              "capabilities": {
+                "projects": false
+              },
+              "connected": false
+            }
+          ]
         }
       ]
     }

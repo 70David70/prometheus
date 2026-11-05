@@ -121,7 +121,10 @@
                 <button id="pasteReplyBtn" class="btn-ghost" title="Paste the AI's answer by hand if automatic capture failed">Paste reply</button>
               </div>
 
-              <button id="chatSendBtn" class="btn-primary">Send</button>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <button id="chatStopBtn" class="btn-ghost" title="Stop waiting for the AI's reply (also stops the loop)">Stop</button>
+                <button id="chatSendBtn" class="btn-primary">Send</button>
+              </div>
             </div>
           </div>
           <div class="chat-input-status">
@@ -154,6 +157,9 @@
           </button>
           <button id="wsLoopToggleBtn" class="toolbar-btn" title="Let Prometheus parse, execute and report automatically">
             <span class="btn-label">Auto-loop</span>
+          </button>
+          <button id="wsReportBtn" class="toolbar-btn" title="Send command output and results back to the AI">
+            <span class="btn-label">Report results</span>
           </button>
         </div>
         <p class="hint">Run these in order, or switch on Auto-loop to do it for you.</p>
@@ -391,9 +397,11 @@
             <div id="liveTerminal"
               style="display: none; margin-bottom: 12px; border: 1px solid #166534; border-radius: 8px; overflow: hidden;">
               <div
-                style="display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: #0a1a0a; border-bottom: 1px solid #166534;">
+                style="display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: #0a1a0a; border-bottom: 1px solid #166534; gap: 8px;">
                 <span id="terminalCommand"
-                  style="font-family: ui-monospace, monospace; font-size: 13px; color: #4ade80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"></span>
+                  style="font-family: ui-monospace, monospace; font-size: 13px; color: #4ade80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0;"></span>
+                <button id="terminalInterruptBtn"
+                  style="padding: 2px 10px; font-size: 12px; background: #7c2d12; border-color: #9a3412; color: #fecaca;">Stop (Ctrl+C)</button>
                 <button id="terminalCloseBtn"
                   style="padding: 2px 10px; font-size: 12px; background: #1a2a1a; border-color: #166534;">✕</button>
               </div>

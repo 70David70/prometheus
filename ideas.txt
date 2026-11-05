@@ -1,0 +1,9 @@
+
+ultimate solution for protection aganst automation detection:
+4. The "100/10" Ceiling: Patched Chromium (Effort: High | Reward: Maximum)
+The Reality: No amount of JavaScript injection can fix TCP/IP fingerprinting (JA3/JA4 TLS handshakes)
+ or deep C++-level browser quirks. If a site uses enterprise-grade bot protection, 
+ the only true fix is to use a pre-patched browser binary like Rebrowser or Patched Electron, 
+ which modifies the Chromium source code itself to strip automation markers at the engine level.
+
+++++++++++++++++==
