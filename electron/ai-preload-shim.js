@@ -1,6 +1,6 @@
 // electron/ai-preload-shim.js
-// Gives the old extension scripts a fake "chrome.runtime" that talks to the
-// Electron main process instead of the browser extension system.
+// Bridge between the AI page's isolated preload world and Electron main.
+// No fingerprint spoofing here on purpose: identity comes from trusted-input.js.
 const { ipcRenderer } = require('electron');
 
 const __messageListeners = [];
@@ -9,6 +9,14 @@ globalThis.chrome = {
   runtime: {
     id: 'prometheus-electron',
     sendMessage: (msg, callback) => {
+      // Trusted input (click / type / key) runs in the main process and answers.
+      if (msg && msg.action === 'TRUSTED_INPUT') {
+        const p = ipcRenderer.invoke('transport:input', msg)
+          .catch((e) => ({ ok: false, error: e.message }));
+        if (typeof callback === 'function') p.then(callback);
+        return p;
+      }
+
       ipcRenderer.send('transport:from-view', msg);
       if (typeof callback === 'function') callback({ ok: true });
       return Promise.resolve({ ok: true });

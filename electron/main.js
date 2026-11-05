@@ -21,6 +21,13 @@ const FORGE_URL = `http://127.0.0.1:${PORT}/`;
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 
+// The user agent must match the Chromium that Electron really runs.
+const { createTrustedInput, chromeIdentity } = require('./trusted-input');
+const trustedInput = createTrustedInput();
+app.userAgentFallback = chromeIdentity().ua;
+// Makes navigator.language AND the Accept-Language header agree.
+app.commandLine.appendSwitch('lang', 'en-US');
+
 function openExternalSafe(url) {
   try {
     const u = new URL(url);
@@ -100,35 +107,38 @@ async function createWindow() {
   bodyViews.set('forge', forge);
   win.contentView.addChildView(forge);
 
-  // The native menu was removed, so its DevTools accelerator is gone.
-  // Restore DevTools manually while the Forge view has focus.
-  forge.webContents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown') return;
+  // The native menu was removed, so default accelerators are gone.
+  // This helper restores DevTools (F12 / Ctrl+Shift+I) and Reload (Ctrl+R) 
+  // for any WebContentsView we pass to it.
+  function attachDevToolsShortcuts(webContents) {
+    webContents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return;
+      const key = String(input.key || '').toLowerCase();
+      const isMac = process.platform === 'darwin';
+      const mod = isMac ? input.meta : input.control;
 
-    const key = String(input.key || '').toLowerCase();
-
-    // Ctrl+Shift+I or Cmd+Shift+I
-    if ((input.control || input.meta) && input.shift && key === 'i') {
-      if (forge.webContents.isDevToolsOpened()) {
-        forge.webContents.closeDevTools();
-      } else {
-        forge.webContents.openDevTools({ mode: 'detach' });
+      // DevTools: Ctrl+Shift+I / Cmd+Shift+I or F12
+      if ((mod && input.shift && key === 'i') || key === 'f12') {
+        if (webContents.isDevToolsOpened()) {
+          webContents.closeDevTools();
+        } else {
+          webContents.openDevTools({ mode: 'detach' });
+        }
+        event.preventDefault();
+        return;
       }
-      event.preventDefault();
-      return;
-    }
 
-    // F12
-    if (key === 'f12') {
-      if (forge.webContents.isDevToolsOpened()) {
-        forge.webContents.closeDevTools();
-      } else {
-        forge.webContents.openDevTools({ mode: 'detach' });
+      // Reload: Ctrl+R / Cmd+R
+      if (mod && key === 'r') {
+        webContents.reload();
+        event.preventDefault();
+        return;
       }
-      event.preventDefault();
-      return;
-    }
-  });
+    });
+  }
+
+  // Apply to the Forge view
+  attachDevToolsShortcuts(forge.webContents);
 
   // Keep the Forge view on Forge only; send other links to the system browser.
   forge.webContents.setWindowOpenHandler(({ url }) => {
@@ -157,10 +167,15 @@ async function createWindow() {
     const { width, height } = win.getContentBounds();
     tabbar.setBounds({ x: 0, y: 0, width, height: TABBAR_HEIGHT });
     const body = { x: 0, y: TABBAR_HEIGHT, width, height: Math.max(0, height - TABBAR_HEIGHT) };
+    // A hidden view reports visibilityState "hidden" and ignores input, which no real
+    // user's browser does. Every view stays visible; the active one is moved to the top.
     for (const [id, view] of bodyViews) {
       view.setBounds(body);
-      view.setVisible(id === activeId);
+      view.setVisible(true);
     }
+    const top = bodyViews.get(activeId);
+    if (top) win.contentView.addChildView(top);   // adding an existing child moves it to the top
+    win.contentView.addChildView(tabbar);          // tab bar always above
   }
 
   // Alert = the selected agent needs a human. "needs_input" flashes at once;
@@ -251,7 +266,7 @@ async function createWindow() {
         if (gap > 300) window.__gaps.push({ gapMs: Math.round(gap), vis: document.visibilityState });
         window.__last = n; }, 100); }`;
     view.webContents.on('did-finish-load', () => {
-      view.webContents.executeJavaScript(injected).catch(() => {});
+      view.webContents.executeJavaScript(injected).catch(() => { });
     });
     setInterval(async () => {
       if (view.webContents.isDestroyed()) return;
@@ -341,6 +356,20 @@ async function createWindow() {
 
     // Each site keeps its own saved login in its own partition.
     const view = makeView({ partition: 'persist:' + provider.id, preload: AI_PRELOAD });
+
+    // Runs fn once, after the REAL page (not about:blank) has finished loading.
+    const onRealLoad = (fn) => {
+      const h = () => {
+        if (/^about:/.test(view.webContents.getURL())) return;
+        view.webContents.removeListener('did-finish-load', h);
+        fn();
+      };
+      view.webContents.on('did-finish-load', h);
+    };
+    
+    // Restore DevTools and Reload shortcuts for this AI view
+    attachDevToolsShortcuts(view.webContents);
+    
     transport.attachView(agentId, view.webContents);
     view.webContents.setWindowOpenHandler(({ url }) => {
       console.log('[Electron] AI view tried to open a window:', url);
@@ -358,7 +387,7 @@ async function createWindow() {
     // to it. The listener is registered BEFORE loadURL so a fast load cannot
     // miss it. If the agent is closed before the page loads, this is a no-op.
     if (provider.capabilities && provider.capabilities.projects) {
-      view.webContents.once('did-finish-load', async () => {
+      onRealLoad(async () => {
         if (!bodyViews.has(agentId)) return;
         const projectName = await getForgeProject();
         if (!projectName) {
@@ -376,12 +405,41 @@ async function createWindow() {
 
     // Sites without a project dock: check right after the page loads whether the chat is new.
     if (!(provider.capabilities && provider.capabilities.projects)) {
-      view.webContents.once('did-finish-load', () => {
+      onRealLoad(() => {
         if (bodyViews.has(agentId)) transport.probeSession(agentId, '');
       });
     }
 
-    view.webContents.loadURL(provider.url);
+    layout();   // set bounds now, keep Forge on top
+
+    // Identity and trusted input should be in place BEFORE the first request, but the
+    // page must load even if the debugger never attaches (4 s limit, loads once).
+    const wc = view.webContents;
+    // Works without the debugger: first-request User-Agent and Accept-Language.
+    wc.session.setUserAgent(chromeIdentity().ua, chromeIdentity().acceptLanguage);
+    let started = false;
+    const startLoad = () => {
+      if (started) return;
+      started = true;
+      try { if (wc && !wc.isDestroyed()) wc.loadURL(provider.url); }
+      catch (e) { console.warn('[Electron] loadURL failed:', e.message); }
+    };
+    const attachTimer = setTimeout(() => {
+      console.warn('[Electron] trusted-input attach timed out; loading without it.');
+      startLoad();
+    }, 6000);
+    (async () => {
+      try {
+        // A loaded page gives the debugger a renderer to talk to.
+        await wc.loadURL('about:blank');
+        await trustedInput.attach(wc);
+      } catch (e) {
+        console.warn('[Electron] trusted-input setup failed:', e.message);
+      }
+      clearTimeout(attachTimer);
+      startLoad();
+    })();
+
     selectAgentInForge(agentId); // §22 Phase 5: stay in Forge chat; right-click tab to inspect provider page
     return agentId;
   }
@@ -394,7 +452,8 @@ async function createWindow() {
     bodyViews.delete(agentId);
     agentInfo.delete(agentId);
     transport.removeAgent(agentId);
-    if (view) {
+    if (view && view.webContents) {
+      trustedInput.detach(view.webContents);
       try { win.contentView.removeChildView(view); } catch (e) { /* already removed */ }
       try { view.webContents.close(); } catch (e) { /* already destroyed */ }
     }
@@ -451,6 +510,8 @@ async function createWindow() {
     if (event.sender !== tabbar.webContents) return;
     closeAgent(Number(agentId));
   });
+    // Trusted click / type / key for AI views, through CDP (see trusted-input.js).
+  ipcMain.handle('transport:input', (event, payload) => trustedInput.handle(event.sender, payload));
 
   tabbar.webContents.once('did-finish-load', sendTabState);
   win.on('resize', layout);
