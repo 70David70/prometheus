@@ -100,6 +100,25 @@ function createTrustedInput() {
     };
     // The page believes it has focus even when the window is in the background.
     await tryCmd('Emulation.setFocusEmulationEnabled', { enabled: true });
+    
+    // FIX: Override visibility state to prevent framework throttling in background tabs.
+    // This forces React/Vue to process state updates and accept Input events even when
+    // the Electron view is occluded by the Forge UI.
+    const visibilityScript = `
+      (function() {
+        try {
+          Object.defineProperty(document, 'visibilityState', { get: () => 'visible', configurable: true });
+          Object.defineProperty(document, 'hidden', { get: () => false, configurable: true });
+          // Stop providers from detecting the visibility change event
+          document.addEventListener('visibilitychange', (e) => e.stopImmediatePropagation(), true);
+          window.addEventListener('blur', (e) => { if (e.target === window) e.stopImmediatePropagation(); }, true);
+          window.addEventListener('focus', (e) => { if (e.target === window) e.stopImmediatePropagation(); }, true);
+        } catch(e) {}
+      })();
+    `;
+    await tryCmd('Page.addScriptToEvaluateOnNewDocument', { source: visibilityScript });
+    // Run on current document if already loaded
+    wc.executeJavaScript(visibilityScript).catch(() => {});
     // Client hints, UA and language agree with each other and with the HTTP headers.
     await tryCmd('Emulation.setUserAgentOverride', {
       userAgent: identity.ua,
@@ -130,9 +149,9 @@ function createTrustedInput() {
       await mouse(wc, 'mouseMoved', pt.x, pt.y);
       await sleep(rnd(6, 16));
     }
-    await sleep(rnd(50, 140));
+   await sleep(rnd(20, 60));
     await mouse(wc, 'mousePressed', tx, ty, { button: 'left', buttons: 1, clickCount: 1 });
-    await sleep(rnd(60, 130));
+    await sleep(rnd(30, 80));
     await mouse(wc, 'mouseReleased', tx, ty, { button: 'left', buttons: 0, clickCount: 1 });
     lastPos.set(wc.id, { x: tx, y: ty });
   }
@@ -159,7 +178,7 @@ function createTrustedInput() {
   // Inserts text into the focused field as trusted input. No clipboard is touched
   // (on Wayland a clipboard write from a background window can silently fail).
   async function type(wc, text, replace) {
-    if (replace) { await selectAll(wc); await sleep(rnd(40, 100)); }
+    if (replace) { await selectAll(wc); await sleep(rnd(15, 40)); } // Faster select-all
     await send(wc, 'Input.insertText', { text });
   }
 

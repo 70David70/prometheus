@@ -89,6 +89,7 @@
   let pending = null;      // { requestId, baselineRoots, baselineText, startedAt }
   let lastText = '';
   let lastChange = 0;
+  let injecting = false;   // true while injectPrompt is typing/sending
   let watcher = null;
   let idlePoller = null;
   let lastReportAt = 0;
@@ -183,7 +184,9 @@
       out.locked = true;
     }
 
-    const composerEmpty = composer && (!composer.value || composer.value.trim().length === 0);
+    const composerText = !composer ? '' :
+      (composer.value !== undefined ? String(composer.value) : String(composer.textContent || ''));
+    const composerEmpty = composer && composerText.trim().length === 0;
     if (!composerEmpty) {
       const sendHit = D.firstVisible(S.sendButton);
       if (!sendHit || D.isDisabled(sendHit.el)) {
@@ -481,7 +484,7 @@
     }
 
     setPhase(sig.any ? Phase.STREAMING : Phase.SETTLING,
-      sig.any ? sig.reason : 'stabilising ' + stableFor + 'ms');
+      sig.any ? sig.reason : 'Waiting for the reply to settle');
   }
 
   function finish(captureStatus, reason, rawText, how) {
@@ -500,8 +503,9 @@
         partialAnswer: partial ? partial.slice(-MAX) : '',
         thinkingTail: String(rawText || '')
       };
-    } else if (root) {
-      // Extract via DOM walking (Monaco virtualization handled inside D.extractCodeBlock)
+    } else if (root && pending && (roots.length > pending.baselineRoots || textOf(root) !== pending.baselineText)) {
+      // Only a NEW reply counts; never hand back the previous turn as this one's text.
+      // Extract via DOM walking
       const md = D.toMarkdown(contentOf(root), { selectors: S });
       if (md && md.trim()) {
         text = md.trim();
@@ -627,6 +631,16 @@
   }
 
   async function injectPrompt(msg, sendResponse) {
+    if (injecting) {
+      sendResponse({ ok: false, error: 'A prompt is already being sent on this tab.' });
+      return;
+    }
+    injecting = true;
+    try { await injectPromptInner(msg, sendResponse); }
+    finally { injecting = false; }
+  }
+
+  async function injectPromptInner(msg, sendResponse) {
     if (pending) {
       sendResponse({ ok: false, error: 'A capture is already in progress on this tab.' });
       return;
@@ -661,28 +675,47 @@
     const want = squash(msg.prompt).length;
     const typedOk = () => squash(textIn(live())).length >= want * 0.98;
 
-    // 1. Type: trusted first, synthetic only if the trusted text did not land.
+    // 1. Type: robust synthetic injection (CDP Input.insertText often fails to trigger React state)
     try {
-      let landed = false;
-      try {
-        const r = await D.typeTrusted(live(), msg.prompt);
-        await wait(150);
-        landed = r && typedOk();
-      } catch (e) { warn('Trusted typing error:', e.message); }
-      if (!landed) {
-        warn('Trusted typing did not land; falling back to synthetic typing.');
-        D.typeInto(live(), msg.prompt);
-        await wait(250);
-        if (!typedOk()) { bail('The prompt did not appear in the chat box.'); return; }
+      let el = live();
+      el.focus();
+      await wait(100);
+
+      if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+        // Native setter for React/Vue compatibility
+        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+        if (desc && desc.set) desc.set.call(el, msg.prompt);
+        else el.value = msg.prompt;
+        
+        // Dispatch events that frameworks listen to
+        el.dispatchEvent(new Event('focus', { bubbles: true }));
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      } else {
+        // contenteditable div
+        el.innerHTML = ''; // Clear first
+        el.textContent = msg.prompt;
+        // Dispatch events for contenteditable
+        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType: 'insertText', data: msg.prompt }));
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: msg.prompt }));
+      }
+
+      const typed = await waitUntil(typedOk, 2000, 50);
+      if (!typed) { 
+        bail('The prompt did not appear in the chat box after injection.'); 
+        return; 
       }
     } catch (e) {
       bail('Could not type into the chat box: ' + e.message);
       return;
     }
 
-    // 2. Send: click -> click again -> Enter. Each attempt is verified.
+    // 2. Send: robust send button click + Enter fallback
+    // D.realClick and D.pressEnter automatically try CDP first (for isTrusted:true events) 
+    // and fallback to synthetic if the CDP bridge times out or fails.
     try {
-      await wait(jitter(250, 700));
+      await wait(jitter(300, 600)); // Let framework state settle
       let send = await waitUntil(() => findSendButton(), 4000, 100);
 
       const started = () => {
@@ -693,18 +726,23 @@
 
       let via = 'none';
       let sent = false;
-      for (let attempt = 1; attempt <= 3 && !sent; attempt++) {
-        if (attempt < 3 && send) {
-          await D.realClick(send.el);
-          via = 'click:' + send.via;
-        } else {
-          await D.clickTrusted(live());
-          await wait(jitter(80, 200));
-          await D.pressKeyTrusted('Enter');
-          via = 'enter';
-        }
-        sent = !!(await waitUntil(() => cleared() || started(), 3500, 120));
-        if (!sent) { warn('Send attempt ' + attempt + ' (' + via + ') had no effect.'); send = findSendButton(); }
+      
+      // Attempt 1: Click the send button (CDP with synthetic fallback handled inside D.realClick)
+      if (send && !D.isDisabled(send.el)) {
+        await D.realClick(send.el);
+        via = 'click:' + send.via;
+        sent = !!(await waitUntil(() => cleared() || started(), 3000, 100));
+      }
+
+      // Attempt 2: If click failed or button missing, try Enter key (CDP with synthetic fallback handled inside D.pressEnter)
+      if (!sent) {
+        warn('Send button click had no effect or was disabled. Trying Enter key.');
+        const el = live();
+        el.focus();
+        await wait(100);
+        await D.pressEnter(el);
+        via = 'enter';
+        sent = !!(await waitUntil(() => cleared() || started(), 3000, 100));
       }
 
       if (!sent) {
