@@ -268,8 +268,8 @@ async function createWindow() {
     view.webContents.on('did-finish-load', () => {
       view.webContents.executeJavaScript(injected).catch(() => { });
     });
-    setInterval(async () => {
-      if (view.webContents.isDestroyed()) return;
+    const timer = setInterval(async () => {
+      if (view.webContents.isDestroyed()) { clearInterval(timer); return; }
       const result = await Promise.race([
         view.webContents
           .executeJavaScript('JSON.stringify(window.__gaps ? window.__gaps.splice(0) : "no logger")')
@@ -515,6 +515,10 @@ async function createWindow() {
 
   tabbar.webContents.once('did-finish-load', sendTabState);
   win.on('resize', layout);
+  app.on('second-instance', () => {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
   layout();
 }
 

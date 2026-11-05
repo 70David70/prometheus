@@ -1,12 +1,13 @@
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 18
-Updated: 2026-11-04
+Revision: 19
+Updated: 2026-11-05
 Status: Stage 5 (Electron migration) largely complete. The agent registry is keyed
 by AGENT ID. Provider code lives in providers/<name>/. The Forge UI overhaul (§22)
 is DONE: new three-column layout, start screen, tabbed workspace, action cards in
 the chat. Remaining Stage 5 work: 5.8 (packaging), 5.9 (30-minute regression run).
 Next feature work: roadmap step 5 (several agents on one site, §18.3).
+Trusted input (CDP), browser identity and detection posture: §23 (added rev 19).
 LICENSE: dual PolyForm (Noncommercial OR Small Business), see §2H.
 
 PURPOSE OF THIS FILE
@@ -100,7 +101,8 @@ Consequences for future sessions:
 - Do not suggest switching to MIT/Apache. Do not mention money in the README (user
   preference). The sponsor button comes from a FUNDING.yml file.
 - Files: LICENSE (header + both official PolyForm texts, unmodified), README.md,
-  FUNDING.yml. All are committed (not gitignored).
+  FUNDING.yml. All are committed (not gitignored). GitHub only reads it from
+  .github/FUNDING.yml (case-sensitive); the repo root had "Funding.yml" until moved.
 
 ===============================================================================
 3. PROJECT HISTORY
@@ -141,6 +143,9 @@ many views, and a single codebase. Details in §17.
 2026-11-04: Forge UI overhaul completed in iterations (§22): new layout, start
             screen, tabbed workspace, action cards, shortened AI replies, resizable
             sidebars, attention flash on the Main tab, paste-reply fallback.
+2026-11-05: review of trusted-input.js, main.js, content-chat.js, dom-utils.js,
+            ai-preload-shim.js. 10 fixes proposed, applied status UNVERIFIED (§23.4).
+            Detection posture assessed from source (§23.2). Handoff brought up to date.
 
 ===============================================================================
 4. CURRENT REPOSITORY AND MODULE OWNERSHIP
@@ -158,7 +163,8 @@ qwen-manual-Harness/
 │   ├── preload.js             # Forge-side shim: FROM_COCKPIT/TO_COCKPIT <-> IPC
 │   ├── transport.js           # AGENT REGISTRY: send/capture, dock state, session probe (tested)
 │   ├── providers.js           # auto-loads providers/*/metadata.js (sorted, validated)
-│   ├── ai-preload-shim.js     # fake chrome.runtime for AI pages
+│   ├── ai-preload-shim.js     # fake chrome.runtime for AI pages (routes TRUSTED_INPUT, §23)
+│   ├── trusted-input.js       # CDP trusted click/key + Chrome identity, per AI view (§23)
 │   ├── build-ai-preload.js    # builds ai-preload.generated.js (gitignored, rebuilt every start)
 │   ├── tabbar.html / tabbar-preload.js   # the 40px strip above Forge (§22.6)
 │   └── ai-page/               # generic code injected into every AI view
@@ -365,10 +371,14 @@ P1 window throttling: RESOLVED (Qwen, KDE Wayland). Not tested: other OSes.
 P2 Captured replies may lose their ``` fences (seen once: a NEED_INFO reply whose
    JSON machine block arrived as plain text). Provider unknown. UNVERIFIED cause;
    suspected in electron/ai-page/dom-utils.js toMarkdown (DeepSeek splits code into
-   spans). Evidence needed: dom-utils.js, which provider, and the raw reply. Fence
+   spans). dom-utils.js was reviewed 2026-11-05: no cause found. Evidence needed: the
+   console line "FENCE-LOSS evidence" that content-chat.js finish() already logs (html
+   tail + probe) and which provider. Fence
    loss would also stop file/command blocks from being written/run.
-P2 synthetic events are isTrusted:false. If a provider rejects them, gather evidence
-   first; MAIN-world / debugger input needs explicit approval.
+P2 Trusted input exists (electron/trusted-input.js, §23): clicks and Enter are
+   isTrusted:true through CDP; typing the prompt is still synthetic (isTrusted:false).
+   If a provider rejects it, gather evidence first (§2F, §23.2). Do not add more
+   stealth without evidence of an actual block.
 P2 SSE token in query string: acceptable on loopback; revisit at packaging.
 P2 UI plugins use new Function in the Forge page and can post FROM_COCKPIT messages,
    so they can drive the AI tabs. Acceptable on loopback; only load plugins you trust.
@@ -521,8 +531,9 @@ Current state: the Electron shell, tab bar, Qwen and DeepSeek providers, plugin/
 system, loop, memory system, tests, and the redesigned Forge UI all work and were
 used by the user. The foundation was reviewed and hardened in 2026-11 (§21).
 
-Likely next work, in order: (1) the lost-fence capture bug (§10, needs dom-utils.js
-and one real reply), (2) 5.8 packaging and 5.9 regression run (§17.5), (3) roadmap
+Likely next work, in order: (1) confirm the 2026-11-05 fixes (§23.4) and the lost-fence
+bug (§10, waiting for a FENCE-LOSS console line), (2) 5.8 packaging and 5.9 regression
+run (§17.5; identity is Linux-only, §23.3), (3) roadmap
 step 5, several agents on one site (§18.3), (4) UI follow-ups (§22.9).
 
 Do not go in circles. Gather evidence, reason carefully, change one mechanism, prove
@@ -592,7 +603,8 @@ K11 UNVERIFIED: length-limit recovery end to end (needs a real DeepSeek limit hi
 K12 UNVERIFIED: memory checkpoint quality over a real multi-feature session.
 
 17.5 REMAINING PLAN (finish and verify one step before the next)
-a. Lost-fence capture bug (§10): get dom-utils.js and a raw reply.
+a. Lost-fence capture bug (§10): wait for the "FENCE-LOSS evidence" console line.
+   Also confirm the §23.4 fixes were applied and re-run the 30-minute regression.
 b. 5.8 packaging (vendor esm.sh libs, asar paths, providers/**, icons).
 c. 5.9 30-minute covered-window regression run, then update README.
 d. Agent roadmap step 5 (§18.3).
@@ -972,5 +984,81 @@ either wire the layout/tabs through them or delete them. Do not describe them as
    all live in #chatActionHost; keep that container.
 7. Before editing any UI file, ask the user for its current contents. Files the UI
    work never saw (ask before touching): forge/js/state.js, store.js, filesystem.js,
-   forge/js/transport.js, electron/ai-page/dom-utils.js, electron/preload.js,
-   docs/STRUCTURE.md.
+   forge/js/transport.js, electron/preload.js, docs/STRUCTURE.md.
+   (electron/main.js, trusted-input.js, ai-preload-shim.js, ai-page/content-chat.js
+   and dom-utils.js were reviewed 2026-11-05; still ask for the current file first.)
+
+===============================================================================
+23. TRUSTED INPUT, IDENTITY AND DETECTION POSTURE (added 2026-11-05, rev 19)
+===============================================================================
+
+Based on reading the source on 2026-11-05. Nothing here was tested against a real
+bot-detection system: 23.2 is reasoning from source, not measurement.
+
+23.1 HOW IT WORKS (verified from source)
+- electron/trusted-input.js attaches wc.debugger ('1.3') to every AI view (main.js
+  connectAgent, before the real page loads, 6 s limit, the page loads even if attach
+  fails). Header rule: only Input.* and Emulation.* are used, never Runtime/Debugger/
+  Console. EXCEPTION IN THE CODE: attach() also calls Page.addScriptToEvaluateOnNewDocument
+  (the visibility script, 23.2 item 1), so the header is not fully true.
+- Path: dom-utils trusted() -> chrome.runtime.sendMessage({action:'TRUSTED_INPUT', op,
+  ...}) -> ai-preload-shim.js -> ipcRenderer.invoke('transport:input') -> main.js
+  ipcMain.handle('transport:input') -> trustedInput.handle(event.sender, payload).
+  Ops: click {x,y,w,h}, type {text, replace}, key {key:'Enter'} (only Enter exists).
+  Only attached views are served; ops are queued per view.
+- dom-utils realClick / pressEnter try trusted first, then fall back to SYNTHETIC
+  events (isTrusted:false) without any log or flag.
+- Prompt typing (content-chat injectPrompt, dom-utils typeInto) is SYNTHETIC: native
+  value setter plus input/change events, or textContent plus InputEvent. The 'type'
+  op exists in trusted-input.js but nothing calls it. Reason given in code comments:
+  CDP Input.insertText did not update React state. UNVERIFIED (not reproduced).
+- Identity: chromeIdentity() builds UA, client hints and language from
+  process.versions.chrome. Applied three ways: app.userAgentFallback, session
+  .setUserAgent, and Emulation.setUserAgentOverride (CDP, lost if the debugger
+  detaches). Electron is started with --lang en-US. Emulation.setFocusEmulationEnabled
+  keeps the page believing it has focus.
+- Compatibility identifiers added: action TRUSTED_INPUT, IPC channel transport:input.
+
+23.2 DETECTION POSTURE (assessment, UNVERIFIED against real detectors)
+Helps: Chromium network stack (TLS/HTTP2 fingerprints are Chromium's); no webdriver or
+  remote-debugging flag; no Runtime/Console domain; trusted mouse path (curved, jittered)
+  and Enter; fake chrome.runtime lives in the isolated preload world.
+Hurts:
+1. Visibility script (Object.defineProperty on document, event swallowing): creates an
+   OWN property with non-native getters on document, runs in every frame (including
+   CAPTCHA/login iframes), and breaks the header rule. It is probably unnecessary:
+   layout() keeps every view visible, backgroundThrottling is false, focus emulation
+   is on. PROPOSED: test removing the whole script. Not applied.
+2. Prompt typing is one large synthetic input event with no key events.
+3. Silent fallback to synthetic input; a detached debugger also drops the UA override.
+   PROPOSED: log every fallback and surface it to Forge. Not applied.
+4. Electron is not byte-identical to Chrome, and the grease-brand algorithm in
+   chromeIdentity() was written from memory.
+5. Server-side behavior (identical large prompts, regular cadence, no other page
+   activity) cannot be fixed client-side.
+
+23.3 KNOWN LIMITS
+- chromeIdentity() hardcodes "X11; Linux x86_64" and platform "Linux". Wrong on
+  Windows/macOS: fix before packaging (5.8).
+- Wayland vs X11 does not matter: real Chrome on Wayland also reports X11 in the UA.
+
+23.4 2026-11-05 REVIEW FIXES (proposed in chat; applied status UNVERIFIED)
+1. trusted-input.js: window blur/focus listeners swallowed every element's focus/blur
+   (capture phase); now only when e.target === window.
+2. dom-utils.js clickTrusted: timeout 1.5 s -> 6 s (a timeout also fired the synthetic
+   click, so a button could be clicked twice; DeepSeek send turns into stop).
+3. content-chat.js: SETTLING reason was 'stabilising Nms' (changed every tick, flooded
+   SESSION_STATE_CHANGED and tab-bar redraws); now a constant text.
+4. content-chat.js: `injecting` guard around injectPrompt (wrapper + injectPromptInner)
+   so two prompts cannot be typed at once before `pending` is set.
+5. content-chat.js finish(): converts the page to text only when a NEW reply exists,
+   so a failed capture no longer returns the previous turn as its text.
+6. content-chat.js generationSignals: composer emptiness check now works for
+   contenteditable composers (no .value there).
+7. dom-utils.js toMarkdown: <ol> items keep their numbers (were all "- ").
+8. main.js: attachThrottleTest interval is cleared when the view is destroyed.
+9. main.js: 'second-instance' handler restores and focuses the window.
+10. Funding.yml moved to .github/FUNDING.yml (git mv).
+Optional: dom-utils.js extractCodeBlock Monaco block removed (dead in the isolated
+world, and a provider class name in generic code, rule 2C). §7F says it was removed;
+that is only true once this is applied.
