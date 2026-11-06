@@ -1,7 +1,7 @@
 // forge/js/composer.js  —  slash commands, prompt history, drafts, file drop
 import { $, toast, autoGrow } from './dom.js';
-import { workspaceStore } from './store.js';
-import { getGlobalData, scheduleSave } from './state.js';
+import { workspaceStore } from '../core/store.js';
+import { getGlobalData, scheduleSave } from '../core/state.js';
 
 const HIST_KEY = 'prometheus-prompt-history';
 const START = '----- PROMETHEUS REQUESTED FILES START -----';

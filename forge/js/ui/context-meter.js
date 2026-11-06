@@ -1,7 +1,7 @@
 // forge/js/context-meter.js  —  "how big is my prompt?" chip + breakdown
 import { $ } from './dom.js';
-import { workspaceStore } from './store.js';
-import { scheduleSave } from './state.js';
+import { workspaceStore } from '../core/store.js';
+import { scheduleSave } from '../core/state.js';
 
 const FIELDS = [
   ['project', 'Project'], ['decisions', 'Decisions'], ['gotchas', 'Gotchas'],

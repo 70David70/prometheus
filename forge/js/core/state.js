@@ -3,7 +3,7 @@
 // NOTE: the storage key names below are legacy Qwen/Cockpit identifiers and must NOT be
 // renamed without a migration plan — existing browser workspace data lives under them.
 
-import { $, toast } from './dom.js';
+import { $, toast } from '../ui/dom.js';
 import { workspaceStore, loadLargeFieldsFromIDB, saveLargeFieldsToIDB, deleteLargeFieldsFromIDB } from './store.js';
 
 export const stateFields = [

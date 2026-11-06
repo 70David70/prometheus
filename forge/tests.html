@@ -29,8 +29,8 @@
   <div id="summary">Running...</div>
 
   <script type="module">
-    import { parseAgentResponse } from './js/parser.js';
-    import { formatPrometheusMd, parsePrometheusMd } from './js/prometheus-md.js';
+    import { parseAgentResponse } from './js/core/parser.js';
+    import { formatPrometheusMd, parsePrometheusMd } from './js/core/prometheus-md.js';
 
     const output = document.getElementById('output');
     const summary = document.getElementById('summary');

@@ -4,7 +4,7 @@
 // NOTE: the IndexedDB database name "cockpit-fs" is a legacy identifier
 // and must NOT be renamed without a migration plan.
 
-import { $, toast, downloadText } from './dom.js';
+import { $, toast, downloadText } from '../ui/dom.js';
 
 let projectDirHandle = null;
 
