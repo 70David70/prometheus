@@ -1,0 +1,7 @@
+.chat-bubble.assistant { background: #fff; border: 1px solid var(--border-color); border-radius: 14px; padding: 12px 16px; box-shadow: 0 2px 12px rgba(20, 20, 40, .07); }
+.chat-bubble.assistant.streaming { background: linear-gradient(90deg, #fff 0, #fff6dd 50%, #fff 100%); background-size: 200% 100%; animation: dlShimmer 2s linear infinite; }
+@keyframes dlShimmer { to { background-position: -200% 0; } }
+.chat-bubble.user { box-shadow: 0 2px 8px rgba(20, 20, 40, .08); }
+.th-particle.drift { color: #bcd6ff; opacity: .7; }
+.th-face { background: #fffbe8; border-color: #f2d27a; }
+.th-say { background: #e9a21f; }

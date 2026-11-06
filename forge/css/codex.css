@@ -301,3 +301,26 @@ html[data-msg="terminal"] .msg-edit { right: 0; top: -22px; transform: none; }
 .kbd-table { width: 100%; border-collapse: collapse; }
 .kbd-table td { padding: 6px 4px; border-bottom: 1px solid var(--border-color); font-size: 13px; }
 .kbd-table td:first-child { white-space: nowrap; width: 150px; }
+
+/* ====== theme kit ====== */
+.left-sidebar { position: relative; z-index: 1000; }   /* the sidebar goes over the theme layer (mascot, petals...) */
+#themeLayer { position: fixed; inset: 0; pointer-events: none; z-index: 900; overflow: hidden; }
+.th-particle { position: absolute; opacity: .55; line-height: 1; animation-timing-function: linear; animation-iteration-count: infinite; user-select: none; }
+.th-particle.fall { top: -30px; animation-name: thFall; }
+.th-particle.rise { bottom: -30px; animation-name: thRise; }
+.th-particle.twinkle { animation-name: thTwinkle; animation-timing-function: ease-in-out; }
+.th-particle.drift { left: -15vw !important; animation-name: thDrift; }
+@keyframes thFall { from { transform: translate(0, -30px) rotate(0); } to { transform: translate(80px, 110vh) rotate(360deg); } }
+@keyframes thRise { from { transform: translate(0, 0); opacity: 0; } 15% { opacity: .8; } to { transform: translate(40px, -110vh); opacity: 0; } }
+@keyframes thTwinkle { 0%, 100% { opacity: .08; } 50% { opacity: .85; } }
+@keyframes thDrift { from { transform: translateX(0); } to { transform: translateX(130vw); } }
+
+.th-mascot { position: absolute; left: 18px; bottom: 18px; display: flex; align-items: flex-end; gap: 8px; }
+.th-face { font-size: 20px; background: var(--bg-card); border: 2px solid var(--border-accent); border-radius: 22px; padding: 6px 12px; box-shadow: 0 6px 18px rgba(0, 0, 0, .25); animation: thBob 2.6s ease-in-out infinite; }
+html[data-generating="1"] .th-face { animation-duration: .6s; }
+.th-say { background: var(--accent-blue); color: #fff; font-size: 12px; padding: 4px 10px; border-radius: 12px; opacity: 0; transition: opacity .25s; margin-bottom: 8px; white-space: nowrap; }
+@keyframes thBob { 50% { transform: translateY(-5px); } }
+
+.th-avatar { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--bg-card); border: 2px solid var(--border-accent); font-size: 18px; }
+.th-tag { flex: none; font-family: var(--font-mono); font-size: 12px; color: var(--accent-green); padding-top: 3px; }
+.chat-row:has(> .th-avatar), .chat-row:has(> .th-tag) { align-items: flex-start; gap: 10px; }

@@ -1,4 +1,13 @@
+import { avatars, particles, mascot } from '../_kit.js';
+
 export default {
+  css: 'theme.css',
+  strings: { placeholder: 'What should we build?', streaming: 'Thawing ideas' },
+  decorate: avatars('🧑‍💻', '🐧'),
+  mount(ctx) {
+    particles(ctx, { count: 18, glyph: '❄', min: 8, max: 16, dur: [10, 20], cls: 'fall' });
+    return mascot(ctx, { faces: { idle: '⛄', busy: '🥶', done: '🎿', oops: '🌨️' }, says: { busy: 'Brrr, thinking…', done: 'All set!', oops: 'Snowed in' } });
+  },
   id: 'nord', label: 'Nord', scheme: 'dark',
   vars: {
     '--bg-primary': '#2e3440', '--bg-secondary': '#2b303b', '--bg-card': '#3b4252', '--bg-input': '#2e3440',

@@ -1,4 +1,14 @@
+import { avatars, particles, mascot } from '../_kit.js';
+
 export default {
+  css: 'theme.css',
+  strings: { placeholder: 'Describe what you want to create…', streaming: 'Weaving' },
+  decorate: avatars('🧑‍🚀', '🔮'),
+  mount(ctx) {
+    for (const c of ['a', 'b', 'c']) { const d = document.createElement('div'); d.className = 'au-blob ' + c; ctx.layer(d); }
+    particles(ctx, { count: 18, glyph: '✦', min: 8, max: 16, dur: [3, 8], cls: 'twinkle' });
+    return mascot(ctx, { faces: { idle: '🔮', busy: '🌀', done: '✨', oops: '💫' }, says: { busy: 'Channeling…', done: 'Ta-da!', oops: 'The stars misaligned' } });
+  },
   id: 'aurora', label: 'Aurora', scheme: 'dark',
   vars: {
     '--bg-primary': '#0e0b1a', '--bg-secondary': '#130f24', '--bg-card': '#191330', '--bg-input': '#120e22',

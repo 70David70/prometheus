@@ -1,4 +1,13 @@
+import { tags, mascot } from '../_kit.js';
+
 export default {
+  css: 'theme.css',
+  strings: { placeholder: 'type a task, press enter_', streaming: 'receiving' },
+  decorate: tags('you$', 'ai>'),
+  mount(ctx) {
+    for (const c of ['tm-scan', 'tm-vig']) { const d = document.createElement('div'); d.className = c; ctx.layer(d); }
+    return mascot(ctx, { faces: { idle: '[ idle ]', busy: '[ busy ]', done: '[ ok ]', oops: '[ err ]' }, says: { busy: 'compiling thoughts…', done: 'exit 0', oops: 'exit 1' } });
+  },
   id: 'terminal', label: 'Terminal', scheme: 'dark',
   vars: {
     '--font-ui': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',

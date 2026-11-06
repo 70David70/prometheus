@@ -71,6 +71,20 @@ function teardown() {
   active = null;
 }
 
+const PALETTE_KEYS = ['--bg-primary', '--bg-secondary', '--bg-card', '--bg-hover', '--border-color', '--border-light', '--border-accent',
+  '--text-primary', '--text-secondary', '--text-muted', '--accent-blue', '--accent-blue-light', '--accent-green', '--accent-red',
+  '--accent-yellow', '--accent-orange', '--font-ui', '--radius-md'];
+
+// The Electron tab bar is a separate page. Print the palette; electron/main.js picks it up and forwards it.
+function publishPalette(t) {
+  setTimeout(() => {
+    const cs = getComputedStyle(document.documentElement);
+    const p = { css: t.tabbarCss || '' };      // a theme may add its own tab bar CSS: tabbarCss: '#tabs .tab{...}'
+    for (const k of PALETTE_KEYS) p[k] = cs.getPropertyValue(k).trim();
+    console.log('__PROMETHEUS_THEME__' + JSON.stringify(p));
+  }, 250);
+}
+
 export function applyTheme(id) {
   const t = themes.get(id) || themes.get('midnight');
   if (!t) return;
@@ -116,6 +130,7 @@ export function applyTheme(id) {
   document.querySelectorAll('#chatMessagesPanel > .chat-row').forEach(decorate);
   try { localStorage.setItem(KEY, t.id); } catch (e) { }
   emit('theme', t.id);
+  publishPalette(t);
 }
 
 // ---- load every theme folder, then apply the saved one ----
