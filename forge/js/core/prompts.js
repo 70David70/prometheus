@@ -2,9 +2,9 @@
 // Prompt construction: context blocks, operating rules, output format,
 // built-in templates, prompt building, and template dropdown population.
 
-import { $ } from './dom.js';
+import { $ } from '../ui/dom.js';
 import { getCurrentState } from './state.js';
-import { fetchTools } from './bridge.js';
+import { fetchTools } from '../agent/bridge.js';
 
 function section(title, body) {
   const text = String(body || "").trim();

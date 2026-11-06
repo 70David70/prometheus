@@ -2,11 +2,11 @@
 // Phase 8 loop runner: state machine, approval gate, action execution,
 // automatic reporting, retry logic, and circuit breaker.
 
-import { $, toast, sleep, setTransport, updateLoopStatus } from './dom.js';
-import { scheduleSave } from './state.js';
-import { workspaceStore } from './store.js';
-import { buildPrompt } from './prompts.js';
-import { ensureProjectDir, writeFileByPath, applyPatch } from './filesystem.js';
+import { $, toast, sleep, setTransport, updateLoopStatus } from '../ui/dom.js';
+import { scheduleSave } from '../core/state.js';
+import { workspaceStore } from '../core/store.js';
+import { buildPrompt } from '../core/prompts.js';
+import { ensureProjectDir, writeFileByPath, applyPatch } from '../core/filesystem.js';
 import { executeTool } from './bridge.js';
 import { sendPrompt } from './transport.js';
 

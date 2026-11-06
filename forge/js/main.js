@@ -1,6 +1,6 @@
 // forge/js/main.js
-import { $, toast, copyText, downloadText, autoGrow, sleep, setTransport, updateLoopStatus, askUser } from './dom.js';
-import { bindElement, workspaceStore, loadLargeFieldsFromIDB, saveLargeFieldsToIDB, clearAllLargeFieldsIDB, loadChatHistoryFromIDB, saveChatHistoryToIDB, renameProjectInIDB } from './store.js';
+import { $, toast, copyText, downloadText, autoGrow, sleep, setTransport, updateLoopStatus, askUser } from './ui/dom.js';
+import { bindElement, workspaceStore, loadLargeFieldsFromIDB, saveLargeFieldsToIDB, clearAllLargeFieldsIDB, loadChatHistoryFromIDB, saveChatHistoryToIDB, renameProjectInIDB } from './core/store.js';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import {
@@ -9,9 +9,9 @@ import {
     migrateAndLoadGlobal, getCurrentState,
     loadCurrentStateToUI, scheduleSave, switchProject, loadStarter,
     updateLastAgentState, deleteProject
-} from './state.js';
-import { buildPrompt, populateTemplateSelect, newChatNotice } from './prompts.js';
-import { parseAgentResponse } from './parser.js';
+} from './core/state.js';
+import { buildPrompt, populateTemplateSelect, newChatNotice } from './core/prompts.js';
+import { parseAgentResponse } from './core/parser.js';
 import {
     bridgeSettings, loadSettings, saveSettings, bridgeHeaders,
     checkBridgeConnection, executeCommand, findProjectPath,
@@ -19,23 +19,28 @@ import {
     clearRequestedFilesBlock,
     showTerminal, hideTerminal, interruptActiveCommand,
     newJobId, postRun, fetchTools, executeTool, fetchFileContent
-} from './bridge.js';
+} from './agent/bridge.js';
 import {
     getProjectDirHandle, restoreDirectoryHandle, selectProjectDirectory,
     ensureProjectDir, writeFileByPath, applyPatch,
     writeAllFiles, applyAllPatches, readFileByPath
-} from './filesystem.js';
+} from './core/filesystem.js';
 import {
     loopState, startLoop, stopLoop, buildAndSendReport,
     executeLoopActions, showApprovalGate
-} from './loop.js';
-import { setPromptSender, sendPrompt } from './transport.js';
-import { listThemes, applyTheme, currentThemeId } from './themes.js';
-import { setupPalette } from './palette.js';
-import { setupChatSearch } from './chat-search.js';
-import { setupComposer } from './composer.js';
-import { setupContextMeter } from './context-meter.js';
-import { getPrefs, setPref, applyPrefs, notify } from './prefs.js';
+} from './agent/loop.js';
+import { setPromptSender, sendPrompt } from './agent/transport.js';
+import { listThemes, applyTheme, currentThemeId } from '../themes/index.js';
+import { setupPalette } from './ui/palette.js';
+import { setupChatSearch } from './ui/chat-search.js';
+import { setupComposer } from './ui/composer.js';
+import { setupContextMeter } from './ui/context-meter.js';
+import { getPrefs, setPref, applyPrefs, notify } from './ui/prefs.js';
+
+import { openSettings } from './ui/settings.js';
+import { openTools } from './ui/tools-modal.js';
+import { setupDrawer } from './ui/drawer.js';
+import { setGenerating as themeSetGenerating, emit as themeEmit, themeString } from '../themes/index.js';
 
 let lastParsed = null;
 let composerApi = null;           // slash commands, history, drafts, file drop (composer.js)
@@ -106,7 +111,67 @@ function showModal(title, contentHtml) {
 
 // Settings: the real inputs still live in the hidden legacy UI (their existing
 // listeners do the saving). These fields copy values in and out of them.
+function settingsActions() {
+    const txt = (id) => ((($(id) || {}).textContent) || '').trim();
+    const press = (id) => { const b = $(id); if (b) b.click(); };
+    return {
+        folderName: () => { const h = getProjectDirHandle(); return h ? h.name : ''; },
+        testBridge: async () => {
+            const ok = await checkBridgeConnection(true);
+            return { ok, msg: txt('bridgeStatus') || (ok ? 'Connected' : 'Could not connect') };
+        },
+        findPath: async () => {
+            const before = String(workspaceStore.get().projectPath || '');
+            const h = getProjectDirHandle();
+            await findProjectPath(h ? h.name : '');
+            const after = String(workspaceStore.get().projectPath || '');
+            if (after && after !== before) return { ok: true, msg: 'Path set to ' + after };
+            if (after) return { ok: null, msg: 'Path unchanged: ' + after };
+            return { ok: false, msg: 'No folder was chosen' };
+        },
+        loadTree: async () => {
+            const ok = await loadProjectTree();
+            return { ok, msg: txt('treeStatus') || (ok ? 'Loaded' : 'Failed') };
+        },
+        linkFolder: async () => {
+            await selectProjectDirectory();
+            const h = getProjectDirHandle();
+            return h ? { ok: true, msg: 'Linked: ' + h.name } : { ok: false, msg: 'No folder linked (cancelled or permission refused)' };
+        },
+        loadMd: async () => {
+            if (!await ensureProjectDir()) return { ok: false, msg: 'Folder permission not granted' };
+            const ok = await loadPrometheusMd();
+            return ok ? { ok: true, msg: 'Memory loaded from PROMETHEUS.md' } : { ok: false, msg: 'No readable PROMETHEUS.md in that folder' };
+        },
+        saveMd: async () => {
+            if (!await ensureProjectDir()) return { ok: false, msg: 'Folder permission not granted' };
+            const ok = await savePrometheusMd();
+            return ok ? { ok: true, msg: 'Saved to PROMETHEUS.md' } : { ok: false, msg: 'Could not write the file' };
+        },
+        reloadContext: async () => { press('reloadContextBtn'); return { ok: true, msg: 'Reload prompt built and copied to the clipboard' }; },
+        dock: async () => {
+            press('dockBtn');
+            await sleep(1500);
+            const t = txt('dockStatus');
+            return { ok: /failed/i.test(t) ? false : (/linked|ready/i.test(t) ? true : null), msg: t || 'Sync requested' };
+        },
+        starter: async () => {
+            if (!confirm('Replace the current fields with the starter example?')) return { ok: null, msg: 'Cancelled' };
+            await loadStarter();
+            return { ok: true, msg: 'Starter loaded' };
+        },
+        exportData: async () => { press('exportBtn'); return { ok: true, msg: 'Backup download started, check your downloads folder' }; },
+        importData: async () => { const f = $('importFile'); if (f) f.click(); return { ok: null, msg: 'Choose a backup file in the dialog' }; },
+        clearAll: async () => { press('clearBtn'); return { ok: null, msg: 'Waiting for your confirmation…' }; }
+    };
+}
+
 function openSettingsModal() {
+    openSettings({ showModal, actions: settingsActions() });
+}
+
+// Old version, no longer used. Delete when you are happy with the new one.
+function openSettingsModalLegacy() {
     showModal('Settings', `
         <div class="settings-group">
             <div class="section-label">Appearance</div>
@@ -261,6 +326,15 @@ function openSettingsModal() {
 // Tools & plugins: reads what loadPlugins() already rendered, and "Run"
 // presses the matching hidden button so the existing logic is reused.
 function openToolsModal() {
+    openTools({
+        showModal, toast, fetchTools, executeTool,
+        getCwd: () => String(workspaceStore.get().projectPath || '').trim(),
+        onResult: (name, args, ok, text) => pushChatEvent('tool', name + ' ' + JSON.stringify(args).slice(0, 120), text, ok)
+    });
+}
+
+// Old version, no longer used. Delete when you are happy with the new one.
+function openToolsModalLegacy() {
     const cards = Array.from(document.querySelectorAll('#pluginList > div'));
     showModal('Tools & plugins', '<div id="toolsModalBody"></div>');
     const body = $('toolsModalBody');
@@ -1112,7 +1186,7 @@ function fillAssistantBubble(bubble, text, streaming) {
         const note = document.createElement('div');
         note.className = 'reply-meta';
         note.classList.add('streaming-note');
-        note.textContent = 'Receiving reply… ' + String(text || '').length + ' characters';
+        note.textContent = themeString('streaming', 'Receiving reply…') + ' ' + String(text || '').length + ' characters';
         bubble.appendChild(note);
         return;
     }
@@ -1722,6 +1796,7 @@ function addActivity(type, title, detail) {
     const icons = { file: '📄', patch: '🩹', command: '⚙️', tool: '🛠️' };
     const item = document.createElement('div');
     item.className = 'activity-item';
+    item.dataset.type = type;
     const time = new Date().toLocaleTimeString();
 
     // Escape HTML to prevent XSS from AI output
@@ -1787,7 +1862,7 @@ window.CockpitAPI.on('commandExecuted', (data) => {
 // --- PHASE 2: PROMETHEUS.md ---
 const PROMETHEUS_MD_PATH = 'PROMETHEUS.md';
 
-import { formatPrometheusMd, parsePrometheusMd } from './prometheus-md.js';
+import { formatPrometheusMd, parsePrometheusMd } from './core/prometheus-md.js';
 async function savePrometheusMd() {
     if (!getProjectDirHandle()) return false; // Don't prompt for folder permission in the background
     const state = getCurrentState();
@@ -2376,6 +2451,7 @@ function setupComposerState() {
         if (stop) stop.style.display = generating ? 'grid' : 'none';
         if (box) box.classList.toggle('generating', generating);
         updateGenTimer(generating);
+        themeSetGenerating(generating);
     };
     sync();
     setInterval(sync, 200);
@@ -2696,7 +2772,7 @@ async function init() {
     renderProjectList();   // §22 Phase 2: Render the sidebar project list
     setupChatInput();      // §22 Phase 4: Wire chat input, template selector, provider picker
     initWorkspacePanel();
-    setupWorkspaceTabs();
+    setupDrawer();
     setupLayoutResize();
     setupFileTree();
     setupAppExtras();
@@ -3248,6 +3324,7 @@ window.addEventListener('message', (event) => {
         if (d.ok) {
             setTransport('Transport: sent, waiting for reply…', '#facc15');
             toast('Prompt sent to AI tab');
+            themeEmit('send');
             lastTypedForRestore = '';
             if (d.tabId != null) freshSessionTabs.delete(d.tabId);   // the chat is no longer new
 
@@ -3276,6 +3353,7 @@ window.addEventListener('message', (event) => {
         } else {
             setTransport('Transport: ' + (d.error || 'send failed'), '#f87171');
             toast('Send failed: ' + (d.error || 'unknown'));
+            themeEmit('error');
             const chatBox = $('chatInput');
             if (chatBox && !chatBox.value.trim() && lastTypedForRestore) {
                 chatBox.value = lastTypedForRestore;
@@ -3388,6 +3466,7 @@ window.addEventListener('message', (event) => {
             "Transport: complete response captured",
             "#4ade80"
         );
+        themeEmit('reply');
         if (!loopState.enabled) notify('Prometheus', 'The AI finished replying.');
         // Clean completion means the length-limit trouble is behind us.
         lengthLimitConsecutive = 0;

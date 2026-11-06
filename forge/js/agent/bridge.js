@@ -3,9 +3,9 @@
 // path discovery, project tree loading, and file read API calls.
 // NOTE: SETTINGS_KEY is a legacy identifier and must NOT be renamed.
 
-import { $, toast, askUser } from './dom.js';
-import { scheduleSave } from './state.js';
-import { workspaceStore } from './store.js';
+import { $, toast, askUser } from '../ui/dom.js';
+import { scheduleSave } from '../core/state.js';
+import { workspaceStore } from '../core/store.js';
 
 const SETTINGS_KEY = "qwen-cockpit-settings";
 
