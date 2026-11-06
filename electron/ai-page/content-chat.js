@@ -90,6 +90,7 @@
   let lastText = '';
   let lastChange = 0;
   let injecting = false;   // true while injectPrompt is typing/sending
+  let trustedTypingOff = false;   // set when trusted typing failed or was slow on this page
   let watcher = null;
   let idlePoller = null;
   let lastReportAt = 0;
@@ -681,7 +682,31 @@
       el.focus();
       await wait(100);
 
-      if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+      let trustedTyped = false;
+      if (adapter.noTrustedTyping !== true && !trustedTypingOff) {
+        const t0 = Date.now();
+        try {
+          if (await D.typeTrusted(msg.prompt)) {
+            await waitUntil(typedOk, 1500, 50);
+            const armed = await waitUntil(() => {
+              const s = findSendButton();
+              return s && !D.isDisabled(s.el);
+            }, 1500, 100);
+            trustedTyped = typedOk() && !!armed;
+          }
+        } catch (e) { /* fall through to synthetic */ }
+        const took = Date.now() - t0;
+        if (trustedTyped) log('Prompt typed via TRUSTED input in ' + took + ' ms (' + msg.prompt.length + ' chars)');
+        else warn('Trusted typing not accepted after ' + took + ' ms; using synthetic typing.');
+        if (!trustedTyped || took > 2500) {
+          trustedTypingOff = true;
+          warn('Trusted typing disabled for this page session.');
+        }
+      }
+
+      if (trustedTyped) {
+        /* done: nothing more to type */
+      } else if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
         // Native setter for React/Vue compatibility
         const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
         const desc = Object.getOwnPropertyDescriptor(proto, 'value');
@@ -736,7 +761,11 @@
 
       // Attempt 2: If click failed or button missing, try Enter key (CDP with synthetic fallback handled inside D.pressEnter)
       if (!sent) {
-        warn('Send button click had no effect or was disabled. Trying Enter key.');
+        warn('Send button click had no effect or was disabled. Trying Enter key. ' + JSON.stringify({
+          sendFound: !!send,
+          sendDisabled: send ? D.isDisabled(send.el) : null,
+          composerChars: squash(textIn(live())).length
+        }));
         const el = live();
         el.focus();
         await wait(100);
@@ -857,6 +886,11 @@
 
 
     if (msg.action === 'CANCEL_CAPTURE') {
+      // If the AI is still generating, press its own stop button first.
+      try {
+        const stopHit = D.firstVisible(S.stopControl);
+        if (stopHit && !D.isDisabled(stopHit.el)) D.realClick(stopHit.el);
+      } catch (e) { warn('Could not press the AI stop button:', e.message); }
       stopWatcher();
       const rid = pending ? pending.requestId : null;
       pending = null;

@@ -259,12 +259,45 @@
     });
   }
 
+  // Resolves when the page's main thread answers a 0 ms timer promptly twice in a row,
+  // or after maxMs. Huge prompt inserts leave the page busy, and CDP input waits for it.
+  async function waitMainThreadIdle(maxMs) {
+    const t0 = Date.now();
+    let calm = 0;
+    while (Date.now() - t0 < maxMs && calm < 2) {
+      const t = performance.now();
+      await new Promise((res) => setTimeout(res, 0));
+      if (performance.now() - t < 60) calm++; else calm = 0;
+    }
+    const waited = Date.now() - t0;
+    if (waited > 200) console.log('[Prometheus] waited ' + waited + ' ms for the page main thread before clicking');
+    return waited;
+  }
+
   async function clickTrusted(el) {
     if (!el || !el.getBoundingClientRect) return false;
     try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { }
     const r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) return false;
-    const res = await trusted({ op: 'click', x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height }, 6000);
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const hitEl = document.elementFromPoint(cx, cy);
+    const hitOk = !!hitEl && (hitEl === el || el.contains(hitEl) || hitEl.contains(el));
+    console.log('[Prometheus] click target ' + (hitOk ? 'OK' : 'MISSED') + ' at ' + Math.round(cx) + ',' + Math.round(cy) +
+      ' rect ' + Math.round(r.left) + ',' + Math.round(r.top) + ',' + Math.round(r.width) + 'x' + Math.round(r.height) +
+      ' hit=' + (hitEl ? hitEl.tagName + '.' + String(hitEl.className).slice(0, 60) : 'none'));
+    await waitMainThreadIdle(2500);
+    const r2 = el.getBoundingClientRect();   // re-measure: the layout may have changed while waiting
+    const res = await trusted({
+      op: 'click', x: r2.left + r2.width / 2, y: r2.top + r2.height / 2, w: r2.width, h: r2.height,
+      deadline: Date.now() + 2500   // the main process refuses to start or press after this
+    }, 4500);                       // the page gives up later than the deadline, so a click can't land after the fallback
+    if (!(res && res.ok)) console.warn('[Prometheus] trusted click failed:', JSON.stringify(res), 'rect', Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height));
+    return !!(res && res.ok);
+  }
+
+  // Trusted (isTrusted:true) text insertion into the focused field. Caller must verify.
+  async function typeTrusted(text) {
+    const res = await trusted({ op: 'type', text: String(text), replace: true }, 4000);
     return !!(res && res.ok);
   }
 
@@ -294,6 +327,7 @@
     const cdpOk = await pressKeyTrusted('Enter');
     if (cdpOk) return;
 
+    console.warn('[Prometheus] trusted Enter unavailable; using SYNTHETIC Enter (isTrusted:false)');
     // Fallback to synthetic
     const o = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
     el.dispatchEvent(new KeyboardEvent('keydown', o));
@@ -305,6 +339,7 @@
   async function realClick(el) {
     if (await clickTrusted(el)) return true;
     
+    console.warn('[Prometheus] trusted click unavailable; using SYNTHETIC click (isTrusted:false)');
     // Fallback: Synthetic pointer sequence (isTrusted: false, but guaranteed to fire)
     const r = el.getBoundingClientRect();
     const o = {
@@ -365,7 +400,7 @@
     SKIP_TAGS, NOISE_CLASS,
     isVisible, queryAll, firstVisible, anyVisible, collectVisible, outermost,
     stripGutterNumbers, findCodeBody, extractCodeBlock, toMarkdown,
-    setNativeValue, typeInto, pressEnter, realClick, isDisabled, scoreSendButton,
+    setNativeValue, typeInto, typeTrusted, pressEnter, realClick, isDisabled, scoreSendButton,
     describeTree
   };
 })();

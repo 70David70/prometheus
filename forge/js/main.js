@@ -30,6 +30,8 @@ import {
     executeLoopActions, showApprovalGate
 } from './loop.js';
 import { setPromptSender, sendPrompt } from './transport.js';
+import { listThemes, applyTheme, currentThemeId } from './themes.js';
+import { setupPalette } from './palette.js';
 
 let lastParsed = null;
 let lastTypedForRestore = ''; // the text of the last typed message, restored if the send fails
@@ -100,6 +102,12 @@ function showModal(title, contentHtml) {
 // listeners do the saving). These fields copy values in and out of them.
 function openSettingsModal() {
     showModal('Settings', `
+        <div class="settings-group">
+            <div class="section-label">Appearance</div>
+            <label class="field-caption" for="setTheme">Theme</label>
+            <select id="setTheme"></select>
+            <p class="hint">Changes colors, message style and the input box. More themes: see js/themes.js.</p>
+        </div>
         <div class="settings-group">
             <div class="section-label">Bridge connection</div>
             <label class="field-caption" for="setBridgeUrl">Bridge URL</label>
@@ -209,6 +217,18 @@ function openSettingsModal() {
         });
     }
     mirrorInput('setLoopMaxRetries', 'loopMaxRetries');
+
+    const themeSel = $('setTheme');
+    if (themeSel) {
+        for (const t of listThemes()) {
+            const o = document.createElement('option');
+            o.value = t.id;
+            o.textContent = t.label;
+            themeSel.appendChild(o);
+        }
+        themeSel.value = currentThemeId();
+        themeSel.addEventListener('change', () => applyTheme(themeSel.value));
+    }
 
     // Keep the status texts live while the modal is open.
     const mirror = setInterval(() => {
@@ -1070,6 +1090,7 @@ function fillAssistantBubble(bubble, text, streaming) {
     if (streaming) {
         const note = document.createElement('div');
         note.className = 'reply-meta';
+        note.classList.add('streaming-note');
         note.textContent = 'Receiving reply… ' + String(text || '').length + ' characters';
         bubble.appendChild(note);
         return;
@@ -1208,6 +1229,7 @@ function renderChatHistory() {
 
             // SECURITY: parse markdown, then sanitize.
             fillAssistantBubble(bubble, msg.text || '', false);
+            attachCopyButton(bubble, msg.text || '');
 
             row.appendChild(bubble);
         }
@@ -2294,6 +2316,103 @@ function renderProjectSelect() {
     });
 }
 
+// ============================================
+// UI extras: copy buttons, Send<->Stop, chat scrolling, shortcuts, command palette
+// ============================================
+function attachCopyButton(bubble, text) {
+    const b = document.createElement('button');
+    b.className = 'msg-copy';
+    b.textContent = 'Copy';
+    b.title = 'Copy this reply';
+    b.addEventListener('click', () => {
+        copyText(text);
+        b.textContent = 'Copied';
+        setTimeout(() => { b.textContent = 'Copy'; }, 1200);
+    });
+    bubble.appendChild(b);
+}
+
+// Send turns into Stop while a request is pending.
+function setupComposerState() {
+    const sync = () => {
+        const generating = !!pendingRequestId;
+        const send = $('chatSendBtn'), stop = $('chatStopBtn'), box = $('chatInputBox');
+        if (send) send.style.display = generating ? 'none' : 'grid';
+        if (stop) stop.style.display = generating ? 'grid' : 'none';
+        if (box) box.classList.toggle('generating', generating);
+    };
+    sync();
+    setInterval(sync, 200);
+}
+
+// Keeps the chat pinned to the bottom unless you scrolled up to read.
+function setupChatScroll() {
+    const sc = $('chatScroll'), area = $('chatArea');
+    if (!sc || !area) return;
+    let stick = true;
+
+    const down = document.createElement('button');
+    down.className = 'scroll-down icon-btn';
+    down.title = 'Jump to the latest message';
+    down.textContent = '↓';
+    area.appendChild(down);
+    down.addEventListener('click', () => { stick = true; sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' }); });
+
+    sc.addEventListener('scroll', () => {
+        stick = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 90;
+        down.classList.toggle('show', !stick);
+    }, { passive: true });
+
+    new MutationObserver(() => {
+        if (stick) requestAnimationFrame(() => { sc.scrollTop = sc.scrollHeight; });
+    }).observe(sc, { childList: true, subtree: true, characterData: true });
+}
+
+function setupShortcuts() {
+    document.addEventListener('keydown', (e) => {
+        if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+        const k = e.key.toLowerCase();
+        if (k === 'b') { e.preventDefault(); const b = $('btnToggleLeft'); if (b) b.click(); }
+        else if (k === 'j') { e.preventDefault(); const b = $('btnToggleRight'); if (b) b.click(); }
+    });
+}
+
+function paletteCommands() {
+    const click = (id) => () => { const el = $(id); if (el) el.click(); };
+    const cmds = [
+        { label: 'New project', run: createProjectFromUI },
+        { label: 'Back to the start screen', run: showWelcome },
+        { label: 'Toggle projects sidebar', hint: 'Ctrl+B', run: click('btnToggleLeft') },
+        { label: 'Toggle workspace drawer', hint: 'Ctrl+J', run: click('btnToggleRight') },
+        { label: 'Open settings', run: openSettingsModal },
+        { label: 'Open tools & plugins', run: openToolsModal },
+        { label: 'Build prompt', run: click('wsBuildPromptBtn') },
+        { label: 'Paste reply by hand', run: click('pasteReplyBtn') },
+        { label: 'Parse last reply', run: click('wsParseBtn') },
+        { label: 'Write parsed files', run: click('wsWriteFilesBtn') },
+        { label: 'Apply parsed patches', run: click('wsApplyPatchesBtn') },
+        { label: 'Send results to the AI', run: click('wsReportBtn') },
+        { label: loopState.enabled ? 'Stop auto-loop' : 'Start auto-loop', run: click('wsLoopToggleBtn') },
+        { label: 'Stop generating', run: click('chatStopBtn') },
+        { label: 'Refresh file list', run: click('btnRefreshFiles') },
+        { label: 'Export backup', run: click('exportBtn') }
+    ];
+    const names = Object.keys((getGlobalData().projects) || {}).sort();
+    for (const n of names) cmds.push({ label: 'Open project: ' + n, hint: 'project', run: () => openProjectByName(n) });
+    for (const p of (availableProviders || [])) cmds.push({ label: 'Connect ' + (p.label || p.id), hint: 'AI', run: () => connectProviderFromUI(p.id) });
+    for (const t of listThemes()) cmds.push({ label: 'Theme: ' + t.label, hint: 'appearance', run: () => applyTheme(t.id) });
+    return cmds;
+}
+
+function setupAppExtras() {
+    setupComposerState();
+    setupChatScroll();
+    setupShortcuts();
+    const openPalette = setupPalette(paletteCommands);
+    const b = $('btnOpenPalette');
+    if (b) b.addEventListener('click', openPalette);
+}
+
 async function init() {
     // CRITICAL FIX: Actually assign the loaded data to globalData
     setGlobalData(await migrateAndLoadGlobal());
@@ -2346,6 +2465,7 @@ async function init() {
     setupWorkspaceTabs();
     setupLayoutResize();
     setupFileTree();
+    setupAppExtras();
     showWelcome();  // §22 Phase 6: Wire up the right sidebar workspace
 
     for (const id of stateFields) {
@@ -2949,6 +3069,11 @@ window.addEventListener('message', (event) => {
         }
         pendingRequestId = null;
         clearStreamingBubble(); // §22 Phase 3: final response replaces streaming bubble
+        if (d.captureReason === 'Cancelled by user.') {
+            lastCaptureStatus = 'unknown';
+            setTransport('Transport: stopped', '#94a3b8');
+            return;
+        }
 
         // §22 Step 2: Record assistant message in chat history
         if (typeof d.text === 'string' && d.text.trim()) {
