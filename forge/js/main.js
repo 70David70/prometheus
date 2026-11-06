@@ -32,8 +32,14 @@ import {
 import { setPromptSender, sendPrompt } from './transport.js';
 import { listThemes, applyTheme, currentThemeId } from './themes.js';
 import { setupPalette } from './palette.js';
+import { setupChatSearch } from './chat-search.js';
+import { setupComposer } from './composer.js';
+import { setupContextMeter } from './context-meter.js';
+import { getPrefs, setPref, applyPrefs, notify } from './prefs.js';
 
 let lastParsed = null;
+let composerApi = null;           // slash commands, history, drafts, file drop (composer.js)
+const openReplies = new Set();    // replies whose "Show full reply" is open, so a redraw keeps them open
 let lastTypedForRestore = ''; // the text of the last typed message, restored if the send fails
 let chatHistory = []; // §22 Step 2: In-memory chat history for the UI, synced to IDB
 
@@ -107,6 +113,12 @@ function openSettingsModal() {
             <label class="field-caption" for="setTheme">Theme</label>
             <select id="setTheme"></select>
             <p class="hint">Changes colors, message style and the input box. More themes: see js/themes.js.</p>
+            <label class="field-caption" for="setFontSize">Text size</label>
+            <select id="setFontSize"><option value="13">Small</option><option value="14">Normal</option><option value="15">Large</option><option value="16">Extra large</option></select>
+            <label class="field-caption" for="setWidth">Chat width</label>
+            <select id="setWidth"><option value="680">Narrow</option><option value="800">Normal</option><option value="960">Wide</option><option value="1180">Extra wide</option></select>
+            <label class="settings-row"><input type="checkbox" id="setNotify"> Desktop notification when the AI needs me (only when this window is not focused)</label>
+            <label class="settings-row"><input type="checkbox" id="setSound"> Play a sound with it</label>
         </div>
         <div class="settings-group">
             <div class="section-label">Bridge connection</div>
@@ -217,6 +229,13 @@ function openSettingsModal() {
         });
     }
     mirrorInput('setLoopMaxRetries', 'loopMaxRetries');
+
+    const prefsNow = getPrefs();
+    const fsSel = $('setFontSize'), wdSel = $('setWidth'), ntBox = $('setNotify'), sdBox = $('setSound');
+    if (fsSel) { fsSel.value = String(prefsNow.fontSize); fsSel.addEventListener('change', () => setPref('fontSize', Number(fsSel.value))); }
+    if (wdSel) { wdSel.value = String(prefsNow.width); wdSel.addEventListener('change', () => setPref('width', Number(wdSel.value))); }
+    if (ntBox) { ntBox.checked = !!prefsNow.notify; ntBox.addEventListener('change', () => setPref('notify', ntBox.checked)); }
+    if (sdBox) { sdBox.checked = !!prefsNow.sound; sdBox.addEventListener('change', () => setPref('sound', sdBox.checked)); }
 
     const themeSel = $('setTheme');
     if (themeSel) {
@@ -856,6 +875,7 @@ function setupChatInput() {
 }
 
 async function sendChatInput() {
+    if (composerApi && await composerApi.trySlash(($('chatInput') || {}).value || '')) return;
     const input = $('chatInput');
     if (!input) return;
 
@@ -899,6 +919,7 @@ async function sendChatInput() {
 
     const sent = await sendPromptGuarded(promptText);
 
+    if (sent && typed && composerApi) composerApi.remember(typed);
     if (sent && typed) {
         input.value = '';
         autoGrow(input);
@@ -935,7 +956,7 @@ function renderProviderPicker() {
             id: t.provider,
             label: t.provider || t.title || 'Agent',
             connected: true
-          }));
+        }));
 
     if (!providers.length) {
         const item = document.createElement('div');
@@ -1104,10 +1125,12 @@ function fillAssistantBubble(bubble, text, streaming) {
     const full = document.createElement('div');
     full.className = 'full-reply-body';
     full.innerHTML = DOMPurify.sanitize(marked.parse(String(text || '')));
+    if (openReplies.has(String(text || ''))) { details.open = true; sum.textContent = 'Hide full reply'; }
     details.appendChild(sum);
     details.appendChild(full);
     details.addEventListener('toggle', () => {
         sum.textContent = details.open ? 'Hide full reply' : 'Show full reply';
+        if (details.open) openReplies.add(String(text || '')); else openReplies.delete(String(text || ''));
     });
     bubble.appendChild(details);
 }
@@ -1199,6 +1222,7 @@ function renderChatHistory() {
                 userDisplay = 'Generated prompt';
             }
             bubble.textContent = userDisplay;
+            attachEditButton(bubble, userDisplay);
 
             // If we stored the full generated prompt, add an expander button.
             const fullPrompt = msg.fullPrompt || (msg.text && msg.text.length > 300 ? msg.text : '');
@@ -1221,6 +1245,9 @@ function renderChatHistory() {
 
             row.appendChild(bubble);
 
+        } else if (msg.role === 'event') {
+            row.className = 'chat-row event';
+            row.appendChild(buildEventNode(msg));
         } else if (msg.role === 'assistant') {
             row.className = 'chat-row assistant';
 
@@ -1230,6 +1257,7 @@ function renderChatHistory() {
             // SECURITY: parse markdown, then sanitize.
             fillAssistantBubble(bubble, msg.text || '', false);
             attachCopyButton(bubble, msg.text || '');
+            attachReplyActions(bubble, msg);
 
             row.appendChild(bubble);
         }
@@ -1501,7 +1529,7 @@ window.CockpitAPI = {
 function initWorkspacePanel() {
     const workspacePanel = $('workspacePanel');
     if (!workspacePanel) return;
-    
+
     workspacePanel.innerHTML = `
         <div class="workspace-feed" id="workspaceFeed">
             <p class="placeholder-text">Workspace activity will appear here.</p>
@@ -1516,7 +1544,7 @@ function initWorkspacePanel() {
             <pre class="workspace-terminal-output" id="wsTerminalOut">Waiting for commands...</pre>
         </div>
     `;
-    
+
     // Parsed-reply details are rendered into #checklist (legacy UI). Show it here.
     const checklistEl = $('checklist');
     const feedEl = $('workspaceFeed');
@@ -1537,7 +1565,7 @@ function initWorkspacePanel() {
     if (wsReportBtn) {
         wsReportBtn.addEventListener('click', () => showReportCard($('reportOutput') ? $('reportOutput').value : ''));
     }
-    
+
     if (wsBuildPromptBtn) {
         wsBuildPromptBtn.addEventListener('click', async () => {
             await loadProjectTree({ silent: true });
@@ -1545,7 +1573,7 @@ function initWorkspacePanel() {
             showPromptCard($("promptOut").value);
         });
     }
-    
+
     if (wsParseBtn) {
         wsParseBtn.addEventListener('click', async () => {
             // Trigger the legacy parse button
@@ -1553,19 +1581,19 @@ function initWorkspacePanel() {
             if (parseBtn) parseBtn.click();
         });
     }
-    
+
     if (wsWriteFilesBtn) {
         wsWriteFilesBtn.addEventListener('click', async () => {
             await writeAllFiles(lastParsed);
         });
     }
-    
+
     if (wsApplyPatchesBtn) {
         wsApplyPatchesBtn.addEventListener('click', async () => {
             await applyAllPatches(lastParsed);
         });
     }
-    
+
     if (wsLoopToggleBtn) {
         const loopLabel = wsLoopToggleBtn.querySelector('.btn-label');
         const syncLoopButton = () => {
@@ -1687,7 +1715,7 @@ function setupWorkspaceTabs() {
 function addActivity(type, title, detail) {
     const feed = $('workspaceFeed');
     if (!feed) return;
-    
+
     const placeholder = feed.querySelector('.placeholder-text');
     if (placeholder) placeholder.remove();
 
@@ -1695,10 +1723,10 @@ function addActivity(type, title, detail) {
     const item = document.createElement('div');
     item.className = 'activity-item';
     const time = new Date().toLocaleTimeString();
-    
+
     // Escape HTML to prevent XSS from AI output
     const safeDetail = detail ? `<div class="activity-detail">${detail.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</div>` : '';
-    
+
     item.innerHTML = `
         <div class="activity-header">
             <span><span class="activity-icon">${icons[type] || '⚡'}</span><span class="activity-title">${title}</span></span>
@@ -1706,13 +1734,13 @@ function addActivity(type, title, detail) {
         </div>
         ${safeDetail}
     `;
-    
+
     feed.prepend(item);
     while (feed.children.length > 50) feed.removeChild(feed.lastChild);
 }
 
 // Expose to window so bridge.js can stream terminal output here
-window.showWorkspaceTerminal = function(command) {
+window.showWorkspaceTerminal = function (command) {
     const term = $('workspaceTerminal');
     const cmd = $('wsTerminalCmd');
     const out = $('wsTerminalOut');
@@ -1722,7 +1750,7 @@ window.showWorkspaceTerminal = function(command) {
     out.innerHTML = '';
 };
 
-window.appendWorkspaceTerminal = function(stream, chunk) {
+window.appendWorkspaceTerminal = function (stream, chunk) {
     const out = $('wsTerminalOut');
     if (!out) return;
     const span = document.createElement('span');
@@ -1735,14 +1763,21 @@ window.appendWorkspaceTerminal = function(stream, chunk) {
 // Hook into CockpitAPI events
 window.CockpitAPI.on('fileWritten', (data) => {
     addActivity('file', 'File Written', data.path);
+    pushChatEvent('file', 'wrote ' + data.path, '', true);
 });
 window.CockpitAPI.on('patchApplied', (data) => {
     addActivity('patch', 'Patch Applied', data.path);
+    pushChatEvent('patch', 'patched ' + data.path, '', true);
 });
 window.CockpitAPI.on('commandExecuted', (data) => {
     if (!loopState.enabled) toast('Command finished. Press "Report results" to send the output to the AI.');
     const status = data.result.code === 0 ? '✅' : '❌';
     addActivity('command', `Command ${status}`, `$ ${data.command}`);
+    {
+        const r = data.result || {};
+        const out = ((r.stdout || '') + (r.stderr ? '\n' + r.stderr : '')).trim();
+        pushChatEvent('command', data.command + '   (exit ' + r.code + ')', out.slice(-1500), r.code === 0);
+    }
 });
 // -------------------------------------------------------------------
 
@@ -1808,7 +1843,7 @@ function applyInterviewMemory(parsed) {
     if (sig === lastMemorySig) return false;
     lastMemorySig = sig;
     let filled = 0;
-    
+
     // FIX: Use workspaceStore.setKey instead of DOM .value so the next prompt sees it
     if (m.project) { workspaceStore.setKey('project', m.project); filled++; }
     if (m.decisions) { workspaceStore.setKey('decisions', m.decisions); filled++; }
@@ -1817,8 +1852,8 @@ function applyInterviewMemory(parsed) {
 
     const stateVal = m.state || m.philosophy;
     if (stateVal) {
-      workspaceStore.setKey('philosophy', stateVal);
-      filled++;
+        workspaceStore.setKey('philosophy', stateVal);
+        filled++;
     }
 
     if (filled > 0) {
@@ -1829,7 +1864,7 @@ function applyInterviewMemory(parsed) {
         });
         scheduleSave();
         toast("🧠 Long-term memory updated (" + filled + " field" + (filled > 1 ? "s" : "") + ")");
-        
+
         savePrometheusMd().then(ok => {
             if (!ok) toast('⚠️ Memory kept in Forge, but PROMETHEUS.md was NOT written (link the project folder).');
         });
@@ -1881,7 +1916,7 @@ function showPasteReplyCard(prefill) {
         clearStreamingBubble();
 
         // Replace a half-captured assistant message instead of adding a duplicate.
-        const last = chatHistory[chatHistory.length - 1];
+        const last = [...chatHistory].reverse().find(m => m.role !== 'event');
         if (last && last.role === 'assistant' && last.status !== 'complete' && last.status !== 'manual') {
             last.text = text;
             last.status = 'manual';
@@ -2340,6 +2375,7 @@ function setupComposerState() {
         if (send) send.style.display = generating ? 'none' : 'grid';
         if (stop) stop.style.display = generating ? 'grid' : 'none';
         if (box) box.classList.toggle('generating', generating);
+        updateGenTimer(generating);
     };
     sync();
     setInterval(sync, 200);
@@ -2395,7 +2431,13 @@ function paletteCommands() {
         { label: loopState.enabled ? 'Stop auto-loop' : 'Start auto-loop', run: click('wsLoopToggleBtn') },
         { label: 'Stop generating', run: click('chatStopBtn') },
         { label: 'Refresh file list', run: click('btnRefreshFiles') },
-        { label: 'Export backup', run: click('exportBtn') }
+        { label: 'Export backup', run: click('exportBtn') },
+        { label: 'Search in chat', hint: 'Ctrl+F', run: () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true })) },
+        { label: 'Show what is in each prompt (context size)', run: () => openContextPanel && openContextPanel() },
+        { label: 'Retry the last prompt', run: retryLastPrompt },
+        { label: 'Export chat as Markdown', run: exportChatMarkdown },
+        { label: 'Clear this chat', run: clearChat },
+        { label: 'Keyboard shortcuts', hint: 'Ctrl+/', run: showShortcuts }
     ];
     const names = Object.keys((getGlobalData().projects) || {}).sort();
     for (const n of names) cmds.push({ label: 'Open project: ' + n, hint: 'project', run: () => openProjectByName(n) });
@@ -2404,8 +2446,200 @@ function paletteCommands() {
     return cmds;
 }
 
+let openContextPanel = null;
+let genStart = 0, genEl = null;
+
+function updateGenTimer(generating) {
+    if (!genEl) {
+        genEl = document.createElement('span');
+        genEl.className = 'gen-timer';
+        const slot = document.querySelector('.send-slot');
+        if (slot) slot.insertBefore(genEl, slot.firstChild);
+    }
+    if (generating) {
+        if (!genStart) genStart = Date.now();
+        const s = Math.floor((Date.now() - genStart) / 1000);
+        genEl.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+        genEl.style.display = '';
+    } else {
+        genStart = 0;
+        genEl.style.display = 'none';
+    }
+}
+
+// ---- event rows in the conversation (files, patches, commands) ----
+function buildEventNode(msg) {
+    const wrap = document.createElement('details');
+    wrap.className = 'chat-event' + (msg.ok === false ? ' bad' : '') + (msg.detail ? '' : ' no-detail');
+    const sum = document.createElement('summary');
+    const dot = document.createElement('span'); dot.className = 'ev-dot';
+    const kind = document.createElement('span'); kind.className = 'ev-kind'; kind.textContent = msg.kind || 'event';
+    const text = document.createElement('span'); text.className = 'ev-text'; text.textContent = msg.text || '';   // untrusted: textContent
+    text.title = msg.text || '';
+    const time = document.createElement('span'); time.className = 'ev-time';
+    time.textContent = new Date(msg.timestamp || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    sum.append(dot, kind, text, time);
+    wrap.appendChild(sum);
+    if (msg.detail) {
+        const pre = document.createElement('pre');
+        pre.className = 'ev-detail';
+        pre.textContent = msg.detail;
+        wrap.appendChild(pre);
+    }
+    return wrap;
+}
+
+function pushChatEvent(kind, text, detail, ok) {
+    const msg = { role: 'event', kind, text: String(text || ''), detail: String(detail || '').slice(0, 1500), ok: ok !== false, timestamp: Date.now() };
+    chatHistory.push(msg);
+    saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
+    const panel = $('chatMessagesPanel');
+    if (!panel) return;
+    const ph = panel.querySelector(':scope > .placeholder-text');
+    if (ph) ph.remove();
+    const row = document.createElement('div');
+    row.className = 'chat-row event';
+    row.appendChild(buildEventNode(msg));
+    panel.appendChild(row);
+}
+
+// ---- message actions ----
+function attachEditButton(bubble, text) {
+    if (!text || text === 'Generated prompt' || /^(Action report|Saving project memory)/.test(text)) return;
+    const b = document.createElement('button');
+    b.className = 'msg-edit';
+    b.textContent = 'Edit';
+    b.title = 'Put this message back in the box';
+    b.addEventListener('click', () => {
+        const input = $('chatInput');
+        if (!input) return;
+        input.value = text;
+        autoGrow(input);
+        input.focus();
+        toast('Edit it and press Enter to send it again.');
+    });
+    bubble.appendChild(b);
+}
+
+function attachReplyActions(bubble, msg) {
+    const bar = document.createElement('div');
+    bar.className = 'msg-actions';
+    const mk = (label, title, fn) => {
+        const b = document.createElement('button');
+        b.textContent = label;
+        b.title = title;
+        b.addEventListener('click', fn);
+        bar.appendChild(b);
+    };
+    mk('Parse', 'Parse this reply again (files, patches, commands)', () => {
+        if (loopState.enabled && !confirm('The loop is armed: parsing continues the loop with this reply. Continue?')) return;
+        workspaceStore.setKey('aiResponse', msg.text || '');
+        lastCaptureStatus = 'manual';
+        const p = $('parseBtn');
+        if (p) p.click();
+    });
+    const lastAi = [...chatHistory].reverse().find(m => m.role === 'assistant');
+    if (lastAi === msg) mk('Retry', 'Send the last prompt again', retryLastPrompt);
+    bubble.appendChild(bar);
+}
+
+async function retryLastPrompt() {
+    if (pendingRequestId) { toast('The AI is still answering.'); return; }
+    if (!lastSentPrompt) { toast('No earlier prompt to resend.'); return; }
+    await sendPromptGuarded(lastSentPrompt);
+}
+
+function exportChatMarkdown() {
+    if (!chatHistory.length) { toast('Nothing to export yet.'); return; }
+    const name = getGlobalData().currentProject || 'chat';
+    const out = ['# ' + name + ' — chat export', ''];
+    for (const m of chatHistory) {
+        const when = new Date(m.timestamp || Date.now()).toLocaleString();
+        if (m.role === 'user') out.push('## You · ' + when, '', m.text || '', '');
+        else if (m.role === 'assistant') out.push('## AI · ' + when, '', m.text || '', '');
+        else if (m.role === 'event') out.push('> ' + (m.kind || 'event') + ': ' + (m.text || ''), '');
+    }
+    downloadText(name + '-chat.md', out.join('\n'));
+    toast('Chat exported');
+}
+
+function clearChat() {
+    if (!chatHistory.length) { toast('The chat is already empty.'); return; }
+    if (!confirm("Clear this project's chat history? Project memory is not affected.")) return;
+    chatHistory = [];
+    saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
+    renderChatHistory();
+}
+
+function showShortcuts() {
+    showModal('Keyboard shortcuts', `
+        <table class="kbd-table">
+            <tr><td><kbd>Enter</kbd></td><td>Send</td></tr>
+            <tr><td><kbd>Shift</kbd> <kbd>Enter</kbd></td><td>New line</td></tr>
+            <tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td>Previous / next prompt (empty box)</td></tr>
+            <tr><td><kbd>/</kbd></td><td>Slash commands</td></tr>
+            <tr><td><kbd>Ctrl</kbd> <kbd>K</kbd></td><td>Command palette</td></tr>
+            <tr><td><kbd>Ctrl</kbd> <kbd>F</kbd></td><td>Search this chat</td></tr>
+            <tr><td><kbd>Ctrl</kbd> <kbd>L</kbd></td><td>Focus the message box</td></tr>
+            <tr><td><kbd>Ctrl</kbd> <kbd>B</kbd></td><td>Show / hide projects</td></tr>
+            <tr><td><kbd>Ctrl</kbd> <kbd>J</kbd></td><td>Show / hide the workspace drawer</td></tr>
+            <tr><td><kbd>Ctrl</kbd> <kbd>/</kbd></td><td>This list</td></tr>
+            <tr><td><kbd>Esc</kbd></td><td>Close search, palette, menus</td></tr>
+        </table>
+        <p class="hint" style="margin-top:12px">Drop text files on the chat to add them to your next prompt.</p>`);
+}
+
 function setupAppExtras() {
+    applyPrefs();
     setupComposerState();
+
+    const slashCommands = {
+        build: { hint: 'Build the prompt and show it', run: () => { const b = $('wsBuildPromptBtn'); if (b) b.click(); } },
+        paste: { hint: 'Paste the AI reply by hand', run: () => { const b = $('pasteReplyBtn'); if (b) b.click(); } },
+        loop: { hint: 'Turn the auto-loop on or off', run: () => { const b = $('wsLoopToggleBtn'); if (b) b.click(); } },
+        stop: { hint: 'Stop the AI', run: () => { if (pendingRequestId) { const b = $('chatStopBtn'); if (b) b.click(); } else toast('Nothing is running.'); } },
+        retry: { hint: 'Send the last prompt again', run: retryLastPrompt },
+        clear: { hint: "Clear this project's chat", run: clearChat },
+        export: { hint: 'Download the chat as Markdown', run: exportChatMarkdown },
+        context: { hint: 'What is in each prompt', run: () => { if (openContextPanel) openContextPanel(); } },
+        theme: {
+            hint: 'Switch theme, e.g. /theme nord', args: true,
+            run: (a) => {
+                const t = listThemes().find(x => x.id === String(a).toLowerCase());
+                if (t) applyTheme(t.id); else toast('Themes: ' + listThemes().map(x => x.id).join(', '));
+            }
+        },
+        template: {
+            hint: 'Pick a template, e.g. /template agent_start', args: true,
+            run: (a) => {
+                const ids = Array.from(($('template') || { options: [] }).options).map(o => o.value);
+                if (a && ids.includes(a)) workspaceStore.setKey('template', a);
+                else toast('Templates: ' + ids.join(', '));
+            }
+        },
+        help: { hint: 'Keyboard shortcuts', run: showShortcuts }
+    };
+    composerApi = setupComposer(slashCommands);
+    openContextPanel = setupContextMeter({ getLastPrompt: () => lastSentPrompt, showModal });
+    setupChatSearch();
+
+    document.addEventListener('keydown', (e) => {
+        if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+        if (!e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); const i = $('chatInput'); if (i) i.focus(); }
+        else if (!e.shiftKey && e.key === '/') { e.preventDefault(); showShortcuts(); }
+    });
+
+    // Tell me when a card that needs me appears (approval, questions, paste reply) and I am elsewhere.
+    const actionHost = $('chatActionHost');
+    if (actionHost) {
+        new MutationObserver((muts) => {
+            for (const m of muts) for (const n of m.addedNodes) {
+                if (n.nodeType !== 1 || !n.classList.contains('action-card')) continue;
+                if (n.id === 'promptCard' || n.id === 'reportCard') continue;   // cards I opened myself
+                notify('Prometheus needs you', ((n.querySelector('.action-title, .action-card-title') || {}).textContent) || 'An action is waiting.');
+            }
+        }).observe(actionHost, { childList: true });
+    }
     setupChatScroll();
     setupShortcuts();
     const openPalette = setupPalette(paletteCommands);
@@ -2419,8 +2653,8 @@ async function init() {
 
     // Populate workspace dropdown
     renderProjectSelect();
-    window.addEventListener('project-switched', async (e) => { 
-        renderProjectSelect(); 
+    window.addEventListener('project-switched', async (e) => {
+        renderProjectSelect();
         renderProjectList(); // §22 Phase 2: Update sidebar highlight
         requestDock(false);
         await restoreDirectoryHandle(); // folder handle belongs to the workspace
@@ -2451,7 +2685,7 @@ async function init() {
     await loadCurrentStateToUI();
     await restoreDirectoryHandle();
     // PHASE 2: Override store with disk file if it exists
-    await loadPrometheusMd(); 
+    await loadPrometheusMd();
     chatHistory = await loadChatHistoryFromIDB(getGlobalData().currentProject);
     console.log('[Prometheus] Loaded chat history:', chatHistory.length, 'messages');
     renderChatHistory();
@@ -2476,7 +2710,7 @@ async function init() {
     }
 
 
-        $("loadMdBtn").addEventListener("click", async () => {
+    $("loadMdBtn").addEventListener("click", async () => {
         if (!await ensureProjectDir()) return; // Prompt for folder if not selected
         await loadPrometheusMd();
     });
@@ -2508,7 +2742,7 @@ async function init() {
         }
     });
 
-        $("deleteProjectBtn").addEventListener("click", async () => {
+    $("deleteProjectBtn").addEventListener("click", async () => {
         const data = getGlobalData();
         const current = data.currentProject;
         if (Object.keys(data.projects).length <= 1) {
@@ -2577,7 +2811,7 @@ async function init() {
         }
     });
 
-        $("buildBtn").addEventListener("click", async () => {
+    $("buildBtn").addEventListener("click", async () => {
         // Refresh the tree first so the prompt reflects the current files.
         // loadProjectTree now writes through the store, so buildPrompt() sees
         // the fresh value via getCurrentState(). A tree failure is silent —
@@ -2876,7 +3110,7 @@ async function handleResponseReceived() {
         if (parsed.readFiles && parsed.readFiles.length) await loadRequestedFiles(parsed.readFiles);
         updateLoopStatus("AI is asking questions — answer below; loop stays armed.");
 
-                showQuestionsCard(parsed.questions);
+        showQuestionsCard(parsed.questions);
         return;
     }
 
@@ -2911,18 +3145,18 @@ async function handleResponseReceived() {
         return;
     }
 
-        // Diagnostic: make it obvious when the gate is or isn't taken.
+    // Diagnostic: make it obvious when the gate is or isn't taken.
     console.log('[Prometheus] Approval check:', {
-      enabled: loopState.enabled,
-      autoExecute: loopState.autoExecute,
-      requireApproval: loopState.requireApproval,
-      aiStatus,
-      hasQuestions,
-      files: (parsed.files || []).length,
-      patches: (parsed.patches || []).length,
-      commands: (parsed.commands || []).length,
-      toolCalls: (parsed.agentState && parsed.agentState.tool_calls ? parsed.agentState.tool_calls.length : 0),
-      hasGateEl: !!document.getElementById('loopApprovalGate')
+        enabled: loopState.enabled,
+        autoExecute: loopState.autoExecute,
+        requireApproval: loopState.requireApproval,
+        aiStatus,
+        hasQuestions,
+        files: (parsed.files || []).length,
+        patches: (parsed.patches || []).length,
+        commands: (parsed.commands || []).length,
+        toolCalls: (parsed.agentState && parsed.agentState.tool_calls ? parsed.agentState.tool_calls.length : 0),
+        hasGateEl: !!document.getElementById('loopApprovalGate')
     });
     if (loopState.autoExecute) {
         if (loopState.requireApproval) {
@@ -3020,12 +3254,12 @@ window.addEventListener('message', (event) => {
             // §22 Phase 3: Record user message.
             // `text` is what the user sees.
             // `fullPrompt` is the complete generated prompt, hidden behind an expander.
-            chatHistory.push({ 
-                role: 'user', 
+            chatHistory.push({
+                role: 'user',
                 text: getUserDisplayText(),
                 fullPrompt: lastSentPrompt,
-                timestamp: Date.now(), 
-                requestId: d.requestId 
+                timestamp: Date.now(),
+                requestId: d.requestId
             });
             saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
             renderChatHistory();
@@ -3077,10 +3311,10 @@ window.addEventListener('message', (event) => {
 
         // §22 Step 2: Record assistant message in chat history
         if (typeof d.text === 'string' && d.text.trim()) {
-            chatHistory.push({ 
-                role: 'assistant', 
-                text: d.text, 
-                timestamp: Date.now(), 
+            chatHistory.push({
+                role: 'assistant',
+                text: d.text,
+                timestamp: Date.now(),
                 requestId: d.requestId,
                 status: d.captureStatus
             });
@@ -3154,6 +3388,7 @@ window.addEventListener('message', (event) => {
             "Transport: complete response captured",
             "#4ade80"
         );
+        if (!loopState.enabled) notify('Prometheus', 'The AI finished replying.');
         // Clean completion means the length-limit trouble is behind us.
         lengthLimitConsecutive = 0;
 

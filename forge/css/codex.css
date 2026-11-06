@@ -231,3 +231,73 @@ html[data-input="glow"] .chat-input-box:focus-within {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ====== round 2: toasts, events, message actions, search, slash menu, drop, context ====== */
+body { font-size: var(--base-font, 14px); }
+.chat-bubble { font-size: var(--base-font, 14px); position: relative; }
+
+/* toasts */
+#toast { display: none !important; }
+#toastStack { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 5000; align-items: flex-end; pointer-events: none; }
+.toast-item {
+  pointer-events: auto; cursor: pointer; max-width: min(420px, 86vw); padding: 10px 14px; border-radius: 12px;
+  background: var(--bg-card); border: 1px solid var(--border-accent); border-left: 3px solid var(--accent-blue-light);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .4); font-size: 13px; animation: toastIn .28s var(--ease);
+}
+.toast-item.bad { border-left-color: var(--accent-red); }
+.toast-item.leaving { opacity: 0; transform: translateX(14px); transition: opacity .2s, transform .2s; }
+@keyframes toastIn { from { opacity: 0; transform: translateX(24px) scale(.96); } to { opacity: 1; transform: none; } }
+
+/* event rows (files, patches, commands) */
+.chat-row.event { justify-content: flex-start; margin: -6px 0; }
+.chat-event { width: 100%; font-size: 12.5px; color: var(--text-muted); }
+.chat-event > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-radius: 8px; transition: background .15s; }
+.chat-event > summary::-webkit-details-marker { display: none; }
+.chat-event > summary:hover { background: var(--bg-hover); color: var(--text-secondary); }
+.chat-event.no-detail > summary { cursor: default; }
+.ev-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-green); flex-shrink: 0; }
+.chat-event.bad .ev-dot { background: var(--accent-red); }
+.ev-kind { text-transform: uppercase; font-size: 10.5px; letter-spacing: .07em; min-width: 52px; }
+.ev-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); color: var(--text-secondary); }
+.ev-time { font-size: 11px; opacity: .7; }
+.ev-detail { margin: 4px 0 6px 22px; padding: 8px 10px; background: var(--bg-code); border: 1px solid var(--border-color); border-radius: 8px; font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 220px; overflow: auto; color: var(--text-secondary); }
+
+/* reply / message actions */
+.msg-actions { display: flex; gap: 6px; margin-top: 8px; opacity: 0; transition: opacity .15s; }
+.chat-bubble.assistant:hover .msg-actions, .msg-actions:focus-within { opacity: 1; }
+.msg-actions button { padding: 3px 11px; font-size: 12px; border-radius: 999px; background: transparent; color: var(--text-secondary); }
+.msg-edit { position: absolute; right: calc(100% + 8px); top: 50%; transform: translateY(-50%); opacity: 0; padding: 2px 10px; font-size: 11px; border-radius: 999px; }
+.chat-bubble.user:hover .msg-edit { opacity: 1; }
+html[data-msg="terminal"] .msg-edit { right: 0; top: -22px; transform: none; }
+
+/* chat search */
+.chat-row.search-hit > .chat-bubble, .chat-row.search-hit > .chat-event { outline: 1px dashed var(--border-accent); outline-offset: 6px; border-radius: 12px; }
+.chat-row.search-current > .chat-bubble, .chat-row.search-current > .chat-event { outline: 2px solid var(--accent-yellow); outline-offset: 6px; border-radius: 12px; }
+.chat-search { position: absolute; top: 6px; right: 24px; z-index: 30; display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: var(--bg-card); border: 1px solid var(--border-accent); border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, .4); animation: cardIn .2s var(--ease); }
+.chat-search input { width: 220px; padding: 5px 8px; }
+.chat-search .count { font-size: 12px; color: var(--text-muted); min-width: 58px; text-align: center; }
+
+/* slash menu + drop hint */
+.chat-input-box { position: relative; }
+.slash-menu { display: none; position: absolute; left: 10px; right: 10px; bottom: calc(100% + 8px); background: var(--bg-card); border: 1px solid var(--border-accent); border-radius: 14px; padding: 6px; box-shadow: 0 14px 40px rgba(0, 0, 0, .45); max-height: 260px; overflow: auto; z-index: 40; }
+.slash-menu.open { display: block; animation: cardIn .18s var(--ease); }
+.slash-item { display: flex; justify-content: space-between; gap: 12px; padding: 7px 10px; border-radius: 9px; cursor: pointer; font-size: 13px; }
+.slash-item.active { background: var(--bg-hover); }
+.slash-item .nm { font-family: var(--font-mono); }
+.slash-item .hn { color: var(--text-muted); font-size: 12px; }
+.drop-hint { display: none; position: absolute; inset: 10px; border: 2px dashed var(--accent-blue-light); border-radius: 18px; background: color-mix(in srgb, var(--bg-primary) 82%, transparent); place-items: center; font-size: 16px; z-index: 50; pointer-events: none; }
+.drop-hint.show { display: grid; animation: fadeIn .15s ease; }
+
+/* context chip + modal + timer + shortcuts */
+.ctx-chip { padding: 4px 12px; border-radius: 999px; font-size: 12px; background: transparent; border: 1px solid var(--border-light); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.ctx-chip.warn { border-color: var(--accent-yellow); color: var(--accent-yellow); }
+.ctx-chip.high { border-color: var(--accent-red); color: var(--accent-red); }
+.ctx-row { display: grid; grid-template-columns: 190px 1fr 88px 96px; gap: 10px; align-items: center; padding: 5px 0; font-size: 13px; }
+.ctx-bar { height: 6px; background: var(--bg-input); border-radius: 99px; overflow: hidden; }
+.ctx-bar > i { display: block; height: 100%; background: var(--accent-blue-light); border-radius: 99px; }
+.ctx-size { text-align: right; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ctx-row button { padding: 3px 9px; font-size: 12px; }
+.gen-timer { font-size: 12px; color: var(--text-muted); margin-right: 10px; font-variant-numeric: tabular-nums; }
+.kbd-table { width: 100%; border-collapse: collapse; }
+.kbd-table td { padding: 6px 4px; border-bottom: 1px solid var(--border-color); font-size: 13px; }
+.kbd-table td:first-child { white-space: nowrap; width: 150px; }
