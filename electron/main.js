@@ -415,6 +415,8 @@ async function createWindow() {
     // Identity and trusted input should be in place BEFORE the first request, but the
     // page must load even if the debugger never attaches (4 s limit, loads once).
     const wc = view.webContents;
+    // Only the public route is offered to WebRTC, so STUN no longer probes or exposes LAN/IPv6 interface addresses.
+    wc.setWebRTCIPHandlingPolicy('default_public_interface_only');
     // Works without the debugger: first-request User-Agent and Accept-Language.
     wc.session.setUserAgent(chromeIdentity().ua, chromeIdentity().acceptLanguage);
     let started = false;

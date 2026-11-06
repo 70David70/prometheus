@@ -19,6 +19,7 @@
     </script>
 
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/codex.css">
   <script type="module" src="js/main.js" defer></script>
 </head>
 
@@ -28,10 +29,10 @@
        ============================================ -->
   <div class="app-container" id="appContainer">
 
-    <!-- Left sidebar: projects -->
+    <!-- Left sidebar: projects + files -->
     <aside class="left-sidebar" id="leftSidebar">
       <div class="sidebar-header">
-        <h2>Explorer</h2>
+        <h2>Prometheus</h2>
         <button class="icon-btn" id="btnCollapseLeft" title="Collapse sidebar">◀</button>
       </div>
       <div class="sidebar-section">
@@ -44,6 +45,7 @@
       </div>
       <div class="file-tree" id="fileTree"></div>
       <div class="sidebar-footer">
+        <button id="btnOpenPalette" class="btn-ghost btn-block"><span>Command palette</span><kbd>Ctrl K</kbd></button>
         <button id="btnOpenSettings" class="btn-ghost btn-block">Settings</button>
         <button id="btnOpenTools" class="btn-ghost btn-block">Tools &amp; plugins</button>
       </div>
@@ -51,30 +53,27 @@
 
     <div class="resizer" id="resizerLeft" title="Drag to resize (double-click to reset)"></div>
 
-    <!-- Main column -->
+    <!-- Main column: top bar, chat, composer, bottom drawer -->
     <main class="main-content" id="mainContent">
       <div class="top-bar" id="topBar">
-        <button class="icon-btn" id="btnToggleLeft" title="Show / hide projects">
+        <button class="icon-btn" id="btnToggleLeft" title="Show / hide projects (Ctrl+B)">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
         </button>
-
-        <!-- Agent tabs are drawn here by JS -->
         <div id="agentTabsContainer" class="agent-tabs"></div>
-
-        <button class="icon-btn" id="btnToggleRight" title="Show / hide workspace">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M10 2.5v11"/></svg>
+        <button class="icon-btn" id="btnToggleRight" title="Show / hide workspace drawer (Ctrl+J)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M1.5 10h13"/></svg>
         </button>
       </div>
 
-      <!-- Empty state (no project selected) -->
+      <!-- Start screen -->
       <div class="chat-area" id="emptyStatePanel" style="display: none;">
         <div class="empty-state">
-          <svg class="welcome-logo" width="88" height="88" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <svg class="welcome-logo" width="76" height="76" viewBox="0 0 64 64" fill="none" aria-hidden="true">
             <defs><linearGradient id="flameGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6b93ff"/><stop offset="1" stop-color="#3fcf8e"/></linearGradient></defs>
             <path d="M32 4c2 10 14 16 14 32a14 14 0 0 1-28 0c0-8 4-12 8-17 1 5 3 7 6 8-2-9-2-15 0-23z" fill="url(#flameGrad)"/>
           </svg>
-          <h1 class="empty-state-title">Prometheus</h1>
-          <p class="empty-state-sub">Your agentic development workbench. Build prompts, parse responses, write files and run commands, all powered by free AI chat sites.</p>
+          <h1 class="empty-state-title">What are we building?</h1>
+          <p class="empty-state-sub">Prometheus turns free AI chat sites into an agent: it builds prompts, reads replies, writes files and runs commands.</p>
           <div class="empty-state-buttons">
             <button id="btnEmptyCreate" class="btn-primary">+ New project</button>
             <button id="btnEmptyOpen">Settings</button>
@@ -85,45 +84,51 @@
 
       <!-- Chat -->
       <div class="chat-area" id="chatArea">
-        <div class="chat-messages" id="chatMessagesPanel">
-          <p class="placeholder-text">No messages yet.<br>Pick a template below and send your first prompt.</p>
+        <!-- ONE scroller: the conversation, then the cards that need you (approvals, questions, paste reply) -->
+        <div class="chat-scroll" id="chatScroll">
+          <div class="chat-messages" id="chatMessagesPanel">
+            <p class="placeholder-text">No messages yet.<br>Pick a template below and send your first prompt.</p>
+          </div>
+          <div class="chat-action-host" id="chatActionHost"></div>
         </div>
-
-        <div class="loop-banner" id="loopBanner">
-          <span class="status-dot green"></span>
-          <span id="loopBannerText">Loop: armed</span>
-          <button id="loopBannerStop">Stop</button>
-        </div>
-        <div class="chat-action-host" id="chatActionHost"></div>
 
         <div class="chat-input-area" id="chatInputPanel">
-          <div class="chat-input-box">
-            <textarea id="chatInput" placeholder="Message Prometheus…   (Enter to send, Shift+Enter for a new line)"></textarea>
+          <div class="loop-banner" id="loopBanner">
+            <span class="status-dot green"></span>
+            <span id="loopBannerText">Loop: armed</span>
+            <button id="loopBannerStop">Stop</button>
+          </div>
+
+          <div class="chat-input-box" id="chatInputBox">
+            <textarea id="chatInput" placeholder="Ask Prometheus to build something…   (Enter to send, Shift+Enter for a new line)"></textarea>
 
             <div class="chat-input-controls">
               <div class="chat-input-tools">
-                <!-- Which AI receives the prompt -->
                 <div class="provider-picker">
                   <span id="providerStatusDot" class="status-dot"></span>
                   <button id="providerPickerBtn" title="Choose which AI agent receives your prompt">No agent connected</button>
                   <div id="providerMenu" class="context-menu provider-menu"></div>
                 </div>
 
-                <!-- What kind of prompt gets built -->
                 <div class="template-picker">
                   <span class="field-caption">Template</span>
-                  <div id="templateSelectHost">
-                    <!-- The legacy #template select is moved here by JS -->
-                  </div>
+                  <div id="templateSelectHost"></div>
                 </div>
 
-                <button id="wsBuildPromptBtn" class="btn-ghost" title="Build the full prompt from your project context and show it">Build prompt</button>
+                <button id="wsLoopToggleBtn" class="toolbar-btn loop-chip" title="Let Prometheus parse, execute and report automatically">
+                  <span class="btn-label">Auto-loop</span>
+                </button>
+                <button id="wsBuildPromptBtn" class="btn-ghost" title="Build the full prompt and show it">Build prompt</button>
                 <button id="pasteReplyBtn" class="btn-ghost" title="Paste the AI's answer by hand if automatic capture failed">Paste reply</button>
               </div>
 
-              <div style="display:flex; gap:8px; align-items:center;">
-                <button id="chatStopBtn" class="btn-ghost" title="Stop waiting for the AI's reply (also stops the loop)">Stop</button>
-                <button id="chatSendBtn" class="btn-primary">Send</button>
+              <div class="send-slot">
+                <button id="chatStopBtn" class="round-btn" style="display:none" title="Stop the AI (also presses stop on the AI page and stops the loop)">
+                  <svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" rx="2" fill="currentColor"/></svg>
+                </button>
+                <button id="chatSendBtn" class="round-btn" title="Send (Enter)">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>
+                </button>
               </div>
             </div>
           </div>
@@ -132,47 +137,39 @@
           </div>
         </div>
       </div>
+
+      <!-- Bottom drawer = the old right sidebar (same ids, so all the code keeps working) -->
+      <aside class="right-sidebar collapsed" id="rightSidebar">
+        <div class="sidebar-header">
+          <h2>Workspace</h2>
+          <button class="icon-btn" id="btnCollapseRight" title="Close">✕</button>
+        </div>
+
+        <div class="panel-section">
+          <div class="workspace-toolbar" id="workspaceToolbar">
+            <button id="wsParseBtn" class="toolbar-btn" title="Read the AI's last reply and extract its files, patches and commands">
+              <span class="btn-label">Parse reply</span>
+            </button>
+            <button id="wsWriteFilesBtn" class="toolbar-btn" title="Write all parsed files to your project folder">
+              <span class="btn-label">Write files</span>
+            </button>
+            <button id="wsApplyPatchesBtn" class="toolbar-btn" title="Apply all parsed find/replace patches">
+              <span class="btn-label">Apply patches</span>
+            </button>
+            <button id="wsReportBtn" class="toolbar-btn" title="Send command output and results back to the AI">
+              <span class="btn-label">Report results</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="section-label">Activity</div>
+        <div class="sidebar-content" id="workspacePanel">
+          <p class="placeholder-text">Files written, patches applied and command output will appear here.</p>
+        </div>
+      </aside>
     </main>
 
-    <div class="resizer" id="resizerRight" title="Drag to resize (double-click to reset)"></div>
-
-    <!-- Right sidebar: workspace -->
-    <aside class="right-sidebar" id="rightSidebar">
-      <div class="sidebar-header">
-        <h2>Workspace</h2>
-        <button class="icon-btn" id="btnCollapseRight" title="Collapse sidebar">▶</button>
-      </div>
-
-      <div class="panel-section">
-        <div class="section-label">Response actions</div>
-        <div class="workspace-toolbar" id="workspaceToolbar">
-          <button id="wsParseBtn" class="toolbar-btn" title="Read the AI's last reply and extract its files, patches and commands">
-            <span class="btn-label">Parse reply</span>
-          </button>
-          <button id="wsWriteFilesBtn" class="toolbar-btn" title="Write all parsed files to your project folder">
-            <span class="btn-label">Write files</span>
-          </button>
-          <button id="wsApplyPatchesBtn" class="toolbar-btn" title="Apply all parsed find/replace patches">
-            <span class="btn-label">Apply patches</span>
-          </button>
-          <button id="wsLoopToggleBtn" class="toolbar-btn" title="Let Prometheus parse, execute and report automatically">
-            <span class="btn-label">Auto-loop</span>
-          </button>
-          <button id="wsReportBtn" class="toolbar-btn" title="Send command output and results back to the AI">
-            <span class="btn-label">Report results</span>
-          </button>
-        </div>
-        <p class="hint">Run these in order, or switch on Auto-loop to do it for you.</p>
-      </div>
-
-      <div class="section-label">Activity</div>
-      <div class="sidebar-content" id="workspacePanel">
-        <p class="placeholder-text">Files written, patches applied and command output will appear here.</p>
-      </div>
-    </aside>
-
   </div>
-
   <!-- Modal Container (§22 Phase 2) -->
   <div id="modalContainer"></div>
 

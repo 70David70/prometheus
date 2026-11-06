@@ -1,6 +1,6 @@
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 19
+Revision: 20
 Updated: 2026-11-05
 Status: Stage 5 (Electron migration) largely complete. The agent registry is keyed
 by AGENT ID. Provider code lives in providers/<name>/. The Forge UI overhaul (§22)
@@ -376,7 +376,9 @@ P2 Captured replies may lose their ``` fences (seen once: a NEED_INFO reply whos
    tail + probe) and which provider. Fence
    loss would also stop file/command blocks from being written/run.
 P2 Trusted input exists (electron/trusted-input.js, §23): clicks and Enter are
-   isTrusted:true through CDP; typing the prompt is still synthetic (isTrusted:false).
+   isTrusted:true through CDP; the prompt is typed as trusted insertText with a
+   verified synthetic fallback (§23.5). Qwen's trusted CLICK often times out and falls
+   back to a synthetic click (§23.5, open).
    If a provider rejects it, gather evidence first (§2F, §23.2). Do not add more
    stealth without evidence of an actual block.
 P2 SSE token in query string: acceptable on loopback; revisit at packaging.
@@ -999,8 +1001,9 @@ bot-detection system: 23.2 is reasoning from source, not measurement.
 - electron/trusted-input.js attaches wc.debugger ('1.3') to every AI view (main.js
   connectAgent, before the real page loads, 6 s limit, the page loads even if attach
   fails). Header rule: only Input.* and Emulation.* are used, never Runtime/Debugger/
-  Console. EXCEPTION IN THE CODE: attach() also calls Page.addScriptToEvaluateOnNewDocument
-  (the visibility script, 23.2 item 1), so the header is not fully true.
+  Console. The visibility script (Page.addScriptToEvaluateOnNewDocument) is OFF by
+  default since 2026-11-05; PROMETHEUS_VISIBILITY_HACK=1 re-enables it, and then the
+  header is not fully true (23.2 item 1).
 - Path: dom-utils trusted() -> chrome.runtime.sendMessage({action:'TRUSTED_INPUT', op,
   ...}) -> ai-preload-shim.js -> ipcRenderer.invoke('transport:input') -> main.js
   ipcMain.handle('transport:input') -> trustedInput.handle(event.sender, payload).
@@ -1008,10 +1011,10 @@ bot-detection system: 23.2 is reasoning from source, not measurement.
   Only attached views are served; ops are queued per view.
 - dom-utils realClick / pressEnter try trusted first, then fall back to SYNTHETIC
   events (isTrusted:false) without any log or flag.
-- Prompt typing (content-chat injectPrompt, dom-utils typeInto) is SYNTHETIC: native
-  value setter plus input/change events, or textContent plus InputEvent. The 'type'
-  op exists in trusted-input.js but nothing calls it. Reason given in code comments:
-  CDP Input.insertText did not update React state. UNVERIFIED (not reproduced).
+- Prompt typing (content-chat injectPrompt): first dom-utils typeTrusted (CDP
+  Input.insertText), accepted only if the text appears AND the send button becomes
+  enabled; otherwise the old SYNTHETIC typing (native value setter plus input/change
+  events, or textContent plus InputEvent) overwrites it. Details in §23.5.
 - Identity: chromeIdentity() builds UA, client hints and language from
   process.versions.chrome. Applied three ways: app.userAgentFallback, session
   .setUserAgent, and Emulation.setUserAgentOverride (CDP, lost if the debugger
@@ -1023,7 +1026,7 @@ bot-detection system: 23.2 is reasoning from source, not measurement.
 Helps: Chromium network stack (TLS/HTTP2 fingerprints are Chromium's); no webdriver or
   remote-debugging flag; no Runtime/Console domain; trusted mouse path (curved, jittered)
   and Enter; fake chrome.runtime lives in the isolated preload world.
-Hurts:
+Hurts (items 1, 2 and 3 were addressed on 2026-11-05, see 23.5):
 1. Visibility script (Object.defineProperty on document, event swallowing): creates an
    OWN property with non-native getters on document, runs in every frame (including
    CAPTCHA/login iframes), and breaks the header rule. It is probably unnecessary:
@@ -1062,3 +1065,36 @@ Hurts:
 Optional: dom-utils.js extractCodeBlock Monaco block removed (dead in the isolated
 world, and a provider class name in generic code, rule 2C). §7F says it was removed;
 that is only true once this is applied.
+
+23.5 ANTI-DETECTION WORK AFTER A BAN (2026-11-05)
+Trigger: the user verified that an account was banned (provider and ban message NOT
+recorded; ask next time). Constraints from the user: no slowdown, sending must stay
+reliable (an earlier implementation made sending unreliable). Decisions: no Electron
+C++ patching, no fingerprint-spoofing arms race, no CAPTCHA solving. A ban on a chat
+account is most likely decided server-side (volume, cadence, prompt size): UNVERIFIED.
+Applied by the user; sends worked in every run:
+- Visibility script off by default (23.1).
+- dom-utils.typeTrusted (timeout 4000 ms). content-chat tries it first. After a
+  failure or a time over 2500 ms it sets trustedTypingOff for that page session.
+  Per-provider kill switch: noTrustedTyping: true in providers/<id>/adapter.js.
+  Measured on Qwen: 870-1110 ms for about 70,000 characters (not a slowdown).
+- Every fallback to synthetic input is logged ("SYNTHETIC click", "SYNTHETIC Enter",
+  "trusted click failed: <reason>", "click target OK/MISSED").
+- main.js: wc.setWebRTCIPHandlingPolicy('default_public_interface_only') to stop STUN
+  probing LAN/IPv6 addresses. Whether the stun_port.cc error line is gone is UNVERIFIED.
+- Click safety: the click op carries a deadline (trusted-input refuses to start or to
+  press after it, never between press and release), so a late click cannot land on the
+  stop button that replaces the send button. dom-utils waitMainThreadIdle(2500) runs
+  first and the rect is re-measured; the page-side timeout is 4500 ms.
+- Proposed, applied status UNVERIFIED: adaptive mouse path in trusted-input click()
+  (after 500 ms of slow mouseMoved acks, jump to the target).
+OPEN (decided to leave as is): on Qwen the trusted click often fails ("timeout", later
+"expired during mouse move") while the target check says OK, then the synthetic click
+sends the prompt. One earlier run had a click with no effect and Enter sent it (3 s
+delay, unexplained). The hypothesis "page main thread busy after the big insert" was
+DISPROVED (no wait line logged). Input pacing/occlusion of a view behind Forge is
+UNVERIFIED; test: show the Qwen page via left-click on Main and compare.
+Not done, ideas to reduce ban risk: send the full memory only on a new session and a
+short report afterwards; an API-based provider type (Gemini AI Studio, OpenRouter free
+models, DeepSeek API: no browser, no CAPTCHA); spread load across accounts and avoid
+long unattended loops; check each site's terms.

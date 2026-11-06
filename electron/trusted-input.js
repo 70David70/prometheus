@@ -116,9 +116,12 @@ function createTrustedInput() {
         } catch(e) {}
       })();
     `;
-    await tryCmd('Page.addScriptToEvaluateOnNewDocument', { source: visibilityScript });
-    // Run on current document if already loaded
-    wc.executeJavaScript(visibilityScript).catch(() => {});
+    // OFF by default: it adds detectable own-properties on document, runs in every frame,
+    // and main.js already keeps every view visible. Re-enable with PROMETHEUS_VISIBILITY_HACK=1.
+    if (process.env.PROMETHEUS_VISIBILITY_HACK === '1') {
+      await tryCmd('Page.addScriptToEvaluateOnNewDocument', { source: visibilityScript });
+      wc.executeJavaScript(visibilityScript).catch(() => {});
+    }
     // Client hints, UA and language agree with each other and with the HTTP headers.
     await tryCmd('Emulation.setUserAgentOverride', {
       userAgent: identity.ua,
@@ -145,11 +148,21 @@ function createTrustedInput() {
     const tx = Math.max(1, Number(p.x) + (w > 8 ? rnd(-w * 0.25, w * 0.25) : 0));
     const ty = Math.max(1, Number(p.y) + (h > 8 ? rnd(-h * 0.25, h * 0.25) : 0));
     const from = lastPos.get(wc.id) || { x: tx + rnd(-300, 300), y: ty + rnd(80, 260) };
-    for (const pt of mousePath(from, { x: tx, y: ty })) {
-      await mouse(wc, 'mouseMoved', pt.x, pt.y);
+    const tMove = Date.now();
+    const path = mousePath(from, { x: tx, y: ty });
+    for (let i = 0; i < path.length; i++) {
+      await mouse(wc, 'mouseMoved', path[i].x, path[i].y);
       await sleep(rnd(6, 16));
+      // Slow event acknowledgements: jump straight to the target instead of walking the rest.
+      if (Date.now() - tMove > 500 && i < path.length - 1) {
+        console.warn('[trusted-input] mouse moves are slow (' + (Date.now() - tMove) + ' ms for ' + (i + 1) + '/' + path.length + '); skipping the rest of the path');
+        await mouse(wc, 'mouseMoved', tx, ty);
+        break;
+      }
     }
+    console.log('[trusted-input] mouse path took ' + (Date.now() - tMove) + ' ms');
    await sleep(rnd(20, 60));
+    if (p.deadline && Date.now() > p.deadline) throw new Error('expired before press');
     await mouse(wc, 'mousePressed', tx, ty, { button: 'left', buttons: 1, clickCount: 1 });
     await sleep(rnd(30, 80));
     await mouse(wc, 'mouseReleased', tx, ty, { button: 'left', buttons: 0, clickCount: 1 });
@@ -200,7 +213,10 @@ function createTrustedInput() {
         if (DEBUG) console.log('[trusted-input]', p.op, p.op === 'type' ? '(' + String(p.text || '').length + ' chars)' : '');
         if (p.op === 'click') {
           if (!Number.isFinite(Number(p.x)) || !Number.isFinite(Number(p.y))) throw new Error('bad coordinates');
+          if (p.deadline && Date.now() > p.deadline) throw new Error('expired before start');
+          const tClick = Date.now();
           await click(wc, p);
+          if (Date.now() - tClick > 1500) console.warn('[trusted-input] click took ' + (Date.now() - tClick) + ' ms (page was slow to process input)');
         } else if (p.op === 'type') {
           if (typeof p.text !== 'string' || p.text.length > 1000000) throw new Error('bad text');
           await type(wc, p.text, p.replace !== false);
