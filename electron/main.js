@@ -160,6 +160,21 @@ async function createWindow() {
   });
   forge.webContents.loadURL(FORGE_URL);
 
+  // Theme colors: Forge prints its palette to its console, the tab bar copies it.
+  const THEME_PREFIX = '__PROMETHEUS_THEME__';
+  let lastPalette = null;
+  function sendTheme() {
+    if (lastPalette && !tabbar.webContents.isDestroyed()) tabbar.webContents.send('tabs:theme', lastPalette);
+  }
+  forge.webContents.on('console-message', (...args) => {
+    const e = args[0];   // new Electron: one event object; old: (event, level, message)
+    const msg = (e && typeof e.message === 'string') ? e.message : String(args[2] || '');
+    if (!msg.startsWith(THEME_PREFIX)) return;
+    try { lastPalette = JSON.parse(msg.slice(THEME_PREFIX.length)); } catch (err) { return; }
+    sendTheme();
+  });
+  tabbar.webContents.on('did-finish-load', sendTheme);
+
   // --- Showing tabs ---
   let activeId = 'forge';
 

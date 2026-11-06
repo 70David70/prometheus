@@ -1,4 +1,13 @@
+import { avatars, particles, mascot } from '../_kit.js';
+
 export default {
+  css: 'theme.css',
+  strings: { placeholder: 'Light the fire: what are we building?', streaming: 'Forging' },
+  decorate: avatars('🧑‍🔧', '🔥'),
+  mount(ctx) {
+    particles(ctx, { count: 26, glyph: '•', min: 5, max: 11, dur: [6, 12], cls: 'rise' });
+    return mascot(ctx, { faces: { idle: '🕯️', busy: '🔥', done: '🌟', oops: '💥' }, says: { busy: 'Stoking the forge…', done: 'Forged!', oops: 'It cracked' } });
+  },
   id: 'ember', label: 'Ember', scheme: 'dark',
   vars: {
     '--bg-primary': '#161210', '--bg-secondary': '#1c1714', '--bg-card': '#231d19', '--bg-input': '#1a1512',

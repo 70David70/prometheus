@@ -1,4 +1,13 @@
+import { avatars, particles, mascot } from '../_kit.js';
+
 export default {
+  css: 'theme.css',
+  strings: { placeholder: 'Ask Prometheus to build something…', streaming: 'Thinking' },
+  decorate: avatars('🧑‍💻', '✦'),
+  mount(ctx) {
+    particles(ctx, { count: 36, glyph: '·', min: 14, max: 26, dur: [3, 7], cls: 'twinkle' });
+    return mascot(ctx, { faces: { idle: '🌙', busy: '🛰️', done: '⭐', oops: '☄️' }, says: { busy: 'Computing…', done: 'Done!', oops: 'Hit a snag' } });
+  },
   id: 'midnight', label: 'Midnight (default)', scheme: 'dark',
   vars: {
     '--bg-primary': '#121315', '--bg-secondary': '#17181b', '--bg-card': '#1c1d21', '--bg-input': '#141517',

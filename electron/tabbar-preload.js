@@ -40,6 +40,20 @@ function ensureTabbarStyles() {
     }
 
     #view-switch { margin-left: auto; }
+
+    /* theme colors (set by the 'tabs:theme' message below; the old colors are the fallbacks) */
+    #tabs .tab { color: var(--tb-muted, #a3acbf); }
+    #tabs .tab:hover { background: var(--tb-card, #171b24); color: var(--tb-text, #e8ebf2); }
+    #tabs .tab.selected { color: var(--tb-text, #e8ebf2); border-bottom-color: var(--tb-accent, #6b93ff); }
+    .tab-dot { background: var(--tb-muted2, #7c869b); }
+    .tab-dot.ready { background: var(--tb-green, #3fcf8e); }
+    .tab-dot.busy { background: var(--tb-yellow, #f5c451); }
+    .tab-dot.needs_input { background: var(--tb-orange, #f59e42); }
+    .tab-dot.unavailable { background: var(--tb-red, #f0616d); }
+    @keyframes prometheus-alert-flash {
+      0%, 100% { border-bottom-color: var(--tb-red, #f0616d); }
+      50% { border-bottom-color: var(--tb-text, #e8ebf2); }
+    }
   `;
 
   const style = document.createElement('style');
@@ -53,6 +67,22 @@ if (document.readyState === 'loading') {
 } else {
   ensureTabbarStyles();
 }
+
+ipcRenderer.on('tabs:theme', (_event, p) => {
+  const root = document.documentElement;
+  if (!root || !p) return;
+  const map = {
+    '--tb-bg': '--bg-secondary', '--tb-border': '--border-color', '--tb-line': '--border-light', '--tb-card': '--bg-card',
+    '--tb-hover': '--bg-hover', '--tb-text': '--text-primary', '--tb-muted': '--text-secondary', '--tb-muted2': '--text-muted',
+    '--tb-accent': '--accent-blue-light', '--tb-accent-solid': '--accent-blue', '--tb-green': '--accent-green',
+    '--tb-yellow': '--accent-yellow', '--tb-orange': '--accent-orange', '--tb-red': '--accent-red',
+    '--tb-font': '--font-ui', '--tb-radius': '--radius-md'
+  };
+  for (const [name, key] of Object.entries(map)) if (p[key]) root.style.setProperty(name, p[key]);
+  let st = document.getElementById('theme-tabbar-css');
+  if (!st) { st = document.createElement('style'); st.id = 'theme-tabbar-css'; document.head.appendChild(st); }
+  st.textContent = String(p.css || '');
+});
 
 ipcRenderer.on('tabs:state', (_event, state) => {
   const bar = document.getElementById('bar');

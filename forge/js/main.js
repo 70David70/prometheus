@@ -1403,6 +1403,7 @@ function renderTargetTabs(tabs, selected) {
         opt.textContent = "(no AI chat tab found)";
         sel.appendChild(opt);
         sel.disabled = true;
+        renderProviderPicker();   // the provider list must show even when no agent is connected yet
         return;
     }
 
@@ -3791,5 +3792,7 @@ setTimeout(() => {
 }, 1500);
 
 setInterval(pingTransport, 15000);
+// If the first ping was missed, retry quickly until the provider list is known.
+[300, 1200, 3000, 6000].forEach((ms) => setTimeout(() => { if (!availableProviders.length) pingTransport(); }, ms));
 init();
 window.loopState = loopState;

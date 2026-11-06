@@ -1,4 +1,13 @@
+import { avatars, particles, mascot } from '../_kit.js';
+
 export default {
+  css: 'theme.css',
+  strings: { placeholder: 'What shall we make today?', streaming: 'Working' },
+  decorate: avatars('🙂', '🌤️'),
+  mount(ctx) {
+    particles(ctx, { count: 6, glyph: '☁', min: 30, max: 52, dur: [50, 90], cls: 'drift' });
+    return mascot(ctx, { faces: { idle: '😎', busy: '🤓', done: '🥳', oops: '😵' }, says: { busy: 'On it…', done: 'Finished!', oops: 'Oops' } });
+  },
   id: 'light', label: 'Daylight', scheme: 'light',
   vars: {
     '--bg-primary': '#ffffff', '--bg-secondary': '#f6f6f7', '--bg-card': '#ffffff', '--bg-input': '#ffffff',

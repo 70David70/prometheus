@@ -1,0 +1,8 @@
+.th-particle.rise { color: #ffa45c; text-shadow: 0 0 8px #e8833a; }
+.chat-bubble.assistant { border-left: 3px solid #5a4637; padding-left: 14px; }
+.chat-bubble.assistant.streaming { border-left-color: #ffa45c; animation: emFlicker 1.1s ease-in-out infinite; }
+@keyframes emFlicker { 0%, 100% { box-shadow: -6px 0 24px -8px rgba(232, 131, 58, .55); } 50% { box-shadow: -10px 0 34px -6px rgba(255, 164, 92, .85); } }
+.chat-bubble.user { background: linear-gradient(135deg, #c2531b, #e8833a); color: #fff; }
+.th-face { background: #231d19; border-color: #5a4637; }
+html[data-generating="1"] .th-face { animation-duration: .35s; }
+.th-say { background: #e8833a; }
