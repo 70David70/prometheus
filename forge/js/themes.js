@@ -80,4 +80,30 @@ registerTheme({
   messageStyle: 'plain', inputStyle: 'glow'
 });
 
+registerTheme({
+  id: 'ember', label: 'Ember', scheme: 'dark',
+  vars: {
+    '--bg-primary': '#161210', '--bg-secondary': '#1c1714', '--bg-card': '#231d19', '--bg-input': '#1a1512',
+    '--bg-hover': '#32271f', '--border-color': '#302620', '--border-light': '#3d3028', '--border-accent': '#5a4637',
+    '--text-primary': '#f3e9e0', '--text-secondary': '#bba998', '--text-muted': '#8d7b6b', '--text-label': '#e0d0c2',
+    '--accent-blue': '#e8833a', '--accent-blue-light': '#ffa45c', '--accent-green': '#8fd694', '--accent-red': '#f0616d',
+    '--accent-yellow': '#f5c451', '--bg-code': '#110d0b',
+    '--msg-user-bg': '#3a2b20', '--msg-user-radius': '16px'
+  },
+  messageStyle: 'plain', inputStyle: 'glow'
+});
+
+registerTheme({
+  id: 'nord', label: 'Nord', scheme: 'dark',
+  vars: {
+    '--bg-primary': '#2e3440', '--bg-secondary': '#2b303b', '--bg-card': '#3b4252', '--bg-input': '#2e3440',
+    '--bg-hover': '#434c5e', '--border-color': '#3b4252', '--border-light': '#4c566a', '--border-accent': '#616e88',
+    '--text-primary': '#eceff4', '--text-secondary': '#d8dee9', '--text-muted': '#9aa5b8', '--text-label': '#e5e9f0',
+    '--accent-blue': '#5e81ac', '--accent-blue-light': '#88c0d0', '--accent-green': '#a3be8c', '--accent-red': '#bf616a',
+    '--accent-yellow': '#ebcb8b', '--bg-code': '#272c36',
+    '--msg-user-bg': '#434c5e', '--msg-user-radius': '14px'
+  },
+  messageStyle: 'plain', inputStyle: 'soft'
+});
+
 applyTheme(currentThemeId());   // runs on import, before the first paint of Forge's content
