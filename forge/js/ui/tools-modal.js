@@ -17,6 +17,7 @@ function groupOf(t) {
 }
 // Heuristic from the tool name only: used for a label, never for safety decisions.
 function isReadOnly(t) {
+  if (typeof t.readOnly === 'boolean') return t.readOnly;   // real signal from the server's annotations
   const n = String(t.name || '').replace(/^.*(__|::|:|\.)/, '');
   return /^(read|list|get|search|find|tree|directory|stat|info|view|show|check|describe|query)/i.test(n);
 }
