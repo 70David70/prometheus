@@ -1,11 +1,12 @@
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 20
-Updated: 2026-11-05
+Revision: 22
+Updated: 2026-11-06 (rev 22: tool metadata from the registry, loader fix)
 Status: Stage 5 (Electron migration) largely complete. The agent registry is keyed
 by AGENT ID. Provider code lives in providers/<name>/. The Forge UI overhaul (§22)
-is DONE: new three-column layout, start screen, tabbed workspace, action cards in
-the chat. Remaining Stage 5 work: 5.8 (packaging), 5.9 (30-minute regression run).
+was redone in rev 21: Codex-style layout, bottom drawer instead of a right sidebar,
+theme folders, composer features, grouped settings/tools (§22). forge/js is split into
+core/ agent/ ui/. Remaining Stage 5 work: 5.8 (packaging), 5.9 (30-minute regression run).
 Next feature work: roadmap step 5 (several agents on one site, §18.3).
 Trusted input (CDP), browser identity and detection posture: §23 (added rev 19).
 LICENSE: dual PolyForm (Noncommercial OR Small Business), see §2H.
@@ -146,6 +147,12 @@ many views, and a single codebase. Details in §17.
 2026-11-05: review of trusted-input.js, main.js, content-chat.js, dom-utils.js,
             ai-preload-shim.js. 10 fixes proposed, applied status UNVERIFIED (§23.4).
             Detection posture assessed from source (§23.2). Handoff brought up to date.
+2026-11-05/06: trusted typing, click deadline, WebRTC policy (§23.5). Forge redesign
+            (§22): codex.css / panels.css, bottom drawer, event rows in the chat, slash
+            commands, command palette, chat search, context meter, settings and tools
+            modals rebuilt, theme folders (forge/themes), forge/js regrouped by
+            scripts/reorg-forge.js. Provider picker race fixed. Tool grouping by plugin,
+            mcp-filesystem rewritten (allowedDirs, non-text results, close on exit).
 
 ===============================================================================
 4. CURRENT REPOSITORY AND MODULE OWNERSHIP
@@ -153,33 +160,38 @@ many views, and a single codebase. Details in §17.
 
 qwen-manual-Harness/
 ├── package.json               # root scripts (electron:dev, test:transport, start, dev)
+├── scripts/                   # reorg-forge.js (one-off, already applied), check-forge-imports.js
+├── .github/FUNDING.yml
 ├── bridge-server/             # Fastify backend, 127.0.0.1:4321, runs INSIDE Electron main
 │   ├── bridge.js              # auth hook, /run, /read, /tree, /find, SSE, plugin host, static Forge
 │   ├── plugin-loader.js       # scans plugins/, validates manifests, resolves dependencies
 │   └── plugin-registry.js     # capability / tool registry
 ├── electron/                  # desktop shell
 │   ├── main.js                # window, tab bar, Forge view, one view per agent, auto-dock,
-│   │                          # session probe, attention (alert) logic
+│   │                          # session probe, attention logic, theme forwarding to the tab bar
 │   ├── preload.js             # Forge-side shim: FROM_COCKPIT/TO_COCKPIT <-> IPC
 │   ├── transport.js           # AGENT REGISTRY: send/capture, dock state, session probe (tested)
 │   ├── providers.js           # auto-loads providers/*/metadata.js (sorted, validated)
 │   ├── ai-preload-shim.js     # fake chrome.runtime for AI pages (routes TRUSTED_INPUT, §23)
-│   ├── trusted-input.js       # CDP trusted click/key + Chrome identity, per AI view (§23)
+│   ├── trusted-input.js       # CDP trusted click/key/type + Chrome identity (§23)
 │   ├── build-ai-preload.js    # builds ai-preload.generated.js (gitignored, rebuilt every start)
-│   ├── tabbar.html / tabbar-preload.js   # the 40px strip above Forge (§22.6)
+│   ├── tabbar.html / tabbar-preload.js   # the 40px strip above Forge; themed (§22.9)
 │   └── ai-page/               # generic code injected into every AI view
-│       ├── dom-utils.js       # visibility, Markdown conversion (incl. tables), code blocks, composer
-│       ├── content-chat.js    # response-capture state machine, SESSION_PROBE, human-check detection
-│       └── dock-manager.js    # generic project-sidebar sync driven by adapter.dock
+│       ├── dom-utils.js, content-chat.js, dock-manager.js
 ├── providers/                 # ALL provider-specific knowledge
-│   ├── qwen/      metadata.js, adapter.js, dom-hooks.js
-│   ├── deepseek/  metadata.js, adapter.js, dom-hooks.js
+│   ├── qwen/, deepseek/       # metadata.js, adapter.js, dom-hooks.js
 │   └── chatgpt/, claude/      # EMPTY folders; rmdir them or fill with metadata.js
 ├── forge/                     # web UI served by the bridge
-│   ├── index.html, css/style.css, tests.html
-│   └── js/ main.js (UI + glue, large), store.js, state.js, prompts.js, parser.js,
-│         bridge.js, filesystem.js, loop.js, transport.js (seam), prometheus-md.js,
-│         dom.js, panels.js / tabs.js / components.js (registries, NOT wired, §22.8)
+│   ├── index.html, tests.html
+│   ├── css/                   # style.css (base) < codex.css (layout, theme kit) < panels.css (settings, tools, drawer)
+│   ├── themes/                # one FOLDER per theme (§22.8): index.js (engine), _kit.js, _template/,
+│   │                          #   midnight/ light/ terminal/ aurora/ ember/ nord/ sakura/
+│   └── js/
+│       ├── main.js            # entry point and glue (still large)
+│       ├── core/              # state, store, prompts, parser, prometheus-md, filesystem
+│       ├── agent/             # loop, transport (seam), bridge
+│       └── ui/                # dom, palette, composer, chat-search, context-meter, prefs,
+│                              #   settings, tools-modal, drawer, registries/ (panels, tabs, components: NOT wired)
 ├── plugins/                   # example-tool, git-auto-commit, mcp-filesystem
 ├── tests/                     # bridge.test.js, transport.test.js, transport.golden.json
 └── docs/                      # HANDOFF.md (this file), STRUCTURE.md (stale, see §17.5)
@@ -358,6 +370,23 @@ getPluginSettings/setPluginSettings, toast, getState, getSettings (token redacte
 UI plugin source is served at /plugin/<id>/<entry>.js (token required; node_modules
 paths refused). The Tools & plugins modal (§22.2) lists loaded tools and plugins.
 
+Tool metadata: plugin-registry.js getToolDefinitions() returns name, description, parameters
+plus `plugin` (the manifest NAME, used to group tools in Forge), `pluginId`, and `readOnly`
+when the tool's annotations carry readOnlyHint (mcp-filesystem passes tool.annotations
+through). Tools modal grouping order: `plugin` field, then a "[Name]" tag at the start of the
+description (legacy fallback, no longer needed), then a "prefix__name" tool name, else
+"Other tools". readOnly falls back to a name-based GUESS when the server gives no hint.
+Tool names are global: a second plugin registering an existing name is ignored with a warning
+(registerTool). plugin-loader.js: a plugin with a missing dependency is skipped, and so are
+its dependents (fixed rev 21: it used to be revivable by a later existing dependency).
+UNVERIFIED: that /api/tools returns getToolDefinitions() unchanged.
+mcp-filesystem config: plugin.json "config.allowedDirs": [absolute folders] (old single
+"allowedDir" still works). The folders must exist (case-sensitive) and cover every project
+root the AI should reach, or its tool calls fail with "Access denied". If none exists the
+plugin does not start (it logs why). Non-text MCP content is reported as "[type content not
+shown]". The MCP child is closed on process exit (best effort, UNVERIFIED after a hard kill).
+UNVERIFIED: `npx -y` fetches an unpinned server on every start (needs internet).
+
 Plugin dependencies: install INSIDE the plugin directory.
 MCP pattern: spawn the server with StdioClientTransport, listTools(), register a
 forwarding handler per tool. See plugins/mcp-filesystem/server.js.
@@ -399,7 +428,15 @@ P3 Human-check (CAPTCHA) detection in content-chat.js is a best guess: it only s
    removes the chat box still reaches the flash through the "unavailable" state.
    If a real one does not flash, run
    [...document.querySelectorAll('iframe')].map(f => f.src) in that page.
-P3 MCP child process may be orphaned if the app is killed hard.
+P2 The tab bar theme travels through a console line: forge/themes/index.js prints
+   "__PROMETHEUS_THEME__{json}" and electron/main.js listens to Forge's 'console-message'
+   (handles both the new object form and the old argument form). UNVERIFIED end to end.
+   If the tab bar never recolors, check that line in Forge's console first.
+P3 Dropping files on the chat (ui/composer.js) is UNVERIFIED in Electron.
+P3 forge/js/main.js still holds dead code: setupWorkspaceTabs, openSettingsModalLegacy,
+   openToolsModalLegacy. Delete after the new UI is confirmed.
+P3 MCP child process may still be orphaned on a hard kill (a best-effort close on normal
+   exit was added, §9.5).
 P3 DeepSeek class-hash fragility: bd74640a (send), _52c986b (stop), db183363 (action
    row). First place to look if the DeepSeek adapter breaks.
 P3 NEW-SESSION detection only runs after connect/dock. A manual "New chat" in the
@@ -421,6 +458,11 @@ Legacy "qwen"/"cockpit" names are load-bearing for existing user data:
   origin).
 - IndexedDB: "cockpit-fs" (folder handles, keys "projectDir:<workspace>"), idb-keyval
   default store with keys "prometheus-idb-<project>-<field>" (and the chat history).
+- New in rev 21: localStorage prometheus-theme, prometheus-prefs, prometheus-prompt-history,
+  prometheus-draft:<project>, prometheus-drawer-h. Chat history entries may now have
+  role "event" (kind file/patch/command/tool) besides user/assistant. Console prefix
+  __PROMETHEUS_THEME__ and IPC channel tabs:theme (§22.9). prometheus-ui-layout now only
+  stores the left sidebar width.
 - Bridge token file: ~/.config/qwen-cockpit/bridge-token. Env: QWEN_BRIDGE_PORT.
 - Old systemd unit: qwen-bridge (must stay disabled).
 - Message contract: FROM_COCKPIT / TO_COCKPIT, action names (PING, SEND_PROMPT,
@@ -443,8 +485,12 @@ A. Run (Electron starts the bridge in-process; port 4321 must be free)
    project folder (re-link after every launch, §7J). Pick a project, then use the
    provider button in the chat input to connect a site; Qwen auto-docks to Forge's
    current workspace.
-   Forge-only changes (index.html, style.css, forge/js/*): Ctrl+R in Forge is
-   enough. Changes under electron/ or providers/: restart the app.
+   Forge-only changes (index.html, forge/css/*, forge/js/*, forge/themes/*): Ctrl+R in
+   Forge is enough. Changes under electron/, providers/ or plugins/: restart the app.
+   After moving or renaming files under forge/: node scripts/check-forge-imports.js
+   (checks that every relative import resolves AND that every imported name is exported,
+   plus the src/href files in the HTML). Note forge/tests.html imports js/core/parser.js
+   and js/core/prometheus-md.js; re-run it (18 expected) once after the reorg, UNVERIFIED.
 
 B. Tests
    - node tests/bridge.test.js   NEEDS THE APP RUNNING (bridge exists only inside
@@ -536,7 +582,7 @@ used by the user. The foundation was reviewed and hardened in 2026-11 (§21).
 Likely next work, in order: (1) confirm the 2026-11-05 fixes (§23.4) and the lost-fence
 bug (§10, waiting for a FENCE-LOSS console line), (2) 5.8 packaging and 5.9 regression
 run (§17.5; identity is Linux-only, §23.3), (3) roadmap
-step 5, several agents on one site (§18.3), (4) UI follow-ups (§22.9).
+step 5, several agents on one site (§18.3), (4) UI follow-ups (§22.12).
 
 Do not go in circles. Gather evidence, reason carefully, change one mechanism, prove
 the result. Do not skip steps in the roadmap. Do not rewrite working parts.
@@ -615,7 +661,8 @@ f. Housekeeping: rmdir providers/chatgpt providers/claude; replace the your-user
    placeholders in the README and check the plugin-guide anchor; add a NEW_CHAT
    scenario to tests/transport.test.js; add a Qwen startNewChat hook; review
    docs/STRUCTURE.md (not reviewed since the provider split; likely stale); remove
-   the leftovers listed in §22.9.
+   the leftovers listed in §22.12 and §10; make plugins/mcp-filesystem allowedDirs match
+   the real project folders (§9.5); pin the MCP filesystem server version.
 
 ===============================================================================
 18. TARGET ARCHITECTURE: AGENTS
@@ -810,185 +857,148 @@ Intentionally NOT done (need evidence first): NOISE_CLASS token matching and the
 Monaco real fix (§10); NEW_CHAT scenario in the transport test (§17.5).
 
 ===============================================================================
-22. FORGE UI (CURRENT STATE, 2026-11-04)
+22. FORGE UI (CURRENT STATE, 2026-11-06)
 ===============================================================================
 
-Comments in the code that say "§22 Phase N" or "Step N" are historical labels from
-the build-up; the sections below describe what exists.
+Rebuilt in rev 21. Comments in the code that say "§22 Phase N" are historical labels.
+Applied by the user and seen running unless marked UNVERIFIED.
 
-22.1 LAYOUT
-Three columns inside #appContainer: left sidebar (Explorer) | main column | right
-sidebar (Workspace). Two 5 px resize handles (#resizerLeft, #resizerRight): drag to
-resize, double-click to reset; widths are clamped (left 200-560, right 280-720) and
-saved in localStorage "prometheus-ui-layout". Widths are the CSS variables
---sidebar-width and --right-sidebar-width. The top bar (#topBar) holds the two
-sidebar toggles (inline SVG icons) and the project title button (#agentTabsContainer
-hosts it; clicking it closes the project and returns to the start screen).
+22.1 FILES
+forge/index.html, css/style.css (base), css/codex.css (layout, composer, theme kit),
+css/panels.css (settings, tools, drawer). Load order matters: later wins. Colors are CSS
+variables; new styling uses variables. js/: main.js, core/, agent/, ui/ (§4). Themes: §22.8.
 
-START SCREEN (welcome mode): the app always opens on it with both sidebars closed:
-flame logo, "Prometheus", buttons New project and Settings, and a list of projects
-(last used first). Choosing a project (here, in the sidebar, or by creating one)
-leaves welcome mode, opens the left sidebar and refreshes the file tree. Welcome mode
-is SCREEN ONLY: the last-used project is still loaded underneath (docking, memory
-load, store). Not changed because state.js was not reviewed for a "no current
-project" state.
+22.2 LAYOUT
+#appContainer: left sidebar (projects + files) | main column. There is NO right sidebar:
+#rightSidebar is now the BOTTOM DRAWER inside #mainContent (§22.5). Top bar (#topBar):
+left toggle, project title button (#agentTabsContainer; click = back to the start screen),
+context chip (§22.4), drawer toggle. Shortcuts: Ctrl+B left sidebar, Ctrl+J drawer,
+Ctrl+K command palette, Ctrl+F chat search, Ctrl+L focus the message box, Ctrl+/ list.
+START SCREEN (welcome mode) unchanged in behavior: screen only, the last project is still
+loaded underneath (state.js not reviewed for a "no project" state).
 
-22.2 HIDDEN LEGACY UI (STILL LOAD-BEARING)
-#legacy-ui is display:none but remains the source of many bindings. The visible UI
-presses its buttons or mirrors its inputs. Do not delete or rename these ids without
-moving the logic first:
-- Inputs/fields bound to the store: project, decisions, gotchas, manifest, philosophy,
-  task, constraints, currentCode, errorLog, sessionLog, aiResponse, template,
-  projectPath; plus bridgeUrl, bridgeToken, promptOut, reportOutput, stepStatus
-  radios, projectSelect, targetTabSelect, dockStatus, sessionStatus, transportStatus,
-  treeStatus, dirStatus, bridgeStatus, pluginList, pluginCount, pluginConsole,
-  loopStatus, liveTerminal/terminalOutput/terminalCommand.
-- Buttons the new UI clicks or whose handlers it reuses: parseBtn, loopToggleBtn,
-  loopStopBtn, testBridgeBtn, findPathBtn, loadTreeBtn, selectDirBtn, buildBtn,
-  sendToChatBtn, dockBtn, cancelCaptureBtn, loadMdBtn, saveMdBtn, exportBtn,
-  importFile, clearBtn, starterBtn, saveNow, reloadContextBtn, buildReportBtn,
-  addProjectBtn, deleteProjectBtn, and the loop option checkboxes/inputs
-  (loopAutoParse, loopAutoExecute, loopRequireApproval, loopAutoReport,
-  loopMaxRetries).
-- The #template <select> is MOVED into the chat input bar (#templateSelectHost).
-- #checklist (parsed-reply sections) is MOVED into the right sidebar's Reply pane.
-Settings modal (openSettingsModal): bridge URL, token, Test bridge, project path,
-Find by name, Load project tree, Link folder for writing files. Its fields mirror the
-legacy inputs and dispatch input/change events so the existing listeners save.
-Tools & plugins modal (openToolsModal): reads the cards loadPlugins() rendered into
-#pluginList, a Run button presses the matching hidden button, plus the plugin log.
-Features that currently have NO visible entry point (legacy UI only): Export/Import/
-Clear all, Load starter, PROMETHEUS.md Load/Save buttons, "Reload Context", Cancel
-capture, Dock & Sync, manual Report Results form, per-block Copy/Download buttons are
-visible in the Reply pane only. Add entry points when the user asks.
+22.3 HIDDEN LEGACY UI (STILL LOAD-BEARING)
+#legacy-ui is display:none but remains the source of many bindings. Do not delete or
+rename these ids without moving the logic first:
+- Store-bound fields: project, decisions, gotchas, manifest, philosophy, task, constraints,
+  currentCode, errorLog, sessionLog, aiResponse, template, projectPath; plus bridgeUrl,
+  bridgeToken, promptOut, reportOutput, stepStatus radios, projectSelect, targetTabSelect,
+  dockStatus, sessionStatus, transportStatus, treeStatus, dirStatus, bridgeStatus,
+  pluginList, pluginCount, pluginConsole, loopStatus, liveTerminal/terminalOutput/terminalCommand.
+- Buttons the new UI clicks: parseBtn, loopToggleBtn, loopStopBtn, testBridgeBtn,
+  findPathBtn, loadTreeBtn, selectDirBtn, buildBtn, sendToChatBtn, dockBtn, cancelCaptureBtn,
+  loadMdBtn, saveMdBtn, exportBtn, importFile, clearBtn, starterBtn, saveNow, reloadContextBtn,
+  buildReportBtn, addProjectBtn, deleteProjectBtn, loop checkboxes (loopAutoParse,
+  loopAutoExecute, loopRequireApproval, loopAutoReport, loopMaxRetries).
+- #template <select> is MOVED into #templateSelectHost; #checklist and #workspaceFeed and
+  #workspaceTerminal are MOVED into the drawer by ui/drawer.js (which first empties
+  #rightSidebar, so those nodes must be fetched before; keep that order).
+- #providerStatusText and #chatActionHost must stay in the DOM.
 
-22.3 CHAT AREA
-- User messages: bubble with the typed text; "View full generated prompt" expander
-  shows the whole prompt. Automatic reports show a label ("Action report sent to the
-  AI", "Saving project memory…").
-- AI replies are SHORT by default (summarizeReply / fillAssistantBubble in main.js):
-  status line ("NEED_INFO · 2 files · 1 command"), the SUMMARY text (or the first 500
-  characters of plain text if the reply has none) and a "Show full reply" details
-  toggle. While streaming: only "Receiving reply… N characters" and the summary once
-  it appears. All markdown goes through DOMPurify. An expanded full reply collapses
-  when the chat re-renders (known limit).
-- Chat history persists per project in IndexedDB.
-- Input bar: provider pill [status dot][name] (click = choose/connect a provider,
-  right-click = close the current AI page via CLOSE_AGENT), template picker, Build
-  prompt, Paste reply, Send. Enter sends, Shift+Enter newline. The "Agent ready" text
-  under the input is hidden by CSS (#providerStatusText must stay in the DOM because
-  renderProviderStatus() writes to it); the dot color and its tooltip carry the state.
-- Typing a new task resets the template to agent_start if it was agent_report or
-  compact (the loop leaves it on agent_report after a report).
-- Action cards appear in #chatActionHost above the input (class .action-card):
-  1. Approval gate (loop.js showApprovalGate): lists every file/patch/tool/command
-     that will run; "Approve & run" or "Pause loop". Built with textContent only.
-  2. Questions card (main.js showQuestionsCard): Q1/A1 pairs for NEED_INFO replies;
-     "Send answers" goes through buildAndSendReport. Shown with the loop on or off.
-     It cuts the text at the first JSON-looking line as a safety net.
-  3. Paste-reply card (showPasteReplyCard): opens by itself when a capture is failed
-     or partial, and from the "Paste reply" button. "Use this reply" replaces the
-     half-captured chat message (or adds one), stores it as aiResponse, then clicks
-     the hidden Parse button so the loop continues from it.
-  Stale approval and question cards are removed when a new reply is processed.
-- Loop banner (#loopBanner, above the input): visible while the loop is armed; shows
-  the live loop status text and a Stop button. The right sidebar's Auto-loop button
-  turns green "Auto-loop: ON" (kept in sync with a MutationObserver on the hidden loop
-  controls, because the loop can stop itself).
+22.4 CHAT
+- One scroller #chatScroll holds #chatMessagesPanel (messages) and #chatActionHost (approval,
+  questions and paste-reply cards), so cards that need the user appear IN the conversation.
+  Sticks to the bottom unless scrolled up; a "jump to latest" button appears.
+- Messages: user bubble (with Edit = put the text back in the box), AI reply (short view:
+  status line, SUMMARY, "Show full reply"; expanded state survives a redraw via openReplies;
+  hover actions Copy, Parse, and Retry on the last reply), streaming bubble. EVENT ROWS:
+  files written, patches applied, commands run and tool results are recorded as
+  role:"event" entries in the chat history (click a row for output; textContent only).
+  Existing history has none. Ctrl+F searches the chat (ui/chat-search.js). Palette,
+  "Export chat as Markdown", "Clear this chat", "Retry the last prompt" exist.
+- Composer: [provider pill] [template] [Auto-loop chip] [Build prompt] [Paste reply] and a
+  round Send button. While a request is pending (pendingRequestId) Send becomes a red STOP
+  button plus an elapsed timer. Stop = loop stop + CANCEL_CAPTURE; content-chat then also
+  presses the AI page's own stop control (D.realClick on S.stopControl). A cancelled capture
+  (captureReason "Cancelled by user.") is swallowed in main.js so no Paste-reply card opens.
+  Slash commands (/build /paste /loop /stop /retry /clear /export /context /theme /template
+  /help), prompt history (Up/Down on an empty box, last 50), per-project drafts, drop text
+  files on the chat to add them to the next prompt only (they go into the REQUESTED FILES
+  block of currentCode, cleared after sending; a later read_files rewrites that block).
+  All in ui/composer.js (drop UNVERIFIED in Electron).
+- Context chip (ui/context-meter.js): estimated tokens (chars/4) of the memory fields;
+  click for a per-field breakdown with "Keep last 8k" (session log) and "Clear" (current code).
+- Toasts are stacked (dom.js, #toastStack); the old #toast element is hidden.
+- Desktop notification/sound when Forge is not focused and the AI finished, or an action card
+  appears (ui/prefs.js notify()). Prefs: text size, chat width, notify, sound.
+- Loop banner (#loopBanner) above the composer while the loop is armed.
 
-22.4 RIGHT SIDEBAR (WORKSPACE)
-- Top: response action buttons (2x2): Parse reply, Write files, Apply patches,
-  Auto-loop. (Build prompt lives in the chat input.)
-- Two tabs, Reply and Activity (setupWorkspaceTabs). Reply = #checklist (parsed
-  sections, run/write/apply buttons). Activity = feed of files written, patches
-  applied and commands run (CockpitAPI events fileWritten / patchApplied /
-  commandExecuted; runCommand now emits commandExecuted). A dot on a tab marks news
-  while another tab is open. A parse switches to Reply; if the reply has files,
-  patches or commands, the sidebar opens itself.
-- The terminal is NOT a tab: it is docked at the bottom of the sidebar on every tab
-  (#workspaceTerminal, height --terminal-height, 220px) with Clear and Maximize.
-  Maximize makes it a fixed overlay of 70vw x 70vh; Esc restores. A starting command
-  opens the sidebar. bridge.js drives it through window.showWorkspaceTerminal /
-  appendWorkspaceTerminal (defined in main.js initWorkspacePanel).
+22.5 DRAWER (ui/drawer.js)
+Bottom panel, closed by default, Ctrl+J. Drag the top edge to resize (height saved in
+prometheus-drawer-h), double-click or the maximize button for 72vh, Esc restores. Tabs:
+Reply (#checklist, collapsible sections, summary chips, long sections start folded),
+Activity (#workspaceFeed, filters All/Files/Patches/Commands, Clear, "Run again" on commands),
+Terminal (#workspaceTerminal with Running/Exit N status, Copy, Clear). Header buttons Parse,
+Write files (disabled until the reply has files, shows a count), Apply patches (same), Report
+results. A parse switches to Reply and opens the drawer when there are actions; a command
+switches to Terminal.
 
-22.5 LEFT SIDEBAR (EXPLORER)
-Project list on top (click a row to open it; "⋯" menu: Rename, Delete with confirm;
-"+ New project"; footer buttons Settings and Tools & plugins). Below it, the file tree
-of the project folder: GET /tree?cwd=<projectPath>&depth=3 rendered as plain text
-lines (textContent). It refreshes after files are written, patches applied, commands
-run, project switch, bridge auth, project-path change, and the ↻ button. It needs the
-bridge token and "Path for commands" (projectPath) to be set; otherwise it shows a
-message with a button to open Settings. The linked writing folder is not enough (the
-browser does not expose its full path). The tree is NOT clickable.
+22.6 LEFT SIDEBAR
+Project list, files tree (plain text, from GET /tree, NOT clickable), footer: Command palette,
+Settings, Tools & plugins. Width resizable (prometheus-ui-layout). It sits ABOVE the theme layer
+(z-index) so mascots/particles never cover it.
 
-22.6 ELECTRON TAB BAR (electron/tabbar.html, tabbar-preload.js, main.js)
-- One permanent "Main" tab (no per-agent tabs yet, §18.3 step 5) with a status dot
-  (ready/busy/needs_input/unavailable). Left-click Main toggles between Forge and the
-  selected agent's real AI page; right-click Main returns to Forge. There is no
-  separate "View AI page" button.
-- switchToProvider() allows ONE connected provider at a time (it closes the others).
-  Connecting is done from the provider pill in the chat input; the tab bar's own
-  connect controls are hidden.
-- ATTENTION FLASH: the underline under Main flashes red/white (1 s, hard steps) when
-  the selected agent's state is needs_input (immediately: comparison screen, human
-  check) or unavailable (only after ATTENTION_DELAY_MS = 4000 so page loads do not
-  flicker). The tooltip gives the reason. transport.js now calls onTargetChanged
-  whenever the session state or reason changes, which redraws the tab bar. content-
-  chat.js humanCheckReason() reports needs_input for large visible CAPTCHA frames
-  (§10 P3). The old green/red status line at the top of Forge (document.body
-  borderTop in bridge.js) was removed.
-- Tab bar page has overflow hidden and a fixed 40px height (no scrollbar).
+22.7 MODALS
+Settings (ui/settings.js, actions built in main.js settingsActions()): sections Appearance
+(theme cards, text size, chat width, notifications), Connection (status pill, address, token,
+Test), Project folder (linked/not linked pill, path, Find, Load tree, Link folder), Auto-loop
+(toggles mirrored to the hidden checkboxes), Memory & data (load/save PROMETHEUS.md, reload
+context, sync project, starter, export/import, Clear all in a danger zone). Every action shows a
+spinner then a green check or red cross with the reason and time. Fields mirror the legacy inputs.
+Tools & plugins (ui/tools-modal.js): grouped by plugin (§9.5), collapsed, search, read-only /
+may-change tags (a GUESS from the tool name, a label only), Run opens a typed form (enum,
+boolean, number, JSON for arrays/objects; cwd filled from the project path), result card with
+success/failure, timing, Copy, Add to chat (becomes an event row), recent runs.
 
-22.7 STYLING
-style.css = the original rules (many still hardcoded colors, "legacy" selectors)
-followed by appended override blocks (design pass, tabbed sidebar, resizers, terminal
-dock, shortened replies...). Later rules win. Palette and sizes are CSS variables on
-:root (--bg-*, --border-*, --text-*, --accent-*, --radius-*, --sidebar-width,
---right-sidebar-width, --chat-max-width, --terminal-height, --topbar-height). Button
-classes: default neutral, .btn-primary (blue), .btn-ghost (borderless), .btn-block,
-.icon-btn. Requirement kept: new styling uses variables, no new hardcoded colors.
+22.8 THEMES (forge/themes)
+A theme is a FOLDER: theme.js (default export {id,label,scheme,vars,attrs,css,strings,decorate,
+mount,tabbarCss}) and optional theme.css loaded only while active. Add one: copy _template,
+rename, add the id to THEME_IDS in themes/index.js (the only edit outside the folder). Engine
+(index.js): applies vars and data-theme/data-msg/data-input on <html>, loads css, runs decorate()
+on every chat row (inserted nodes need data-theme-deco), mount(ctx) once (ctx.on('generating'|
+'send'|'reply'|'error'), ctx.layer(el) for fixed overlays, ctx.asset(file)), data-generating on
+<html>, strings override the placeholder and "Receiving reply…". _kit.js: avatars(), tags(),
+particles(), mascot(). Shipped: midnight, light, terminal, aurora, ember, nord, sakura (the six
+besides sakura use the kit: UNVERIFIED visually). Theme assets served by the bridge as static
+files: UNVERIFIED for images/fonts.
 
-22.8 REGISTRIES (forge/js/panels.js, tabs.js, components.js)
-PanelRegistry, TabRegistry and ComponentRegistry singletons exist but NOTHING imports
-them; the UI was built directly in main.js. They are the intended seam for future
-viewers (3D, web preview, MCP surfaces). Decide when the first viewer is built:
-either wire the layout/tabs through them or delete them. Do not describe them as
-"in use".
+22.9 ELECTRON TAB BAR (electron/tabbar.html, tabbar-preload.js, main.js)
+Unchanged behavior: one permanent Main tab with a status dot, left-click toggles Forge / AI page,
+right-click returns to Forge; attention flash (needs_input at once, unavailable after 4 s);
+connecting is done from the provider pill; switchToProvider allows one provider at a time.
+Theming (UNVERIFIED): Forge prints the palette (see §11), main.js forwards it as 'tabs:theme',
+tabbar-preload sets --tb-* variables and optional theme.tabbarCss.
 
-22.9 OPEN UI WORK / LEFTOVERS
-- Theme cleanup: move the remaining hardcoded colors in the old rules to variables and
-  fold the appended override blocks into the base sections.
-- Structured, expandable, clickable file tree (needs a bridge route returning JSON).
-- Drag handle for --terminal-height; terminal height is fixed today.
-- Entry points for the legacy-only features listed in §22.2 (Export/Import, Dock &
-  Sync, Cancel capture, manual report form, PROMETHEUS.md Load/Save).
-- Per-agent tabs and the second (surface) tab row: §18.3 steps 5 and 7.
-- Welcome mode should become a real "no project open" state once state.js is reviewed.
-- Small dead code: electron/tabbar-preload.js still builds the hidden connect controls;
-  main.js sends an unused `showingProvider` flag to the tab bar.
-- UI has no automated tests; forge/tests.html covers logic only.
+22.10 PROVIDER PICKER FIX
+renderTargetTabs used to return before renderProviderPicker when no agent was connected, so
+the provider list stayed empty depending on timing. Now it renders first, and the first PING is
+retried at 0.3/1.2/3/6 s while no provider list is known.
 
-22.10 HARD REQUIREMENTS AND TRAPS (still binding)
-1. SECURITY: AI output is untrusted. Render AI markdown only after DOMPurify, and use
-   textContent for everything else (file names, commands, questions, tree lines).
-   Never innerHTML raw AI text.
-2. ESCAPE HATCH: some situations need the real page: first login, captchas, Google
-   sign-in, "choose a response" comparison screens, provider error cards, cookie
-   banners. Left-click Main opens the AI page; the flash (§22.6) signals the need.
-   §19.2 forbids auto-focus and "look here" nagging.
-3. Hidden views must keep working (K3); streaming capture while hidden is UNVERIFIED
-   for DeepSeek.
-4. Streaming cost: progress messages stay throttled (1 per second) and carry only the
-   active reply.
-5. Provider facts stay in providers/<name>/ (§2C); the chat UI must not know
-   Qwen/DeepSeek details.
-6. The loop must keep working: the approval gate, questions card and paste-reply card
-   all live in #chatActionHost; keep that container.
-7. Before editing any UI file, ask the user for its current contents. Files the UI
-   work never saw (ask before touching): forge/js/state.js, store.js, filesystem.js,
-   forge/js/transport.js, electron/preload.js, docs/STRUCTURE.md.
-   (electron/main.js, trusted-input.js, ai-preload-shim.js, ai-page/content-chat.js
-   and dom-utils.js were reviewed 2026-11-05; still ask for the current file first.)
+22.11 REGISTRIES (forge/js/ui/registries/panels.js, tabs.js, components.js)
+Still NOT imported by anything. Decide when the first viewer is built; do not describe as in use.
+
+22.12 OPEN UI WORK
+- Remove dead code in main.js (§10) once confirmed.
+- Clickable file tree (needs a bridge route that returns JSON).
+- Entry points not yet visible: manual Report form (drawer button opens the card), Cancel capture
+  is Stop. Tool calls from the loop do not create event rows.
+- Theme cleanup: remaining hardcoded colors in style.css.
+- Per-agent tabs and the surface row (§18.3 steps 5 and 7).
+- No automated UI tests; forge/tests.html covers parser/state only.
+
+22.13 HARD REQUIREMENTS AND TRAPS (still binding)
+1. AI output is untrusted: DOMPurify for markdown, textContent for everything else (file names,
+   commands, tool results, theme strings, event rows). Never innerHTML AI text.
+2. Escape hatch: left-click Main opens the real AI page; §19.2 forbids focus stealing.
+3. Hidden views must keep working (K3). Streaming progress stays throttled (1/s).
+4. Provider facts stay in providers/<name>/ (§2C). The chat UI must not know Qwen/DeepSeek details.
+5. The loop must keep working: approval gate, questions card, paste-reply card live in
+   #chatActionHost inside #chatScroll. loop.js showApprovalGate inserts there.
+6. Before editing a UI file, ask for its current contents. Files not seen in the redesign:
+   forge/js/core/store.js, core/filesystem.js, agent/transport.js, electron/preload.js,
+   bridge-server/*, docs/STRUCTURE.md. Seen: main.js, loop.js, state.js, bridge.js (forge),
+   dom.js, parser.js, prompts.js, tests.html, tabbar files, main.js/trusted-input.js/
+   content-chat.js/dom-utils.js (electron).
 
 ===============================================================================
 23. TRUSTED INPUT, IDENTITY AND DETECTION POSTURE (added 2026-11-05, rev 19)
