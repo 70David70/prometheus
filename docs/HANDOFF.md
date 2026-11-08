@@ -1,7 +1,7 @@
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 22
-Updated: 2026-11-06 (rev 22: tool metadata from the registry, loader fix)
+Revision: 23
+Updated: 2026-11-08 (rev 23: context pipeline, code-intel, paste work, ban findings, migration decision §24-§27)
 Status: Stage 5 (Electron migration) largely complete. The agent registry is keyed
 by AGENT ID. Provider code lives in providers/<name>/. The Forge UI overhaul (§22)
 was redone in rev 21: Codex-style layout, bottom drawer instead of a right sidebar,
@@ -9,6 +9,8 @@ theme folders, composer features, grouped settings/tools (§22). forge/js is spl
 core/ agent/ ui/. Remaining Stage 5 work: 5.8 (packaging), 5.9 (30-minute regression run).
 Next feature work: roadmap step 5 (several agents on one site, §18.3).
 Trusted input (CDP), browser identity and detection posture: §23 (added rev 19).
+Prompt/context pipeline and code-intel plugin: §24. Ban findings and paste work: §25.
+NEXT BIG STEP: leave Electron as the AI browser, move to real Chrome + extension (§27).
 LICENSE: dual PolyForm (Noncommercial OR Small Business), see §2H.
 
 PURPOSE OF THIS FILE
@@ -153,6 +155,10 @@ many views, and a single codebase. Details in §17.
             modals rebuilt, theme folders (forge/themes), forge/js regrouped by
             scripts/reorg-forge.js. Provider picker race fixed. Tool grouping by plugin,
             mcp-filesystem rewritten (allowedDirs, non-text results, close on exit).
+2026-11-07/08: prompt pipeline rebuilt (forge/js/context, plugins/code-intel, §24). DeepSeek
+            account banned (§25). Qwen create-project dock bug fixed. Manual control test on a
+            new DeepSeek account passed. Throttle test of real Chrome with flags passed (§27).
+            Decision: migrate AI pages to real Chrome + extension.
 
 ===============================================================================
 4. CURRENT REPOSITORY AND MODULE OWNERSHIP
@@ -190,9 +196,13 @@ qwen-manual-Harness/
 │       ├── main.js            # entry point and glue (still large)
 │       ├── core/              # state, store, prompts, parser, prometheus-md, filesystem
 │       ├── agent/             # loop, transport (seam), bridge
-│       └── ui/                # dom, palette, composer, chat-search, context-meter, prefs,
+│       ├── context/           # WHAT THE AI SEES (§24): index (pipeline), sections, templates, budget, log,
+│       │                      #   chat-state, retrieval, settings
+│       └── ui/                # dom, palette, composer, chat-search, context-meter, prefs, folder-panel,
 │                              #   settings, tools-modal, drawer, registries/ (panels, tabs, components: NOT wired)
-├── plugins/                   # example-tool, git-auto-commit, mcp-filesystem
+├── plugins/                   # example-tool, git-auto-commit, mcp-filesystem,
+│   │                          #   code-intel (repo_map, search_code, find_symbol, read_code, check_syntax)
+│   └── code-intel/lib/        #   languages.js (add a language here), walk.js, symbols.js, project.js, checkers.js, tools.js
 ├── tests/                     # bridge.test.js, transport.test.js, transport.golden.json
 └── docs/                      # HANDOFF.md (this file), STRUCTURE.md (stale, see §17.5)
 
@@ -433,6 +443,21 @@ P2 The tab bar theme travels through a console line: forge/themes/index.js print
    (handles both the new object form and the old argument form). UNVERIFIED end to end.
    If the tab bar never recolors, check that line in Forge's console first.
 P3 Dropping files on the chat (ui/composer.js) is UNVERIFIED in Electron.
+P1 DeepSeek account bans (§25). Cause UNVERIFIED. Leading suspect: the prompt was inserted straight
+   into the box (no paste event, no attachment chip). Electron fingerprint and the CDP debugger are
+   other candidates. Fix in progress (paste-first) and the platform migration (§27).
+P2 Update-only prompts (§24) can make a weaker model drift from the output format. Mitigations: format
+   reminder each turn, full resend every 8 prompts, switch in Settings -> AI context.
+P2 Qwen "stuck at generating" after picking one of two replies: OPEN. Diagnostic: after picking, run in the
+   Qwen console document.querySelectorAll('.response-choice,.qwen-chat-message-select-turn-message,
+   [class*="response-choice"],[class*="select-turn-message"]').length. If > 0 the comparison selectors are
+   too broad; if 0 get the "Entering SETTLING" / PROBE_DOM lines. A watchdog (§26) is only a safety net.
+P2 A chat reply once showed "Tool read_code does not exists." in the app. Not our wording. Hypothesis
+   (UNVERIFIED): Qwen's own UI saw the tool_calls JSON and tried a native function call. The tools section
+   now tells the AI not to use built-in function calling.
+P3 "Load project tree" still runs before every send and writes a tree into the manifest field. It is
+   stripped from prompts and PROMETHEUS.md but is wasted work when repo_map exists.
+P3 Repo map shows non-code files as "0 lines" (cosmetic).
 P3 forge/js/main.js still holds dead code: setupWorkspaceTabs, openSettingsModalLegacy,
    openToolsModalLegacy. Delete after the new UI is confirmed.
 P3 MCP child process may still be orphaned on a hard kill (a best-effort close on normal
@@ -459,7 +484,7 @@ Legacy "qwen"/"cockpit" names are load-bearing for existing user data:
 - IndexedDB: "cockpit-fs" (folder handles, keys "projectDir:<workspace>"), idb-keyval
   default store with keys "prometheus-idb-<project>-<field>" (and the chat history).
 - New in rev 21: localStorage prometheus-theme, prometheus-prefs, prometheus-prompt-history,
-  prometheus-draft:<project>, prometheus-drawer-h. Chat history entries may now have
+  prometheus-draft:<project>, prometheus-drawer-h, prometheus-context (context limits, §24). Chat history entries may now have
   role "event" (kind file/patch/command/tool) besides user/assistant. Console prefix
   __PROMETHEUS_THEME__ and IPC channel tabs:theme (§22.9). prometheus-ui-layout now only
   stores the left sidebar width.
@@ -1108,3 +1133,207 @@ Not done, ideas to reduce ban risk: send the full memory only on a new session a
 short report afterwards; an API-based provider type (Gemini AI Studio, OpenRouter free
 models, DeepSeek API: no browser, no CAPTCHA); spread load across accounts and avoid
 long unattended loops; check each site's terms.
+
+===============================================================================
+24. PROMPT PIPELINE, CODE INTELLIGENCE (added 2026-11-07, rev 23)
+===============================================================================
+
+Status: written in chat, user ran the loop with it (a DeepSeek run showed the new prompt: repo map,
+unchanged-section notes, format reminder, compact tool list). Parts marked UNVERIFIED were not seen running.
+
+24.1 WEAKNESSES FOUND IN THE OLD PROMPT
+No code awareness (raw tree, whole-file read_files up to 12 files / 300k chars); rules, memory and the full
+tool schemas re-sent every turn; session log up to 60k chars re-sent and every report stored twice in one
+prompt; tool and command output unbounded; generated tree written into the manifest and PROMETHEUS.md;
+no search, range reads or diagnostics; the context meter counted raw fields, not what is sent.
+
+24.2 FILES
+forge/js/core/prompts.js is now a THIN FACADE (buildPrompt = context buildContextPrompt, populateTemplateSelect,
+newChatNotice). The work is in forge/js/context/:
+- index.js     assemble(): sections -> hash -> unchanged/deferred/sent -> fitToBudget -> text. Exports
+               buildContextPrompt, commitPrompt, previewContext (no side effects), getLastReport, initContext.
+- sections.js  registerSection({id, build|field|text, title, cadence 'change'|'always', priority (higher =
+               trimmed first, 1 = never), maxTokens, minTokens, trim, minGap, reminder, deferNote}).
+- templates.js registerTemplate({id, label, sections, fullContext}). Built-in ids unchanged (agent_start,
+               agent_report, agent_reload, compact, agent_intake, universal, feature, bug, review, re_function).
+               A plugin template registered through CockpitAPI.registerTemplate still wins (own build()).
+- budget.js    pure: estimateTokens (chars/3.8), trimText, clipOutput, clipToolResult, clipLogEntry, fitToBudget.
+- log.js       pure: logDelta, dropLatestIfDup, reportBody.
+- chat-state.js per-agent record of what the chat already has (hashes, sent count, log snapshot, forceFull).
+- retrieval.js talks to code-intel: tool cache, repoMap, prepareToolArgs, readFileSpec, runDiagnostics, touchFile.
+- settings.js  limits, localStorage prometheus-context. Defaults: delta true, refreshEvery 8, promptBudget 24000,
+               mapBudget 1800, logBudget 3000, toolResultTokens 4500, outputLines 120, readTotalChars 48000,
+               readFileLines 300, chatWindow 64000, diagnostics true, hiddenTools (native read/list/search tools).
+To add context: registerSection(...) and put its id in a template. To add a template: registerTemplate(...).
+
+24.3 WHEN A FULL CONTEXT IS SENT
+Full when: template.fullContext (compact, agent_reload, agent_intake); first prompt of a chat; chat reset;
+user asked (/fresh or the meter button); every refreshEvery prompts; delta switched off. Otherwise unchanged
+cadence:'change' sections become one line "[Not repeated (unchanged, already in this chat): ...]" plus short
+reminders for rules/output. The chat "remembers" a prompt only after SEND_RESULT ok (commitPrompt in main.js),
+so a failed send does not hide sections. chat-state is keyed by the selected agent id and RESETS on:
+SESSION_INFO newSession, project switch, length-limit recovery (which also rebuilds lastSentPrompt as FULL).
+Known gap: a manual "New chat" in the AI page is not noticed (§20.5); use /fresh.
+
+24.4 CODE INTELLIGENCE PLUGIN (plugins/code-intel, bridge side, restart needed)
+Tools: repo_map (ranked by import in-degree, task words, recently touched files; incremental index by mtime),
+search_code (string/regex, glob, context), find_symbol (definitions + first 15 uses), read_code (range, one
+symbol, or outline for files over maxLines), check_syntax (JS via node --check with ELECTRON_RUN_AS_NODE,
+JSON, python3 ast, bash -n; never runs code). All annotated readOnlyHint. Symbols are REGEX based
+("ctags-lite", not an AST): lib/languages.js is the single place to add languages or replace the engine with
+tree-sitter. Secrets are never mapped, searched, read or checked (.env, keys, .git, credentials) and
+.gitignore is respected. prepareToolArgs forces cwd to the project root for tools that take one and resolves
+relative path/source/destination against the project root for tools that do not (filesystem tools need
+absolute paths). read_files accepts "path", "path:120-220", "path#function". Not done: embeddings/RAG
+(needs a model and index), a real LSP.
+
+24.5 LOOP AND REPORT CHANGES
+loop.js: command output clipped (outputLines), tool results clipped (toolResultTokens), the session log stores a
+short version of each report while the prompt carries the full one once, files just written are
+syntax-checked and the result goes into the report, tool args pass through prepareToolArgs. prometheus-md.js:
+stripGenerated() removes the generated tree block from the manifest in prompts and PROMETHEUS.md. bridge.js
+(forge): setFileReader hook, limits from context settings. The context chip shows "next prompt / chat so far"
+and opens the AI context panel (per-section sizes, Full/Update badge, chat fill gauge, send-everything and
+clear-code buttons). Settings -> AI context edits the limits. forge/tests.html gained 4 pure-logic tests
+(expected 22; 23 with the optional "// FILE:" test). UNVERIFIED whether the tests were applied and run.
+
+===============================================================================
+25. BAN FINDINGS AND PASTE WORK (2026-11-07/08)
+===============================================================================
+
+25.1 FACTS
+- DeepSeek suspended the first account twice. Message: "Due to violation of user policies, your account has
+  been suspended until November 14, 2026 00:28." The user had sent only 3 prompts in total and was logged out on
+  the very first one. So the earlier "volume and cadence" theory (§23.5) is WRONG for this account.
+- A new DeepSeek account was used MANUALLY in real Chrome (log in, paste the big prompts, send) and was not
+  flagged. So account, home IP and prompt content are cleared. What differs is how our app looks or behaves.
+- DeepSeek turns any paste of roughly 1000+ characters into an ATTACHMENT CHIP (file icon, a file name like
+  "STATUS READY.txt", a "Paste original" button, a close "x"). It answers normally to a chip. Qwen has no chip.
+  Our app inserted the prompt straight into the box (CDP insertText or value setter): a human cannot do that.
+  This is the strongest suspect. NOT proven.
+- Other tells that remain: Electron is not Chrome (no window.chrome, no plugins, no proprietary codecs, UA
+  override claims Chrome brands), CDP debugger attached to every AI view, click path.
+- Rejected: ScrapingBee (paid scraper, would need the account's cookies), AgentQL (Playwright on top),
+  ds2api-style headless bridges (headless is easier to detect), anti-detect browsers and Browserbase (paid,
+  multi-account tools, datacenter IPs, rotating fingerprints suit anonymous scraping, not one persistent
+  account). Camoufox: last resort (spoofed Firefox, not the browser the account was made in, maintenance
+  UNVERIFIED). Benchmarks found online measure anonymous scraping from datacenter IPs, not this case.
+- The "pacing / hourly cap" loop edits proposed 2026-11-07 were NOT applied by the user (the premise "ran all
+  day" was wrong). Do not re-propose them as a ban fix.
+- Do not use the old DeepSeek account before 2026-11-14.
+
+25.2 PASTE-FIRST (proposed in chat; applied/run status UNVERIFIED, user did not report)
+- trusted-input.js: new 'paste' op (system clipboard written in main, webContents.paste(), clipboard restored
+  after ~2 s; no wc.focus() so Forge keeps keyboard focus). dom-utils: pasteTrusted(text), exported.
+- content-chat.js injectPrompt: select the composer content, pasteTrusted, accept only if the text is in the box
+  OR the provider's chip is visible AND the send button is enabled; otherwise sets pasteOff for the page
+  session and falls back to trusted typing, then synthetic typing (§23.5). Chip mode: "sent" means the chip is
+  gone (cleared() checks chipPresent). clearChips() removes leftover chips before pasting.
+- Per-provider data in providers/<id>/adapter.js: paste: { attachmentText: regex on the chip's button text,
+  attachmentSelectors?, chipRoot, removeIconPath (start of the close icon path, the close div has no stable
+  class) }. DeepSeek: attachmentText /paste original/i, chipRoot '.ds-animated-size-item',
+  removeIconPath 'M10.6074 4.40278'. Qwen: no paste key. Kill switches: noPaste, noTrustedTyping.
+  Log lines: "Prompt PASTED (trusted) in N ms (... chars, chip=true|false)", "Paste did not land".
+- Known gaps: clipboard is used for a moment; a failed send can leave a chip (handled by clearChips, UNVERIFIED);
+  if DeepSeek is shown in another language the attachmentText regex must change.
+- Ideas not done: fingerprint check in Electron (PROMETHEUS_TEST_URL=https://bot.sannysoft.com env hook in
+  main.js loadURL, plus a console one-liner for webdriver/chrome/plugins/brands/h264/aac), kept only as a test.
+
+25.3 QWEN CREATE-PROJECT BUG (FIXED, user confirmed)
+Cause: the Forge project was named "new project" and Qwen's create button is also a .project-item whose text is
+"New Project". findProjectItem matched the button, so the dock kept clicking it; the click behind the opened
+modal closed it. Fix: providers/qwen/adapter.js dock.project.createRow = '.project-item:has([*|href=
+"#qwpcicon-add"])' (the create row is recognised by its icon); dock-manager.js isCreateRow() skips it in
+findProjectItem/isProjectSelected and uses it as the create trigger. Also fixed: D.clickTrusted was not
+exported (dock now uses D.realClick) and D.typeTrusted was called with the wrong arguments (it takes only the
+text and types into the FOCUSED field; the dock now clicks and focuses the input first and verifies the value).
+Confirm-button regex now /^(create(\s*project)?|confirm|ok)$/i. Qwen's name input is .pnn-edit__input,
+the confirm button starts disabled.
+Note: the path electron/ai-page/providers/qwen.js seen once is the OLD location; the adapter lives in
+providers/qwen/adapter.js.
+
+===============================================================================
+26. UI CHANGES AFTER REV 22 (proposed 2026-11-07; user confirmed only what §25.3 says)
+===============================================================================
+
+All UNVERIFIED unless stated. Forge-only (Ctrl+R) unless stated.
+- Scroll-down button: positioned with left:calc(50% - 17px), no transform, so the global button:active
+  transform no longer pushes it away from the cursor (clicks on its edge failed).
+- Approval/question cards scroll the chat to the bottom (MutationObserver on #chatActionHost).
+- The drawer no longer opens by itself on a parse; the Reply tab shows a count badge.
+- "Build prompt" button removed (index.html). /build and the palette entry became /preview ("Preview the next
+  prompt", previewPrompt() shows the prompt card). /fresh sends the full context next time.
+- "Ask me before running" checkbox on the approval card and in the loop banner (mirrors #loopRequireApproval).
+- Project folder controls moved from Settings to the left sidebar (ui/folder-panel.js: status dot, path,
+  Find, Link/Re-link). The "Project folder" section was removed from Settings; settingsActions() is reused.
+- needsYouCard (session state needs_input, e.g. Qwen's "choose a response"), dockCard (dock failed, Retry sync),
+  stall watchdog (AI page idle "ready" for 20 s while Forge still waits: opens the Paste-reply card).
+  Reason: the old UI printed "Session: needs you"; the new one only showed a dot.
+- parser.js FILE_HINT_RE now accepts a leading "//" ("// FILE: x" on the line before a fence), which had
+  produced "code-1.c / generic fallback name" and an unwritten file.
+- retrieval.prepareToolArgs resolves relative paths for filesystem tools; the tools section tells the AI not
+  to use built-in function calling.
+- Features of the OLD UI not yet visible in the new one: the plugin console log in Tools & plugins. Everything
+  else has an entry point (copy prompt/answer, cancel, report form, write/apply, starter, export/import).
+
+===============================================================================
+27. DECISION: NEXT MIGRATION = REAL CHROME + EXTENSION (2026-11-08)
+===============================================================================
+
+History: extension + bridge (Chrome throttled the AI tab) -> Electron (throttling solved, but exposed to bot
+detection) -> next: real Chrome launched by us with anti-throttle flags and an extension, NO debugger/CDP.
+
+27.1 THROTTLE EVIDENCE (user, real Chrome on Arch, own measurements; browser binary and tab type of each run
+not recorded, ask)
+- With the flags, page left covered for hours: 86,108 ticks of a 100 ms timer, 2 late ticks.
+- Without the flags: 253 ticks, 76 late (about 30%).
+=> the flags work in the covered/hidden case. NOT yet verified: on a real AI page (where the old extension
+failed), as hidden tab versus covered window, and with intensive wake-up throttling after the 5-minute mark in
+the exact final setup. Flags: --disable-renderer-backgrounding --disable-background-timer-throttling
+--disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,
+dedicated --user-data-dir (e.g. ~/.prometheus-chrome). They are command-line switches (not in chrome://flags).
+Also turn off Memory Saver (chrome://settings/performance). Chrome on Arch: yay -S google-chrome (real Chrome;
+Chromium only for tests).
+
+27.2 TARGET DESIGN (nothing built yet)
+- A launcher (Node) starts the bridge, starts Chrome with the flags, and opens Forge
+  (http://127.0.0.1:4321) and the AI sites as tabs in ONE window (or the AI site in its own window).
+- Extension in that Chrome: our content scripts (content-chat, dom-utils, dock-manager, provider adapters/hooks;
+  they already use a chrome.runtime-style API, today emulated by electron/ai-preload-shim.js) plus a small
+  background script that connects to the bridge over a WebSocket on loopback with a token. SSE stays for
+  Forge. WebSocket was deferred in §9 and is now needed.
+- electron/transport.js becomes a hub inside the bridge; electron/main.js, tabbar and preload disappear.
+  Plan a DRIVER LAYER first (electron-view today, chrome-extension next, api later), chosen per provider, so the
+  migration is one new driver and Electron stays as a fallback until the Chrome driver has run reliably.
+- Works unchanged: Forge UI, themes, drawer, composer, settings, loop, parser, context pipeline, code-intel,
+  MCP tools, memory. The folder permission may persist across launches in Chrome (UNVERIFIED).
+- Swarm: same account = several tabs in one profile; different accounts = one profile per account (own
+  --user-data-dir, window, flags). The orchestrator lives in Forge/bridge (same agent-id registry as §18).
+  Several accounts from one IP raise ban risk: opt-in, test on throwaway accounts.
+- Android: Chrome for Android has no extensions, so no automation there; the realistic version is Forge as a
+  remote control over LAN/Tailscale to the desktop bridge (needs real authentication first). Windows/macOS:
+  the launcher resolves Chrome's path per OS; flags are the same.
+
+27.3 RISKS (all UNVERIFIED)
+1. Extensions cannot create isTrusted:true events (clicks, keys, paste). Qwen sends worked with untrusted
+   clicks; DeepSeek's behaviour is unknown. Test: does document.execCommand('paste') with the clipboardRead
+   permission fire a paste event DeepSeek turns into its chip? Fallbacks: Patchright (patched Playwright over
+   CDP, drives real Chrome; a known CDP detection surface), or OS-level input (awkward on Wayland).
+2. Branded Chrome probably ignores --load-extension: load the extension once by hand (chrome://extensions,
+   developer mode, Load unpacked) in the dedicated profile.
+3. MV3 background workers can be stopped; an active WebSocket should keep it alive (needs a real test).
+4. On Wayland a program often cannot raise another window: the "Main tab" click may only be able to say so.
+5. Fingerprint of real Chrome is genuine, but the account/IP/terms layer is outside our control.
+
+27.4 BUILD ORDER
+1. Redo the throttle test on a real AI page, hidden tab and covered window, 8+ minutes, with and without flags.
+2. Install real Chrome.
+3. Prototype the paste question in a bare extension (isTrusted:false paste into DeepSeek's box with a
+   throwaway/new account, never the suspended one).
+4. Driver layer, then the Chrome extension driver on Qwen first, DeepSeek last.
+5. API driver in parallel (no browser at all; DeepSeek API, Google AI Studio, OpenRouter free models; limits
+   and prices UNVERIFIED).
+Files the next session needs from the user: electron/transport.js, electron/providers.js, electron/preload.js,
+electron/build-ai-preload.js, forge/js/agent/transport.js, plus bridge-server/bridge.js (SSE section and
+/api/tools route; also to confirm that plugin config reaches init() and that /api/tools returns
+getToolDefinitions() unchanged).

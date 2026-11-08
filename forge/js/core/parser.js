@@ -7,7 +7,7 @@ import { marked } from 'marked';
 // Narrative sections: code blocks here are examples/expected output, not actions.
 const NON_ACTION_SECTIONS = new Set(['SUMMARY', 'ASSUMPTIONS', 'VERIFICATION', 'MANUAL ACTIONS', 'QUESTIONS']);
 // A line like "FILE: package.json" (optionally bold/backticked) before a code block.
-const FILE_HINT_RE = /^[*_`\s>#-]*FILE\s*:[*_\s]*[`"']?([^`"'\s*]+)[`"']?[*_`\s]*$/i;
+const FILE_HINT_RE = /^[*_`\s>#\/-]*FILE\s*:[*_\s]*[`"']?([^`"'\s*]+)[`"']?[*_`\s]*$/i;
 
 function addUniquePatch(arr, patch) {
   const exists = arr.some(x => x.path === patch.path && x.find === patch.find && x.replace === patch.replace);

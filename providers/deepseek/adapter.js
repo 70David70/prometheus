@@ -2,6 +2,12 @@
 (function() {
   globalThis.CockpitAdapters.push({
     id: 'deepseek',
+    // After a long paste DeepSeek shows a file chip instead of putting text in the box.
+    paste: {
+      attachmentText: /paste original/i,
+      chipRoot: '.ds-animated-size-item',          // the wrapper around one chip
+      removeIconPath: 'M10.6074 4.40278'           // start of the X icon's path; the close button has no stable class
+    },
     name: 'DeepSeek',
     hostTest: /(^|\.)deepseek\.com$/i,
     lengthLimitText: /length limit|chat length|maximum.{0,30}length|start a new chat/i,

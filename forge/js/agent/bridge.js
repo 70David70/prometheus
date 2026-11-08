@@ -12,6 +12,11 @@ const SETTINGS_KEY = "qwen-cockpit-settings";
 export const bridgeSettings = { url: "http://127.0.0.1:4321", token: "" };
 let eventSource = null;
 
+// Smart file reading is injected by context/index.js (keeps this file free of context logic).
+let fileReader = null;
+let fileLimits = () => ({ maxFiles: 12, totalChars: 300000 });
+export function setFileReader(fn, getLimits) { fileReader = fn; if (getLimits) fileLimits = getLimits; }
+
 // ---------- Live Terminal ----------
 let activeJobId = null;
 
@@ -484,8 +489,8 @@ export async function loadRequestedFiles(paths) {
         return { status: "success", loaded: 0, requested: 0 };
     }
 
-    const MAX_FILES = 12;
-    const MAX_TOTAL_CHARS = 300000;
+    const MAX_FILES = fileLimits().maxFiles;
+    const MAX_TOTAL_CHARS = fileLimits().totalChars;
 
     const cwd = ($("projectPath").value || "").trim();
 
@@ -512,7 +517,7 @@ export async function loadRequestedFiles(paths) {
     toast("Loading requested files...");
 
     for (const p of toLoad) {
-        const result = await fetchFileContent(p, cwd);
+        const result = fileReader ? await fileReader(p, cwd) : await fetchFileContent(p, cwd);
 
         if (!result.ok) {
             const reason = result.error || "Unknown read error";

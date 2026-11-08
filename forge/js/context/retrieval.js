@@ -1,0 +1,101 @@
+// forge/js/context/retrieval.js  —  talks to the code-intel plugin (map, reads, diagnostics).
+// Every function degrades to "nothing" or to the old behaviour when the plugin is missing.
+import { fetchTools, executeTool, fetchFileContent } from '../agent/bridge.js';
+import { workspaceStore } from '../core/store.js';
+import { getContextSettings } from './settings.js';
+
+let toolsCache = { at: 0, list: [] };
+export async function getTools(force) {
+  if (!force && Date.now() - toolsCache.at < 30000) return toolsCache.list;
+  try {
+    const l = await fetchTools();
+    toolsCache = { at: Date.now(), list: Array.isArray(l) ? l : [] };
+  } catch (e) {
+    toolsCache = { at: Date.now() - 20000, list: toolsCache.list };   // retry in 10 s
+  }
+  return toolsCache.list;
+}
+export const hasTool = (name) => toolsCache.list.some((t) => t.name === name);
+
+async function callTool(name, args) {
+  const data = await executeTool(name, args);
+  if (!data || data.success !== true) throw new Error((data && data.error) || name + ' failed');
+  return typeof data.result === 'string' ? data.result : JSON.stringify(data.result);
+}
+
+// ---- recently touched files (rank higher in the map) ----
+let focus = [];
+export const focusList = () => focus.slice();
+export function touchFile(p) {
+  let s = String(p || '').replace(/\\/g, '/');
+  const root = String(workspaceStore.get().projectPath || '').replace(/\\/g, '/').replace(/\/+$/, '');
+  if (root && s.startsWith(root + '/')) s = s.slice(root.length + 1);
+  s = s.replace(/^\/+/, '');
+  if (s) focus = [s, ...focus.filter((x) => x !== s)].slice(0, 8);
+}
+
+// ---- repo map (cached; the plugin keeps its own incremental index) ----
+const mapCache = new Map();
+const lastMap = new Map();
+let generation = 0;
+export const invalidateMaps = () => { generation++; };
+
+export async function repoMap({ cwd, query, focus: fo, maxTokens, offline }) {
+  if (!cwd || !hasTool('repo_map')) return '';
+  const key = [cwd, query, (fo || []).join(','), maxTokens, generation].join('|');
+  const hit = mapCache.get(key);
+  if (hit && (offline || Date.now() - hit.at < 60000)) return hit.text;
+  if (offline) return lastMap.get(cwd) || '';
+  try {
+    const text = await callTool('repo_map', { cwd, query, focus: fo, maxTokens });
+    mapCache.set(key, { at: Date.now(), text });
+    lastMap.set(cwd, text);
+    if (mapCache.size > 20) mapCache.delete(mapCache.keys().next().value);
+    return text;
+  } catch (e) { console.warn('[Context] repo_map failed:', e.message); return ''; }
+}
+
+// ---- tool calls from the AI: force the project root, whatever the AI wrote ----
+export async function prepareToolArgs(name, args) {
+  const a = (args && typeof args === 'object' && !Array.isArray(args)) ? { ...args } : {};
+  await getTools();
+  const t = toolsCache.list.find((x) => x.name === name);
+  if (t && t.parameters && t.parameters.properties && 'cwd' in t.parameters.properties) {
+    a.cwd = String(workspaceStore.get().projectPath || '').trim();
+  }
+  // Tools without a cwd (the filesystem server) need absolute paths: resolve relative ones against the project root.
+  if (t && t.parameters && t.parameters.properties && !('cwd' in t.parameters.properties)) {
+    const root = String(workspaceStore.get().projectPath || '').trim().replace(/\/+$/, '');
+    if (root) for (const k of ['path', 'source', 'destination']) {
+      if (typeof a[k] === 'string' && a[k] && !a[k].startsWith('/')) a[k] = root + '/' + a[k].replace(/^\.\//, '');
+    }
+  }
+  return a;
+}
+
+// ---- read_files entries: "path", "path:120-220", "path#functionName" ----
+export async function readFileSpec(spec, cwd) {
+  const raw = String(spec || '').trim();
+  const m = /^(.*?)(?:#([\w$.]+)|:(\d+)(?:-(\d+))?)?$/.exec(raw);
+  const p = m[1], symbol = m[2];
+  const start = m[3] ? Number(m[3]) : undefined;
+  const end = m[4] ? Number(m[4]) : (m[3] ? Number(m[3]) + 80 : undefined);
+  await getTools();
+  touchFile(p);
+  if (!hasTool('read_code')) return fetchFileContent(p, cwd);   // old behaviour
+  try {
+    const text = await callTool('read_code', { cwd, path: p, start, end, symbol, numbers: false, maxLines: getContextSettings().readFileLines });
+    return { ok: true, path: raw, content: text };
+  } catch (e) { return { ok: false, path: raw, error: e.message }; }
+}
+
+// ---- syntax check after writes; returns text for the report, or '' ----
+export async function runDiagnostics(paths) {
+  if (!getContextSettings().diagnostics || !paths.length) return '';
+  await getTools();
+  if (!hasTool('check_syntax')) return '';
+  const cwd = String(workspaceStore.get().projectPath || '').trim();
+  if (!cwd) return '';
+  try { return await callTool('check_syntax', { cwd, paths: Array.from(new Set(paths)) }); }
+  catch (e) { return ''; }
+}

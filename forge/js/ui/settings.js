@@ -2,6 +2,7 @@
 import { $ } from './dom.js';
 import { listThemes, applyTheme, currentThemeId } from '../../themes/index.js';
 import { getPrefs, setPref } from './prefs.js';
+import { getContextSettings, setContextSetting } from '../context/settings.js';
 
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -206,6 +207,25 @@ function buildData(pane, a) {
   actionRow(pane, { title: 'Clear all data', desc: 'Deletes every project and setting stored in Forge, then reloads.', label: 'Clear all…', danger: true, run: () => a.clearAll() });
 }
 
+function buildContext(pane) {
+  head(pane, 'AI context', 'Controls what each prompt contains. All of this works automatically; change it only if you see problems.');
+  const s = getContextSettings();
+  toggleRow(pane, { title: 'Update-only prompts', desc: 'In a continuing chat, do not repeat rules, memory and tools that the chat already has.', get: () => s.delta, set: (v) => setContextSetting('delta', v) });
+  segRow(pane, { title: 'Resend everything every', desc: 'Long chats forget their beginning. 0 = never.', options: [[4, '4'], [8, '8'], [16, '16'], [0, 'Never']], get: () => s.refreshEvery, set: (v) => setContextSetting('refreshEvery', Number(v)) });
+  segRow(pane, { title: 'Prompt size limit', desc: 'Tokens. The session log and code map are trimmed first.', options: [[12000, '12k'], [24000, '24k'], [48000, '48k']], get: () => s.promptBudget, set: (v) => setContextSetting('promptBudget', Number(v)) });
+  segRow(pane, { title: 'Code map size', options: [[800, 'Small'], [1800, 'Normal'], [3500, 'Large']], get: () => s.mapBudget, set: (v) => setContextSetting('mapBudget', Number(v)) });
+  segRow(pane, { title: 'Chat window of the AI site', desc: 'Used for the "chat is getting full" warning.', options: [[32000, '32k'], [64000, '64k'], [128000, '128k']], get: () => s.chatWindow, set: (v) => setContextSetting('chatWindow', Number(v)) });
+  segRow(pane, { title: 'Show big files as an outline above', desc: 'Lines. Ask for a range with path:START-END or path#function.', options: [[150, '150'], [300, '300'], [500, '500']], get: () => s.readFileLines, set: (v) => setContextSetting('readFileLines', Number(v)) });
+  toggleRow(pane, { title: 'Syntax check after writing files', desc: 'JS, JSON, Python and shell files are parsed (not run) and problems go into the report.', get: () => s.diagnostics, set: (v) => setContextSetting('diagnostics', v) });
+  const { ctrl } = row(pane, 'Tools hidden from the prompt', 'Comma-separated names. Only hidden while the Code Intelligence plugin is loaded (it replaces them). They still work if called.');
+  ctrl.classList.add('wide');
+  const input = el('input');
+  input.type = 'text';
+  input.value = s.hiddenTools;
+  input.addEventListener('change', () => setContextSetting('hiddenTools', input.value));
+  ctrl.append(input);
+}
+
 export function openSettings({ showModal, actions }) {
   showModal('Settings', '<div id="setRoot"></div>');
   const root = $('setRoot');
@@ -218,8 +238,7 @@ export function openSettings({ showModal, actions }) {
   root.append(nav, pane);
 
   const sections = [
-    ['appearance', 'Appearance', buildAppearance], ['connection', 'Connection', buildConnection],
-    ['project', 'Project folder', buildProject], ['loop', 'Auto-loop', buildLoop], ['data', 'Memory & data', buildData]
+    ['appearance', 'Appearance', buildAppearance], ['connection', 'Connection', buildConnection], ['context', 'AI context', buildContext], ['loop', 'Auto-loop', buildLoop], ['data', 'Memory & data', buildData]
   ];
   const buttons = {};
   const show = (id) => {

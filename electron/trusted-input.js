@@ -5,6 +5,7 @@
 // because sites detect that.
 'use strict';
 const os = require('os');
+const { clipboard } = require('electron');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -195,6 +196,21 @@ function createTrustedInput() {
     await send(wc, 'Input.insertText', { text });
   }
 
+  // A real paste: the text goes on the system clipboard and the page receives a genuine, trusted
+  // "paste" event (like Ctrl+V). The user's clipboard is restored afterwards.
+  async function paste(wc, text) {
+    let prev = null;
+    try { prev = clipboard.readText(); } catch (e) { }
+    clipboard.writeText(text);
+    try {
+      await sleep(rnd(40, 90));
+      wc.paste();
+      await sleep(rnd(120, 260));
+    } finally {
+      setTimeout(() => { try { if (prev !== null) clipboard.writeText(prev); } catch (e) { } }, 2000);
+    }
+  }
+
   function enqueue(wc, fn) {
     const prev = queues.get(wc.id) || Promise.resolve();
     const next = prev.catch(() => { }).then(fn);
@@ -220,6 +236,9 @@ function createTrustedInput() {
         } else if (p.op === 'type') {
           if (typeof p.text !== 'string' || p.text.length > 1000000) throw new Error('bad text');
           await type(wc, p.text, p.replace !== false);
+        } else if (p.op === 'paste') {
+          if (typeof p.text !== 'string' || !p.text.length || p.text.length > 1000000) throw new Error('bad text');
+          await paste(wc, p.text);
         } else if (p.op === 'key') {
           await key(wc, String(p.key));
         } else {

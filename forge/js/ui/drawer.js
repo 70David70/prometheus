@@ -229,7 +229,7 @@ export function setupDrawer() {
   API.on('responseParsed', (p) => {
     const total = onParsed(p || {});
     show('reply');
-    if (total) open();
+    // The drawer stays closed: approvals live in the chat. The Reply tab shows a count badge.
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && side.classList.contains('max')) side.classList.remove('max');

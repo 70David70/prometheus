@@ -438,7 +438,7 @@ async function createWindow() {
     const startLoad = () => {
       if (started) return;
       started = true;
-      try { if (wc && !wc.isDestroyed()) wc.loadURL(provider.url); }
+      try { if (wc && !wc.isDestroyed()) wc.loadURL(process.env.PROMETHEUS_TEST_URL || provider.url); }
       catch (e) { console.warn('[Electron] loadURL failed:', e.message); }
     };
     const attachTimer = setTimeout(() => {
