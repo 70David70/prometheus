@@ -301,6 +301,13 @@
     return !!(res && res.ok);
   }
 
+  // Real paste (trusted "paste" event). The caller must have focused the composer. Sites may turn long
+  // pastes into an attachment instead of text, so the caller checks the result per provider.
+  async function pasteTrusted(text) {
+    const res = await trusted({ op: 'paste', text: String(text) }, 4000);
+    return !!(res && res.ok);
+  }
+
   async function pressKeyTrusted(key) {
     const res = await trusted({ op: 'key', key: key });
     return !!(res && res.ok);
@@ -400,7 +407,7 @@
     SKIP_TAGS, NOISE_CLASS,
     isVisible, queryAll, firstVisible, anyVisible, collectVisible, outermost,
     stripGutterNumbers, findCodeBody, extractCodeBlock, toMarkdown,
-    setNativeValue, typeInto, typeTrusted, pressEnter, realClick, isDisabled, scoreSendButton,
+    setNativeValue, typeInto, typeTrusted, pasteTrusted, pressEnter, realClick, isDisabled, scoreSendButton,
     describeTree
   };
 })();

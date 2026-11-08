@@ -69,10 +69,15 @@
     return !!found;
   }
 
+  const isCreateRow = (item) => {
+    try { return !!(PROJ.createRow && item.matches(PROJ.createRowSelectorOverride || PROJ.createRow)); } catch (e) { return false; }
+  };
+
   function findProjectItem(name) {
     const want = norm(name);
     const items = document.querySelectorAll(PROJ.item);
     for (const item of items) {
+      if (isCreateRow(item)) continue;
       const textEl = item.querySelector(PROJ.itemText);
       if (textEl && norm(textEl.textContent) === want) return item;
     }
@@ -83,6 +88,7 @@
     const want = norm(name);
     const items = document.querySelectorAll(PROJ.item);
     for (const item of items) {
+      if (isCreateRow(item)) continue;
       const textEl = item.querySelector(PROJ.itemText);
       const headerEl = item.querySelector(PROJ.itemHeader);
       if (textEl && headerEl && norm(textEl.textContent) === want) {
@@ -97,8 +103,9 @@
   // Only ONE click is sent, so a toggle can not be switched twice.
   async function realClick(el) {
     if (!el) return false;
-    try { if (await D.clickTrusted(el)) return true; } catch (e) { }
-    // fallback: synthetic sequence below
+    // D.clickTrusted is not exported. D.realClick tries a trusted click and falls back to synthetic by itself.
+    try { return await D.realClick(el); } catch (e) { }
+    // last resort: synthetic sequence below
     const r = el.getBoundingClientRect();
     const base = {
       bubbles: true, cancelable: true, composed: true, view: window,
@@ -159,7 +166,9 @@
     const sidebar = document.querySelector(DOCK.sidebar) || document;
     await humanSleep(500, 1000);
     let trigger = null;
-    const items = D.queryAll(PROJ.item);
+    const createRow = PROJ.createRow ? D.queryAll(PROJ.createRow)[0] : null;
+    if (createRow) trigger = createRow.querySelector(PROJ.itemLeft) || createRow.querySelector(PROJ.itemHeader) || createRow;
+    const items = trigger ? [] : D.queryAll(PROJ.item);
     for (const item of items) {
       const textEl = item.querySelector(PROJ.itemText);
       if (textEl && (PROJ.createText || /new\s+project/i).test(textEl.textContent)) {
@@ -183,7 +192,14 @@
     if (!input) return false;
 
     await humanSleep(300, 600);
-    if (!(await D.typeTrusted(input, name))) {
+    // typeTrusted(text) types into the FOCUSED field: focus it first, then check that the name arrived.
+    await realClick(input);
+    input.focus();
+    await sleep(150);
+    let typed = false;
+    try { typed = await D.typeTrusted(name); } catch (e) { }
+    if (!typed || String(input.value || '').trim() !== name) {
+      log('Trusted typing did not fill the name box; using synthetic typing');
       // fallback: synthetic typing
       input.focus();
       const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
@@ -198,7 +214,7 @@
       const btns = D.queryAll('button');
       for (const b of btns) {
         const text = (b.textContent || '').trim();
-        if (/create\s*project/i.test(text) && !D.isDisabled(b) && D.isVisible(b)) return b;
+        if (/^(create(\s*project)?|confirm|ok)$/i.test(text) && !D.isDisabled(b) && D.isVisible(b)) return b;
       }
       return null;
     }, 5000);

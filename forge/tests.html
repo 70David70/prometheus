@@ -30,7 +30,9 @@
 
   <script type="module">
     import { parseAgentResponse } from './js/core/parser.js';
-    import { formatPrometheusMd, parsePrometheusMd } from './js/core/prometheus-md.js';
+    import { formatPrometheusMd, parsePrometheusMd, stripGenerated } from './js/core/prometheus-md.js';
+    import { trimText, fitToBudget, estimateTokens } from './js/context/budget.js';
+    import { logDelta, dropLatestIfDup } from './js/context/log.js';
 
     const output = document.getElementById('output');
     const summary = document.getElementById('summary');
@@ -294,6 +296,38 @@
       const parsed = parsePrometheusMd(formatPrometheusMd({ project: 'Intro\n## Details\nmore', manifest: 'x' }));
       assert(parsed.project.includes('## Details') && parsed.project.includes('more'), `project="${parsed.project}"`);
       assert(parsed.manifest === 'x', `manifest="${parsed.manifest}"`);
+    });
+
+    section('Context pipeline (pure parts)');
+
+    await test('logDelta returns only the new entries, even after the log start was trimmed', () => {
+      assert(logDelta('A\nB\nC', 'A\nB') === 'C', 'append');
+      assert(logDelta('B\nC\nD', 'A\nB\nC') === 'D' || logDelta('B\nC\nD', 'A\nB\nC') === null, 'trimmed start');
+      assert(logDelta('x', '') === null, 'no previous');
+    });
+    await test('dropLatestIfDup removes the newest entry when the report repeats it', () => {
+      const rep = 'COMMAND: gcc a.c\nEXIT CODE: 1\nSTDERR: boom boom boom boom';
+      const log = '--- Latest Action (SUCCESS) ---\nold\n\n--- Latest Action (FAILED) ---\n' + rep;
+      const out = dropLatestIfDup(log, 'ACTION REPORT:\nStatus: FAILED\nOutput:\n' + rep);
+      assert(out.includes('old') && !out.includes('boom'), 'out=' + out);
+    });
+    await test('trimText keeps the requested end and fitToBudget never trims priority 1', () => {
+      const big = 'x'.repeat(40000);
+      assert(trimText(big, 1000, 'tail').endsWith('xxxx') && trimText(big, 1000).length < 5000, 'trim');
+      const items = [
+        { tokens: 5000, title: '', text: big.slice(0, 19000), def: { priority: 9, minTokens: 100, trim: 'tail' } },
+        { tokens: 500, title: '', text: 'rules', def: { priority: 1 } }
+      ];
+      const total = fitToBudget(items, 2000);
+      assert(total <= 2600 && items[1].text === 'rules', 'total=' + total);
+    });
+    await test('stripGenerated removes the project tree block only', () => {
+      const s = stripGenerated('notes\n\n----- PROMETHEUS PROJECT TREE START -----\na\nb\n----- PROMETHEUS PROJECT TREE END -----\nmore');
+      assert(s.includes('notes') && s.includes('more') && !s.includes('PROJECT TREE'), 's=' + s);
+    });
+    await test('"// FILE: x" line before a fence names the file', () => {
+      const r = parseAgentResponse('FILES:\n\n// FILE: a.c\n```c\nint x;\n```');
+      assert(r.files.length === 1 && r.files[0].filename === 'a.c' && !r.files[0].isFallback, JSON.stringify(r.files));
     });
 
     const total = passed + failed;

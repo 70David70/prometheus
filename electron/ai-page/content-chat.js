@@ -90,6 +90,7 @@
   let lastText = '';
   let lastChange = 0;
   let injecting = false;   // true while injectPrompt is typing/sending
+  let pasteOff = false;            // set when a paste did not land on this page session
   let trustedTypingOff = false;   // set when trusted typing failed or was slow on this page
   let watcher = null;
   let idlePoller = null;
@@ -674,7 +675,31 @@
     const squash = (s) => String(s || '').replace(/\s+/g, '');
     const textIn = (el) => !el ? '' : (el.value !== undefined ? String(el.value) : String(el.textContent || ''));
     const want = squash(msg.prompt).length;
-    const typedOk = () => squash(textIn(live())).length >= want * 0.98;
+    // Some sites turn a long paste into an attachment chip (adapter.paste describes it, per provider).
+    const PA = adapter.paste || {};
+    const chipPresent = () => {
+      if (PA.attachmentSelectors && D.anyVisible(PA.attachmentSelectors)) return true;
+      if (PA.attachmentText) {
+        return D.queryAll('button, [role="button"]').some((b) => D.isVisible(b) && PA.attachmentText.test(b.textContent || ''));
+      }
+      return false;
+    };
+    let chipUsed = false;
+    // Remove leftover attachment chips (from an earlier failed send) so they are not sent with this prompt.
+    const clearChips = async () => {
+      for (let i = 0; i < 6 && chipPresent(); i++) {
+        const btn = D.queryAll('button, [role="button"]').find((b) => D.isVisible(b) && PA.attachmentText && PA.attachmentText.test(b.textContent || ''));
+        const root = btn && (PA.chipRoot ? btn.closest(PA.chipRoot) : btn.parentElement);
+        if (!root || !PA.removeIconPath) break;
+        // The close button has no text. The chip itself also contains the icon, but it has text.
+        const close = D.queryAll('[tabindex]', root).find((c) =>
+          D.isVisible(c) && !(c.textContent || '').trim() && c.querySelector('path[d^="' + PA.removeIconPath + '"]'));
+        if (!close) break;
+        await D.realClick(close);
+        await wait(350);
+      }
+    };
+    const typedOk = () => chipPresent() || squash(textIn(live())).length >= want * 0.98;
 
     // 1. Type: robust synthetic injection (CDP Input.insertText often fails to trigger React state)
     try {
@@ -682,8 +707,26 @@
       el.focus();
       await wait(100);
 
+      if (chipPresent()) { await clearChips(); el.focus(); await wait(100); }
+      // 1) Real paste (trusted "paste" event, like Ctrl+V). Default for every provider.
+      let pasted = false;
+      if (adapter.noPaste !== true && !pasteOff) {
+        const tp = Date.now();
+        try {
+          if (el.select) el.select();
+          else { const r = document.createRange(); r.selectNodeContents(el); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+          if (await D.pasteTrusted(msg.prompt)) {
+            pasted = !!(await waitUntil(typedOk, 4000, 80));
+            chipUsed = pasted && chipPresent();
+            if (pasted) await waitUntil(() => { const s = findSendButton(); return s && !D.isDisabled(s.el); }, 3000, 100);
+          }
+        } catch (e) { /* fall through to typing */ }
+        if (pasted) log('Prompt PASTED (trusted) in ' + (Date.now() - tp) + ' ms (' + msg.prompt.length + ' chars, chip=' + chipUsed + ')');
+        else { pasteOff = true; warn('Paste did not land; typing instead. Paste disabled for this page session.'); }
+      }
+
       let trustedTyped = false;
-      if (adapter.noTrustedTyping !== true && !trustedTypingOff) {
+      if (!pasted && adapter.noTrustedTyping !== true && !trustedTypingOff) {
         const t0 = Date.now();
         try {
           if (await D.typeTrusted(msg.prompt)) {
@@ -704,7 +747,7 @@
         }
       }
 
-      if (trustedTyped) {
+      if (pasted || trustedTyped) {
         /* done: nothing more to type */
       } else if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
         // Native setter for React/Vue compatibility
@@ -747,7 +790,7 @@
         const s = generationSignals();
         return s.stop || s.marker || assistantRoots().length > baselineRoots;
       };
-      const cleared = () => squash(textIn(live())).length === 0;
+      const cleared = () => chipUsed ? !chipPresent() : squash(textIn(live())).length === 0;
 
       let via = 'none';
       let sent = false;

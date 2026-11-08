@@ -1,0 +1,10 @@
+{
+  "id": "code-intel",
+  "name": "Code Intelligence",
+  "version": "1.0.0",
+  "description": "Repo map, code search, symbol lookup, range reads and syntax checks for AI agents.",
+  "dependencies": [],
+  "environments": { "bridge": { "entry": "server.js" } },
+  "config": { "maxFileBytes": 1000000, "maxFiles": 20000, "ignoreDirs": [] },
+  "capabilities": { "provides": ["tools.code.intel"] }
+}

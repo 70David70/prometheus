@@ -9,6 +9,9 @@ import { buildPrompt } from '../core/prompts.js';
 import { ensureProjectDir, writeFileByPath, applyPatch } from '../core/filesystem.js';
 import { executeTool } from './bridge.js';
 import { sendPrompt } from './transport.js';
+import { clipOutput, clipToolResult, clipLogEntry } from '../context/budget.js';
+import { getContextSettings } from '../context/settings.js';
+import { prepareToolArgs, runDiagnostics, touchFile } from '../context/retrieval.js';
 
 export const loopState = {
   enabled: false,
@@ -74,7 +77,7 @@ export async function buildAndSendReport(status, output) {
   workspaceStore.setKey('errorLog', errorLogVal);
 
   const previousLog = (workspaceStore.get().sessionLog || "").trim();
-  const newEntry = "--- Latest Action (" + status.toUpperCase() + ") ---\n" + clean;
+  const newEntry = "--- Latest Action (" + status.toUpperCase() + ") ---\n" + clipLogEntry(clean);   // the prompt carries the full report once
 
   const combinedLog = previousLog ? previousLog + "\n\n" + newEntry : newEntry;
 
@@ -182,12 +185,12 @@ async function loopExecuteTools(toolCalls) {
     if (!call.name) continue;
     updateLoopStatus("Executing tool: " + call.name);
     try {
-      const data = await executeTool(call.name, call.arguments || {});
+      const data = await executeTool(call.name, await prepareToolArgs(call.name, call.arguments));   // cwd is forced to the project root
       results.push({
         name: call.name,
         args: call.arguments,
         ok: data.success === true,
-        result: data.result !== undefined ? data.result : (data.error || "No result returned")
+        result: clipToolResult(data.result !== undefined ? data.result : (data.error || "No result returned"), getContextSettings().toolResultTokens)
       });
     } catch (e) {
       results.push({ name: call.name, args: call.arguments, ok: false, result: "Network error: " + e.message });
@@ -252,6 +255,14 @@ export async function executeLoopActions(parsed) {
     }).join("\n"));
   }
 
+  // Syntax check of everything just written. Reported to the AI; it does not stop the loop by itself.
+  const touched = execResults.filter(r => r.ok && r.path).map(r => r.path);
+  if (touched.length) {
+    touched.forEach(touchFile);
+    const diag = await runDiagnostics(touched);
+    if (diag) reportParts.push(diag);
+  }
+
   // 3. Execute Registered Tools (from MACHINE BLOCK)
   if (parsed.agentState && parsed.agentState.tool_calls && parsed.agentState.tool_calls.length) {
     const tr = await loopExecuteTools(parsed.agentState.tool_calls);
@@ -274,8 +285,9 @@ export async function executeLoopActions(parsed) {
     if (!cr.ok) allOk = false;
     execResults.push(...cr.results);
     reportParts.push(cr.results.map(r => {
-      const output = r.stdout || "(empty)";
-      const errOutput = r.ok ? (r.stderr || "(empty)") : summarizeError(r.stdout, r.stderr);
+      const clipOpts = { lines: getContextSettings().outputLines };
+      const output = clipOutput(r.stdout, clipOpts) || "(empty)";
+      const errOutput = r.ok ? (clipOutput(r.stderr, clipOpts) || "(empty)") : summarizeError(r.stdout, r.stderr);
       const expectStr = (r.expected !== undefined && r.expected !== 0) ? ` (expected: ${r.expected === -1 ? 'failure' : r.expected})` : "";
       const verifyStr = r.verify ? ` (verify: "${r.verify}")` : "";
 
@@ -374,6 +386,19 @@ export function showApprovalGate(parsed) {
     list.appendChild(li);
   }
   gate.appendChild(list);
+
+  const askLabel = document.createElement("label");
+  askLabel.className = "banner-ask";
+  const askBox = document.createElement("input");
+  askBox.type = "checkbox";
+  askBox.checked = loopState.requireApproval;
+  askBox.addEventListener("change", () => {
+    const legacy = $("loopRequireApproval");
+    if (legacy) { legacy.checked = askBox.checked; legacy.dispatchEvent(new Event("change", { bubbles: true })); }
+    else loopState.requireApproval = askBox.checked;
+  });
+  askLabel.append(askBox, document.createTextNode(" Ask me before running (uncheck to run automatically from now on)"));
+  gate.appendChild(askLabel);
 
   const buttons = document.createElement("div");
   buttons.className = "action-card-buttons";

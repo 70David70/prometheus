@@ -32,6 +32,8 @@ import {
 import { setPromptSender, sendPrompt } from './agent/transport.js';
 import { listThemes, applyTheme, currentThemeId } from '../themes/index.js';
 import { setupPalette } from './ui/palette.js';
+import { initContext, commitPrompt, resetChat, noteReply, forceFullNext } from './context/index.js';
+import { setupFolderPanel } from './ui/folder-panel.js';
 import { setupChatSearch } from './ui/chat-search.js';
 import { setupComposer } from './ui/composer.js';
 import { setupContextMeter } from './ui/context-meter.js';
@@ -1368,6 +1370,7 @@ const SESSION_COLORS = {
 
 function updateSessionStatus(state, reason, tabUrl, tabId) {
     sessionStatus.state = state;
+    trackSessionState(state, reason);
     sessionStatus.reason = reason || '';
     if (tabUrl) sessionStatus.tabUrl = tabUrl;
     if (tabId != null) sessionStatus.tabId = tabId;
@@ -1478,6 +1481,68 @@ function refreshDockIndicator() {
     el.textContent = text;
     el.style.color = color;
     el.title = (s && s.detail) || '';
+    syncDockCard(s);
+}
+
+// ---- cards for things the AI page or dock needs from the user ----
+let lastSessionState = 'unknown', lastSessionChange = Date.now(), stallShown = false, dockDismissed = '';
+
+function trackSessionState(state, reason) {
+    if (state !== lastSessionState) { lastSessionState = state; lastSessionChange = Date.now(); }
+    const host = $('chatActionHost');
+    if (!host) return;
+    let card = $('needsYouCard');
+    if (state !== 'needs_input') { if (card) card.remove(); return; }
+    if (!card) {
+        card = document.createElement('div');
+        card.className = 'action-card';
+        card.id = 'needsYouCard';
+        const title = document.createElement('div');
+        title.className = 'action-card-title';
+        title.textContent = 'The AI page needs you';
+        const why = document.createElement('p');
+        why.className = 'hint ny-reason';
+        why.style.margin = '0 0 6px';
+        const how = document.createElement('p');
+        how.className = 'hint';
+        how.style.margin = '0';
+        how.textContent = 'Click the Main tab at the very top to open the AI page, do what it asks (for example pick one of two replies), then come back. Prometheus continues by itself.';
+        card.append(title, why, how);
+        host.insertBefore(card, host.firstChild);
+    }
+    card.querySelector('.ny-reason').textContent = reason || 'The AI page is waiting for you.';   // text from the page: textContent only
+}
+
+function syncDockCard(s) {
+    const host = $('chatActionHost');
+    if (!host) return;
+    let card = $('dockCard');
+    const key = s ? (s.project + '|' + s.detail) : '';
+    if (!s || s.stage !== 'failed' || key === dockDismissed) { if (card) card.remove(); return; }
+    if (!card) {
+        card = document.createElement('div');
+        card.className = 'action-card';
+        card.id = 'dockCard';
+        const title = document.createElement('div');
+        title.className = 'action-card-title';
+        title.textContent = 'Could not open the project in the AI site';
+        const why = document.createElement('p');
+        why.className = 'hint dk-detail';
+        why.style.margin = '0 0 8px';
+        const buttons = document.createElement('div');
+        buttons.className = 'action-card-buttons';
+        const dismiss = document.createElement('button');
+        dismiss.textContent = 'Dismiss';
+        dismiss.addEventListener('click', () => { dockDismissed = key; card.remove(); });
+        const retry = document.createElement('button');
+        retry.className = 'btn-primary';
+        retry.textContent = 'Retry sync';
+        retry.addEventListener('click', () => { card.remove(); const b = $('dockBtn'); if (b) b.click(); });
+        buttons.append(dismiss, retry);
+        card.append(title, why, buttons);
+        host.insertBefore(card, host.firstChild);
+    }
+    card.querySelector('.dk-detail').textContent = s.detail || 'Unknown reason';
 }
 
 function isSendable(state) {
@@ -2452,6 +2517,12 @@ function setupComposerState() {
         if (stop) stop.style.display = generating ? 'grid' : 'none';
         if (box) box.classList.toggle('generating', generating);
         updateGenTimer(generating);
+        if (!generating) stallShown = false;
+        else if (lastSessionState === 'ready' && Date.now() - lastSessionChange > 20000 && !stallShown) {
+            stallShown = true;
+            toast('The AI page is idle but no reply was captured. Paste it by hand, or press Stop.');
+            showPasteReplyCard('');
+        }
         themeSetGenerating(generating);
     };
     sync();
@@ -2479,6 +2550,19 @@ function setupChatScroll() {
     new MutationObserver(() => {
         if (stick) requestAnimationFrame(() => { sc.scrollTop = sc.scrollHeight; });
     }).observe(sc, { childList: true, subtree: true, characterData: true });
+
+    // A card that needs the user (approval, questions) always scrolls the chat to the bottom.
+    const host = $('chatActionHost');
+    if (host) {
+        new MutationObserver((muts) => {
+            for (const m of muts) for (const n of m.addedNodes) {
+                if (n.nodeType === 1 && n.classList.contains('action-card')) {
+                    stick = true;
+                    setTimeout(() => sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' }), 60);
+                }
+            }
+        }).observe(host, { childList: true });
+    }
 }
 
 function setupShortcuts() {
@@ -2499,7 +2583,7 @@ function paletteCommands() {
         { label: 'Toggle workspace drawer', hint: 'Ctrl+J', run: click('btnToggleRight') },
         { label: 'Open settings', run: openSettingsModal },
         { label: 'Open tools & plugins', run: openToolsModal },
-        { label: 'Build prompt', run: click('wsBuildPromptBtn') },
+        { label: 'Preview the next prompt', run: previewPrompt },
         { label: 'Paste reply by hand', run: click('pasteReplyBtn') },
         { label: 'Parse last reply', run: click('wsParseBtn') },
         { label: 'Write parsed files', run: click('wsWriteFilesBtn') },
@@ -2521,6 +2605,20 @@ function paletteCommands() {
     for (const p of (availableProviders || [])) cmds.push({ label: 'Connect ' + (p.label || p.id), hint: 'AI', run: () => connectProviderFromUI(p.id) });
     for (const t of listThemes()) cmds.push({ label: 'Theme: ' + t.label, hint: 'appearance', run: () => applyTheme(t.id) });
     return cmds;
+}
+
+function setupBannerApproval() {
+    const banner = $('loopBanner'), stop = $('loopBannerStop'), legacy = $('loopRequireApproval');
+    if (!banner || !stop || !legacy) return;
+    const lab = document.createElement('label');
+    lab.className = 'banner-ask';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = legacy.checked;
+    lab.append(cb, document.createTextNode(' Ask me before running'));
+    banner.insertBefore(lab, stop);
+    cb.addEventListener('change', () => { legacy.checked = cb.checked; legacy.dispatchEvent(new Event('change', { bubbles: true })); });
+    legacy.addEventListener('change', () => { cb.checked = legacy.checked; });
 }
 
 let openContextPanel = null;
@@ -2620,6 +2718,12 @@ function attachReplyActions(bubble, msg) {
     bubble.appendChild(bar);
 }
 
+async function previewPrompt() {
+    const t = await buildPrompt();
+    $('promptOut').value = t;
+    showPromptCard(t);
+}
+
 async function retryLastPrompt() {
     if (pendingRequestId) { toast('The AI is still answering.'); return; }
     if (!lastSentPrompt) { toast('No earlier prompt to resend.'); return; }
@@ -2671,7 +2775,7 @@ function setupAppExtras() {
     setupComposerState();
 
     const slashCommands = {
-        build: { hint: 'Build the prompt and show it', run: () => { const b = $('wsBuildPromptBtn'); if (b) b.click(); } },
+        preview: { hint: 'Show the prompt that would be sent next', run: previewPrompt },
         paste: { hint: 'Paste the AI reply by hand', run: () => { const b = $('pasteReplyBtn'); if (b) b.click(); } },
         loop: { hint: 'Turn the auto-loop on or off', run: () => { const b = $('wsLoopToggleBtn'); if (b) b.click(); } },
         stop: { hint: 'Stop the AI', run: () => { if (pendingRequestId) { const b = $('chatStopBtn'); if (b) b.click(); } else toast('Nothing is running.'); } },
@@ -2694,6 +2798,7 @@ function setupAppExtras() {
                 else toast('Templates: ' + ids.join(', '));
             }
         },
+        fresh: { hint: 'Send the full context in the next prompt (after opening a new chat by hand)', run: () => { forceFullNext(); toast('The next prompt will carry the full context.'); } },
         help: { hint: 'Keyboard shortcuts', run: showShortcuts }
     };
     composerApi = setupComposer(slashCommands);
@@ -2733,6 +2838,7 @@ async function init() {
     window.addEventListener('project-switched', async (e) => {
         renderProjectSelect();
         renderProjectList(); // §22 Phase 2: Update sidebar highlight
+        resetChat('project switched');
         requestDock(false);
         await restoreDirectoryHandle(); // folder handle belongs to the workspace
         await loadPrometheusMd(); // PHASE 2: Load new project's memory
@@ -2776,6 +2882,9 @@ async function init() {
     setupDrawer();
     setupLayoutResize();
     setupFileTree();
+    initContext({ getChatKey: () => selectedTabId });
+    setupFolderPanel({ actions: settingsActions() });
+    setupBannerApproval();
     setupAppExtras();
     showWelcome();  // §22 Phase 6: Wire up the right sidebar workspace
 
@@ -3328,6 +3437,7 @@ window.addEventListener('message', (event) => {
             themeEmit('send');
             lastTypedForRestore = '';
             if (d.tabId != null) freshSessionTabs.delete(d.tabId);   // the chat is no longer new
+            commitPrompt();   // only now does the chat "remember" what this prompt carried
 
             // §22 Phase 3: Record user message.
             // `text` is what the user sees.
@@ -3389,6 +3499,7 @@ window.addEventListener('message', (event) => {
         }
 
         // §22 Step 2: Record assistant message in chat history
+        noteReply(typeof d.text === 'string' ? d.text : '');
         if (typeof d.text === 'string' && d.text.trim()) {
             chatHistory.push({
                 role: 'assistant',
@@ -3544,6 +3655,7 @@ window.addEventListener('message', (event) => {
         console.log('[Prometheus] Session probe:', d);
         if (d.newSession) {
             freshSessionTabs.add(d.tabId);
+            resetChat('new chat detected');
             if (d.tabId === selectedTabId) loadPrometheusMd();   // disk -> store, before the next prompt
         } else {
             freshSessionTabs.delete(d.tabId);
@@ -3658,6 +3770,8 @@ async function finishLengthLimitReload() {
     // Give the page a moment to finish any post-load setup (React hydration,
     // login state re-check, etc.) before we try to type into the composer.
     await sleep(2000);
+    resetChat('length-limit recovery');
+    lastSentPrompt = await buildPrompt();   // the new chat needs the FULL context, not an update
 
     const prompt = buildLengthLimitReloadPrompt(pendingThinkingTail, pendingPartialAnswer);
     pendingThinkingTail = null;
