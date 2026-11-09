@@ -1,0 +1,3374 @@
+[
+  {
+    "kind": "section",
+    "data": "compat"
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "TARGET_CHANGED",
+        "selectedTabId": 1,
+        "tabs": [
+          {
+            "tabId": 1,
+            "url": "https://chat.qwen.ai/",
+            "title": "Qwen",
+            "provider": "qwen",
+            "state": "unknown",
+            "reason": "not opened yet",
+            "phase": "",
+            "selected": true,
+            "displayLabel": "Qwen (not opened yet)"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "TARGET_CHANGED",
+        "selectedTabId": 1,
+        "tabs": [
+          {
+            "tabId": 1,
+            "url": "https://chat.qwen.ai/",
+            "title": "Qwen",
+            "provider": "qwen",
+            "state": "unknown",
+            "reason": "not opened yet",
+            "phase": "",
+            "selected": true,
+            "displayLabel": "Qwen (not opened yet)"
+          },
+          {
+            "tabId": 2,
+            "url": "https://chat.deepseek.com/",
+            "title": "DeepSeek",
+            "provider": "deepseek",
+            "state": "unknown",
+            "reason": "not opened yet",
+            "phase": "",
+            "selected": false,
+            "displayLabel": "DeepSeek (not opened yet)"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "Qwen (not opened yet)"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": false,
+              "displayLabel": "DeepSeek (not opened yet)"
+            }
+          ],
+          "selectedTabId": 1,
+          "urls": [
+            "https://chat.qwen.ai/",
+            "https://chat.deepseek.com/"
+          ],
+          "docks": []
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SELECT_TARGET",
+        "tabId": 2
+      },
+      "reply": [
+        {
+          "action": "SELECT_RESULT",
+          "ok": true,
+          "selectedTabId": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": false,
+              "displayLabel": "Qwen (not opened yet)"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "DeepSeek (not opened yet)"
+            }
+          ]
+        },
+        {
+          "action": "TARGET_CHANGED",
+          "selectedTabId": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": false,
+              "displayLabel": "Qwen (not opened yet)"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "DeepSeek (not opened yet)"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SELECT_TARGET",
+        "tabId": 99
+      },
+      "reply": [
+        {
+          "action": "SELECT_RESULT",
+          "ok": false,
+          "error": "That tab is not an available AI chat tab."
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SELECT_TARGET",
+        "tabId": "abc"
+      },
+      "reply": [
+        {
+          "action": "SELECT_RESULT",
+          "ok": false,
+          "error": "That tab is not an available AI chat tab."
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SELECT_TARGET",
+        "tabId": 1
+      },
+      "reply": [
+        {
+          "action": "SELECT_RESULT",
+          "ok": true,
+          "selectedTabId": 1,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "Qwen (not opened yet)"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": false,
+              "displayLabel": "DeepSeek (not opened yet)"
+            }
+          ]
+        },
+        {
+          "action": "TARGET_CHANGED",
+          "selectedTabId": 1,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "Qwen (not opened yet)"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": false,
+              "displayLabel": "DeepSeek (not opened yet)"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SEND_PROMPT",
+        "prompt": "hi",
+        "requestId": "r0"
+      },
+      "reply": [
+        {
+          "action": "SEND_RESULT",
+          "ok": false,
+          "error": "Click the Qwen tab once, log in, and wait for the chat page to load. Then try again.",
+          "requestId": "r0"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "CANCEL_CAPTURE"
+      },
+      "reply": [
+        {
+          "action": "CANCEL_RESULT",
+          "ok": false,
+          "error": "That AI tab is not open yet. Click its tab once and let the page load."
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE",
+        "provider": "qwen",
+        "projectName": "p"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": true,
+          "deferred": true
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE_AND_SYNC",
+        "provider": "qwen",
+        "projectName": "p"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": false,
+          "error": "Open the Qwen tab once and let it load, then try Dock & Sync again."
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE",
+        "provider": "qwen",
+        "projectName": "p",
+        "force": true
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": false,
+          "error": "Open the Qwen tab once and let it load, then try Dock & Sync again."
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE_AND_SYNC",
+        "provider": "deepseek",
+        "projectName": "p"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": false,
+          "error": "DeepSeek has no project sync."
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE",
+        "provider": "deepseek",
+        "projectName": "p"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": true,
+          "skipped": true
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE",
+        "projectName": "p"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": true,
+          "deferred": true
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE_AND_SYNC",
+        "provider": "nope",
+        "projectName": "p"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": false,
+          "error": "No AI tab is selected. Connect an agent first, then try Dock & Sync again."
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE",
+        "provider": "nope",
+        "projectName": "p"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": true,
+          "deferred": true
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SOMETHING_ELSE"
+      },
+      "reply": []
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": null,
+      "reply": []
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": []
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "none",
+        "detail": "",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "Qwen"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": false,
+              "displayLabel": "DeepSeek (not opened yet)"
+            }
+          ],
+          "selectedTabId": 1,
+          "urls": [
+            "https://chat.qwen.ai/",
+            "https://chat.deepseek.com/"
+          ],
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "selecting",
+        "detail": "Syncing project \"alpha\"",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "to-view-101",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "DOCK_SETUP",
+          "project": "alpha"
+        },
+        "replyId": 1
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE_AND_SYNC",
+        "provider": "qwen",
+        "projectName": "alpha"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": true
+        }
+      ]
+    }
+  },
+  {
+    "kind": "view-reply",
+    "data": {
+      "view": 101,
+      "replyId": 1,
+      "res": {
+        "ok": true
+      }
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 101,
+      "msg": {
+        "action": "DOCK_HELLO",
+        "provider": "qwen"
+      }
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 101,
+      "msg": {
+        "action": "DOCK_PROGRESS",
+        "stage": "selecting",
+        "detail": "Opening project \"alpha\""
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "selecting",
+        "detail": "Opening project \"alpha\"",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "Qwen"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": false,
+              "displayLabel": "DeepSeek (not opened yet)"
+            }
+          ],
+          "selectedTabId": 1,
+          "urls": [
+            "https://chat.qwen.ai/",
+            "https://chat.deepseek.com/"
+          ],
+          "docks": [
+            {
+              "stage": "selecting",
+              "detail": "Opening project \"alpha\"",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 101,
+      "msg": {
+        "action": "DOCK_PROGRESS",
+        "stage": "ready",
+        "detail": "Project \"alpha\" is open and ready"
+      }
+    }
+  },
+  {
+    "kind": "to-view-101",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "SESSION_PROBE",
+          "project": "alpha"
+        },
+        "replyId": 2
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "Qwen"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": false,
+              "displayLabel": "DeepSeek (not opened yet)"
+            }
+          ],
+          "selectedTabId": 1,
+          "urls": [
+            "https://chat.qwen.ai/",
+            "https://chat.deepseek.com/"
+          ],
+          "docks": [
+            {
+              "stage": "selecting",
+              "detail": "Opening project \"alpha\"",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "selecting",
+        "detail": "Syncing project \"alpha\"",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "to-view-101",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "DOCK_SETUP",
+          "project": "alpha"
+        },
+        "replyId": 3
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE",
+        "provider": "qwen",
+        "projectName": "alpha"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": true
+        }
+      ]
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "selecting",
+        "detail": "Syncing project \"alpha\"",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "to-view-101",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "DOCK_SETUP",
+          "project": "alpha"
+        },
+        "replyId": 4
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE",
+        "provider": "qwen",
+        "projectName": "alpha",
+        "force": true
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": true
+        }
+      ]
+    }
+  },
+  {
+    "kind": "view-reply",
+    "data": {
+      "view": 101,
+      "replyId": 4,
+      "res": {
+        "ok": true
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "selecting",
+        "detail": "Syncing project \"beta\"",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "to-view-101",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "DOCK_SETUP",
+          "project": "beta"
+        },
+        "replyId": 5
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE",
+        "provider": "qwen",
+        "projectName": "beta"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": true
+        }
+      ]
+    }
+  },
+  {
+    "kind": "view-reply",
+    "data": {
+      "view": 101,
+      "replyId": 5,
+      "res": {
+        "ok": false,
+        "error": "boom"
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "failed",
+        "detail": "boom",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "selecting",
+        "detail": "Syncing project \"gamma\"",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "to-view-101",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "DOCK_SETUP",
+          "project": "gamma"
+        },
+        "replyId": 6
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE_AND_SYNC",
+        "provider": "qwen",
+        "projectName": "gamma"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": true
+        }
+      ]
+    }
+  },
+  {
+    "kind": "view-reply",
+    "data": {
+      "view": 101,
+      "replyId": 6,
+      "res": null
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "failed",
+        "detail": "Empty answer from the AI page.",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "selecting",
+        "detail": "Syncing project \"delta\"",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "to-view-101",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "DOCK_SETUP",
+          "project": "delta"
+        },
+        "replyId": 7
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE_AND_SYNC",
+        "provider": "qwen",
+        "projectName": "delta"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": true
+        }
+      ]
+    }
+  },
+  {
+    "kind": "view-reply",
+    "data": {
+      "view": 101,
+      "replyId": 7,
+      "res": {
+        "ok": true
+      }
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 101,
+      "msg": {
+        "action": "DOCK_PROGRESS",
+        "stage": "ready",
+        "detail": "finished without a name"
+      }
+    }
+  },
+  {
+    "kind": "to-view-101",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "SESSION_PROBE",
+          "project": "delta"
+        },
+        "replyId": 8
+      }
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 101,
+      "msg": {
+        "action": "DOCK_PROGRESS",
+        "stage": "failed",
+        "detail": "Could not open sidebar."
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "failed",
+        "detail": "Could not open sidebar.",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 101,
+      "msg": {
+        "action": "DOCK_PROGRESS"
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "none",
+        "detail": "",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "Qwen"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": false,
+              "displayLabel": "DeepSeek (not opened yet)"
+            }
+          ],
+          "selectedTabId": 1,
+          "urls": [
+            "https://chat.qwen.ai/",
+            "https://chat.deepseek.com/"
+          ],
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "to-view-101",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "INJECT_PROMPT",
+          "prompt": "hello",
+          "requestId": "r1"
+        },
+        "replyId": 9
+      }
+    }
+  },
+  {
+    "kind": "view-reply",
+    "data": {
+      "view": 101,
+      "replyId": 9,
+      "res": {
+        "ok": true
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SEND_PROMPT",
+        "prompt": "hello",
+        "requestId": "r1"
+      },
+      "reply": [
+        {
+          "action": "SEND_RESULT",
+          "ok": true,
+          "tabId": 1,
+          "requestId": "r1"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "to-view-101",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "INJECT_PROMPT",
+          "prompt": "again",
+          "requestId": "r2"
+        },
+        "replyId": 10
+      }
+    }
+  },
+  {
+    "kind": "view-reply",
+    "data": {
+      "view": 101,
+      "replyId": 10,
+      "res": {
+        "ok": false,
+        "error": "Typed the prompt but the composer did not clear."
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SEND_PROMPT",
+        "prompt": "again",
+        "requestId": "r2"
+      },
+      "reply": [
+        {
+          "action": "SEND_RESULT",
+          "ok": false,
+          "error": "Typed the prompt but the composer did not clear.",
+          "tabId": 1,
+          "requestId": "r2"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 101,
+      "msg": {
+        "action": "SESSION_STATE_CHANGED",
+        "state": "busy",
+        "reason": "Receiving response",
+        "phase": "streaming"
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "SESSION_STATE_CHANGED",
+        "tabId": 1,
+        "tabUrl": "https://chat.qwen.ai/c/abc",
+        "provider": "qwen",
+        "state": "busy",
+        "reason": "Receiving response",
+        "phase": "streaming"
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SEND_PROMPT",
+        "prompt": "too soon",
+        "requestId": "r3"
+      },
+      "reply": [
+        {
+          "action": "SEND_RESULT",
+          "ok": false,
+          "error": "Target tab is busy: Receiving response.",
+          "requestId": "r3"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "busy",
+              "reason": "Receiving response",
+              "phase": "streaming",
+              "selected": true,
+              "displayLabel": "Qwen [busy]"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": false,
+              "displayLabel": "DeepSeek (not opened yet)"
+            }
+          ],
+          "selectedTabId": 1,
+          "urls": [
+            "https://chat.qwen.ai/",
+            "https://chat.deepseek.com/"
+          ],
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 101,
+      "msg": {
+        "action": "SESSION_STATE_CHANGED",
+        "state": "needs_input",
+        "reason": "",
+        "phase": "needs_input"
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "SESSION_STATE_CHANGED",
+        "tabId": 1,
+        "tabUrl": "https://chat.qwen.ai/c/abc",
+        "provider": "qwen",
+        "state": "needs_input",
+        "reason": "",
+        "phase": "needs_input"
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SEND_PROMPT",
+        "prompt": "blocked",
+        "requestId": "r3b"
+      },
+      "reply": [
+        {
+          "action": "SEND_RESULT",
+          "ok": false,
+          "error": "Target tab is needs_input.",
+          "requestId": "r3b"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 101,
+      "msg": {
+        "action": "SESSION_STATE_CHANGED",
+        "state": "ready",
+        "reason": "",
+        "phase": "idle"
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "SESSION_STATE_CHANGED",
+        "tabId": 1,
+        "tabUrl": "https://chat.qwen.ai/c/abc",
+        "provider": "qwen",
+        "state": "ready",
+        "reason": "",
+        "phase": "idle"
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "ready",
+              "reason": "",
+              "phase": "idle",
+              "selected": true,
+              "displayLabel": "Qwen [ready]"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": false,
+              "displayLabel": "DeepSeek (not opened yet)"
+            }
+          ],
+          "selectedTabId": 1,
+          "urls": [
+            "https://chat.qwen.ai/",
+            "https://chat.deepseek.com/"
+          ],
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 101,
+      "msg": {
+        "action": "RESPONSE_SCRAPED",
+        "text": "the answer",
+        "source": "qwen",
+        "captureStatus": "complete",
+        "captureReason": "",
+        "captureHow": "marker:x",
+        "requestId": "r1"
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "RECEIVE_RESPONSE",
+        "text": "the answer",
+        "source": "qwen",
+        "captureStatus": "complete",
+        "captureReason": "",
+        "captureHow": "marker:x",
+        "partialAnswer": "",
+        "thinkingTail": "",
+        "requestId": "r1",
+        "tabId": 1,
+        "fromSelectedTab": true
+      }
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 101,
+      "msg": {
+        "action": "RESPONSE_SCRAPED",
+        "text": 12345,
+        "captureStatus": "weird"
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "RECEIVE_RESPONSE",
+        "text": "",
+        "source": "",
+        "captureStatus": "unknown",
+        "captureReason": "",
+        "captureHow": "",
+        "partialAnswer": "",
+        "thinkingTail": "",
+        "requestId": null,
+        "tabId": 1,
+        "fromSelectedTab": true
+      }
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 101,
+      "msg": {
+        "action": "RESPONSE_SCRAPED",
+        "text": "cancelled",
+        "captureStatus": "failed",
+        "captureReason": "Cancelled by user.",
+        "requestId": "r2"
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "RECEIVE_RESPONSE",
+        "text": "cancelled",
+        "source": "",
+        "captureStatus": "failed",
+        "captureReason": "Cancelled by user.",
+        "captureHow": "",
+        "partialAnswer": "",
+        "thinkingTail": "",
+        "requestId": "r2",
+        "tabId": 1,
+        "fromSelectedTab": true
+      }
+    }
+  },
+  {
+    "kind": "to-view-101",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "CANCEL_CAPTURE"
+        },
+        "replyId": 11
+      }
+    }
+  },
+  {
+    "kind": "view-reply",
+    "data": {
+      "view": 101,
+      "replyId": 11,
+      "res": {
+        "ok": true
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "CANCEL_CAPTURE"
+      },
+      "reply": [
+        {
+          "action": "CANCEL_RESULT",
+          "ok": true
+        }
+      ]
+    }
+  },
+  {
+    "kind": "to-view-101",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "CANCEL_CAPTURE"
+        },
+        "replyId": 12
+      }
+    }
+  },
+  {
+    "kind": "view-reply",
+    "data": {
+      "view": 101,
+      "replyId": 12,
+      "res": {
+        "ok": false,
+        "error": "nothing to cancel"
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "CANCEL_CAPTURE"
+      },
+      "reply": [
+        {
+          "action": "CANCEL_RESULT",
+          "ok": false,
+          "error": "nothing to cancel"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "to-view-101",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "CANCEL_CAPTURE"
+        },
+        "replyId": 13
+      }
+    }
+  },
+  {
+    "kind": "view-reply",
+    "data": {
+      "view": 101,
+      "replyId": 13
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "CANCEL_CAPTURE"
+      },
+      "reply": [
+        {
+          "action": "CANCEL_RESULT",
+          "ok": false,
+          "error": "Empty answer from the AI page."
+        }
+      ]
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 999,
+      "msg": {
+        "action": "SESSION_STATE_CHANGED",
+        "state": "ready"
+      }
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 101,
+      "msg": null
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 101,
+      "msg": {
+        "action": 42
+      }
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 101,
+      "msg": {
+        "action": "SOMETHING_UNKNOWN"
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "SESSION_STATE_CHANGED",
+        "tabId": 1,
+        "state": "unknown",
+        "reason": "Tab reloaded",
+        "phase": ""
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "Qwen"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": false,
+              "displayLabel": "DeepSeek (not opened yet)"
+            }
+          ],
+          "selectedTabId": 1,
+          "urls": [
+            "https://chat.qwen.ai/",
+            "https://chat.deepseek.com/"
+          ],
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SEND_PROMPT",
+        "prompt": "to a dead page",
+        "requestId": "r4"
+      },
+      "reply": [
+        {
+          "action": "SEND_RESULT",
+          "ok": false,
+          "error": "That AI tab is not open yet. Click its tab once and let the page load.",
+          "tabId": 1,
+          "requestId": "r4"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "CANCEL_CAPTURE"
+      },
+      "reply": [
+        {
+          "action": "CANCEL_RESULT",
+          "ok": false,
+          "error": "That AI tab is not open yet. Click its tab once and let the page load."
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE",
+        "provider": "qwen",
+        "projectName": "alpha"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": true,
+          "deferred": true
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE",
+        "provider": "qwen",
+        "projectName": "alpha",
+        "force": true
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": false,
+          "error": "Open the Qwen tab once and let it load, then try Dock & Sync again."
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE_AND_SYNC",
+        "provider": "qwen",
+        "projectName": "alpha"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": false,
+          "error": "Open the Qwen tab once and let it load, then try Dock & Sync again."
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SELECT_TARGET",
+        "tabId": 2
+      },
+      "reply": [
+        {
+          "action": "SELECT_RESULT",
+          "ok": true,
+          "selectedTabId": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": false,
+              "displayLabel": "Qwen"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "DeepSeek (not opened yet)"
+            }
+          ]
+        },
+        {
+          "action": "TARGET_CHANGED",
+          "selectedTabId": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": false,
+              "displayLabel": "Qwen"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "DeepSeek (not opened yet)"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SEND_PROMPT",
+        "prompt": "no tab yet",
+        "requestId": "r5"
+      },
+      "reply": [
+        {
+          "action": "SEND_RESULT",
+          "ok": false,
+          "error": "Click the DeepSeek tab once, log in, and wait for the chat page to load. Then try again.",
+          "requestId": "r5"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "to-view-102",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "INJECT_PROMPT",
+          "prompt": "to deepseek",
+          "requestId": "r6"
+        },
+        "replyId": 14
+      }
+    }
+  },
+  {
+    "kind": "view-reply",
+    "data": {
+      "view": 102,
+      "replyId": 14,
+      "res": {
+        "ok": true
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SEND_PROMPT",
+        "prompt": "to deepseek",
+        "requestId": "r6"
+      },
+      "reply": [
+        {
+          "action": "SEND_RESULT",
+          "ok": true,
+          "tabId": 2,
+          "requestId": "r6"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 102,
+      "msg": {
+        "action": "SESSION_STATE_CHANGED",
+        "state": "unavailable",
+        "reason": "Unsupported provider host: chat.deepseek.com",
+        "phase": "unsupported"
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "SESSION_STATE_CHANGED",
+        "tabId": 2,
+        "tabUrl": "https://chat.deepseek.com/a/chat/s/xyz",
+        "provider": "deepseek",
+        "state": "unavailable",
+        "reason": "Unsupported provider host: chat.deepseek.com",
+        "phase": "unsupported"
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SEND_PROMPT",
+        "prompt": "to deepseek 2",
+        "requestId": "r7"
+      },
+      "reply": [
+        {
+          "action": "SEND_RESULT",
+          "ok": false,
+          "error": "Target tab is unavailable: Unsupported provider host: chat.deepseek.com.",
+          "requestId": "r7"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 102,
+      "msg": {
+        "action": "DOCK_PROGRESS",
+        "stage": "ready",
+        "detail": "Project \"x\" is ready"
+      }
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 102,
+      "msg": {
+        "action": "RESPONSE_SCRAPED",
+        "text": "from deepseek",
+        "captureStatus": "complete",
+        "requestId": "r6"
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "RECEIVE_RESPONSE",
+        "text": "from deepseek",
+        "source": "",
+        "captureStatus": "complete",
+        "captureReason": "",
+        "captureHow": "",
+        "partialAnswer": "",
+        "thinkingTail": "",
+        "requestId": "r6",
+        "tabId": 2,
+        "fromSelectedTab": true
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SELECT_TARGET",
+        "tabId": 1
+      },
+      "reply": [
+        {
+          "action": "SELECT_RESULT",
+          "ok": true,
+          "selectedTabId": 1,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "Qwen"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unavailable",
+              "reason": "Unsupported provider host: chat.deepseek.com",
+              "phase": "unsupported",
+              "selected": false,
+              "displayLabel": "DeepSeek [unavailable]"
+            }
+          ]
+        },
+        {
+          "action": "TARGET_CHANGED",
+          "selectedTabId": 1,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "Qwen"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unavailable",
+              "reason": "Unsupported provider host: chat.deepseek.com",
+              "phase": "unsupported",
+              "selected": false,
+              "displayLabel": "DeepSeek [unavailable]"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 102,
+      "msg": {
+        "action": "RESPONSE_SCRAPED",
+        "text": "late reply from deepseek",
+        "captureStatus": "complete",
+        "requestId": "r6"
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "RECEIVE_RESPONSE",
+        "text": "late reply from deepseek",
+        "source": "",
+        "captureStatus": "complete",
+        "captureReason": "",
+        "captureHow": "",
+        "partialAnswer": "",
+        "thinkingTail": "",
+        "requestId": "r6",
+        "tabId": 2,
+        "fromSelectedTab": false
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "Qwen"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unavailable",
+              "reason": "Unsupported provider host: chat.deepseek.com",
+              "phase": "unsupported",
+              "selected": false,
+              "displayLabel": "DeepSeek [unavailable]"
+            }
+          ],
+          "selectedTabId": 1,
+          "urls": [
+            "https://chat.qwen.ai/",
+            "https://chat.deepseek.com/"
+          ],
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "section",
+    "data": "dynamic"
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 0,
+          "tabs": [],
+          "selectedTabId": null,
+          "urls": [],
+          "docks": []
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SELECT_TARGET",
+        "tabId": 1
+      },
+      "reply": [
+        {
+          "action": "SELECT_RESULT",
+          "ok": false,
+          "error": "That tab is not an available AI chat tab."
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SEND_PROMPT",
+        "prompt": "hi",
+        "requestId": "d0"
+      },
+      "reply": [
+        {
+          "action": "SEND_RESULT",
+          "ok": false,
+          "error": "No AI tab is selected.",
+          "requestId": "d0"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "CANCEL_CAPTURE"
+      },
+      "reply": [
+        {
+          "action": "CANCEL_RESULT",
+          "ok": false,
+          "error": "No AI tab is selected."
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE",
+        "provider": "qwen",
+        "projectName": "p"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": true,
+          "deferred": true
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE",
+        "provider": "qwen",
+        "projectName": "p",
+        "force": true
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": false,
+          "error": "No AI tab is selected. Connect an agent first, then try Dock & Sync again."
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE_AND_SYNC",
+        "provider": "qwen",
+        "projectName": "p"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": false,
+          "error": "No AI tab is selected. Connect an agent first, then try Dock & Sync again."
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE_AND_SYNC",
+        "provider": "nope",
+        "projectName": "p"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": false,
+          "error": "No AI tab is selected. Connect an agent first, then try Dock & Sync again."
+        }
+      ]
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "createAgent unknown site",
+      "value": null
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "TARGET_CHANGED",
+        "selectedTabId": 1,
+        "tabs": [
+          {
+            "tabId": 1,
+            "url": "https://chat.qwen.ai/",
+            "title": "Qwen",
+            "provider": "qwen",
+            "state": "unknown",
+            "reason": "not opened yet",
+            "phase": "",
+            "selected": true,
+            "displayLabel": "Qwen (not opened yet)"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "createAgent qwen",
+      "value": 1
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "createAgent qwen again (no second agent)",
+      "value": 1
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 1,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "Qwen (not opened yet)"
+            }
+          ],
+          "selectedTabId": 1,
+          "urls": [
+            "https://chat.qwen.ai/"
+          ],
+          "docks": []
+        }
+      ]
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "none",
+        "detail": "",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 1,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "Qwen"
+            }
+          ],
+          "selectedTabId": 1,
+          "urls": [
+            "https://chat.qwen.ai/"
+          ],
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "TARGET_CHANGED",
+        "selectedTabId": 1,
+        "tabs": [
+          {
+            "tabId": 1,
+            "url": "https://chat.qwen.ai/",
+            "title": "Qwen",
+            "provider": "qwen",
+            "state": "unknown",
+            "reason": "",
+            "phase": "",
+            "selected": true,
+            "displayLabel": "Qwen"
+          },
+          {
+            "tabId": 2,
+            "url": "https://chat.deepseek.com/",
+            "title": "DeepSeek",
+            "provider": "deepseek",
+            "state": "unknown",
+            "reason": "not opened yet",
+            "phase": "",
+            "selected": false,
+            "displayLabel": "DeepSeek (not opened yet)"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "createAgent deepseek",
+      "value": 2
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 201,
+      "msg": {
+        "action": "SESSION_STATE_CHANGED",
+        "state": "ready",
+        "reason": "",
+        "phase": "idle"
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "SESSION_STATE_CHANGED",
+        "tabId": 1,
+        "tabUrl": "https://chat.qwen.ai/",
+        "provider": "qwen",
+        "state": "ready",
+        "reason": "",
+        "phase": "idle"
+      }
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 202,
+      "msg": {
+        "action": "SESSION_STATE_CHANGED",
+        "state": "unavailable",
+        "reason": "Unsupported provider host: chat.deepseek.com",
+        "phase": "unsupported"
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "SESSION_STATE_CHANGED",
+        "tabId": 2,
+        "tabUrl": "https://chat.deepseek.com/",
+        "provider": "deepseek",
+        "state": "unavailable",
+        "reason": "Unsupported provider host: chat.deepseek.com",
+        "phase": "unsupported"
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "ready",
+              "reason": "",
+              "phase": "idle",
+              "selected": true,
+              "displayLabel": "Qwen [ready]"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unavailable",
+              "reason": "Unsupported provider host: chat.deepseek.com",
+              "phase": "unsupported",
+              "selected": false,
+              "displayLabel": "DeepSeek [unavailable]"
+            }
+          ],
+          "selectedTabId": 1,
+          "urls": [
+            "https://chat.qwen.ai/",
+            "https://chat.deepseek.com/"
+          ],
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "to-view-201",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "INJECT_PROMPT",
+          "prompt": "to qwen",
+          "requestId": "d1"
+        },
+        "replyId": 1
+      }
+    }
+  },
+  {
+    "kind": "view-reply",
+    "data": {
+      "view": 201,
+      "replyId": 1,
+      "res": {
+        "ok": true
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SEND_PROMPT",
+        "prompt": "to qwen",
+        "requestId": "d1"
+      },
+      "reply": [
+        {
+          "action": "SEND_RESULT",
+          "ok": true,
+          "tabId": 1,
+          "requestId": "d1"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 201,
+      "msg": {
+        "action": "RESPONSE_SCRAPED",
+        "text": "qwen answer",
+        "source": "qwen",
+        "captureStatus": "complete",
+        "requestId": "d1"
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "RECEIVE_RESPONSE",
+        "text": "qwen answer",
+        "source": "qwen",
+        "captureStatus": "complete",
+        "captureReason": "",
+        "captureHow": "",
+        "partialAnswer": "",
+        "thinkingTail": "",
+        "requestId": "d1",
+        "tabId": 1,
+        "fromSelectedTab": true
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SELECT_TARGET",
+        "tabId": 2
+      },
+      "reply": [
+        {
+          "action": "SELECT_RESULT",
+          "ok": true,
+          "selectedTabId": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "ready",
+              "reason": "",
+              "phase": "idle",
+              "selected": false,
+              "displayLabel": "Qwen [ready]"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unavailable",
+              "reason": "Unsupported provider host: chat.deepseek.com",
+              "phase": "unsupported",
+              "selected": true,
+              "displayLabel": "DeepSeek [unavailable]"
+            }
+          ]
+        },
+        {
+          "action": "TARGET_CHANGED",
+          "selectedTabId": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "ready",
+              "reason": "",
+              "phase": "idle",
+              "selected": false,
+              "displayLabel": "Qwen [ready]"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unavailable",
+              "reason": "Unsupported provider host: chat.deepseek.com",
+              "phase": "unsupported",
+              "selected": true,
+              "displayLabel": "DeepSeek [unavailable]"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SEND_PROMPT",
+        "prompt": "to deepseek",
+        "requestId": "d2"
+      },
+      "reply": [
+        {
+          "action": "SEND_RESULT",
+          "ok": false,
+          "error": "Target tab is unavailable: Unsupported provider host: chat.deepseek.com.",
+          "requestId": "d2"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 201,
+      "msg": {
+        "action": "RESPONSE_SCRAPED",
+        "text": "late qwen answer",
+        "captureStatus": "complete",
+        "requestId": "d1"
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "RECEIVE_RESPONSE",
+        "text": "late qwen answer",
+        "source": "",
+        "captureStatus": "complete",
+        "captureReason": "",
+        "captureHow": "",
+        "partialAnswer": "",
+        "thinkingTail": "",
+        "requestId": "d1",
+        "tabId": 1,
+        "fromSelectedTab": false
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "SELECT_TARGET",
+        "tabId": 1
+      },
+      "reply": [
+        {
+          "action": "SELECT_RESULT",
+          "ok": true,
+          "selectedTabId": 1,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "ready",
+              "reason": "",
+              "phase": "idle",
+              "selected": true,
+              "displayLabel": "Qwen [ready]"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unavailable",
+              "reason": "Unsupported provider host: chat.deepseek.com",
+              "phase": "unsupported",
+              "selected": false,
+              "displayLabel": "DeepSeek [unavailable]"
+            }
+          ]
+        },
+        {
+          "action": "TARGET_CHANGED",
+          "selectedTabId": 1,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "ready",
+              "reason": "",
+              "phase": "idle",
+              "selected": true,
+              "displayLabel": "Qwen [ready]"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unavailable",
+              "reason": "Unsupported provider host: chat.deepseek.com",
+              "phase": "unsupported",
+              "selected": false,
+              "displayLabel": "DeepSeek [unavailable]"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "selecting",
+        "detail": "Syncing project \"alpha\"",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "to-view-201",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "DOCK_SETUP",
+          "project": "alpha"
+        },
+        "replyId": 2
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "DOCK_ENSURE_AND_SYNC",
+        "provider": "qwen",
+        "projectName": "alpha"
+      },
+      "reply": [
+        {
+          "action": "DOCK_RESULT",
+          "ok": true
+        }
+      ]
+    }
+  },
+  {
+    "kind": "view-reply",
+    "data": {
+      "view": 201,
+      "replyId": 2,
+      "res": {
+        "ok": true
+      }
+    }
+  },
+  {
+    "kind": "from-view",
+    "data": {
+      "view": 201,
+      "msg": {
+        "action": "DOCK_PROGRESS",
+        "stage": "ready",
+        "detail": "Project \"alpha\" is open and ready"
+      }
+    }
+  },
+  {
+    "kind": "to-view-201",
+    "data": {
+      "channel": "transport:to-view",
+      "payload": {
+        "msg": {
+          "action": "SESSION_PROBE",
+          "project": "alpha"
+        },
+        "replyId": 3
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "ready",
+              "reason": "",
+              "phase": "idle",
+              "selected": true,
+              "displayLabel": "Qwen [ready]"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unavailable",
+              "reason": "Unsupported provider host: chat.deepseek.com",
+              "phase": "unsupported",
+              "selected": false,
+              "displayLabel": "DeepSeek [unavailable]"
+            }
+          ],
+          "selectedTabId": 1,
+          "urls": [
+            "https://chat.qwen.ai/",
+            "https://chat.deepseek.com/"
+          ],
+          "docks": [
+            {
+              "stage": "selecting",
+              "detail": "Syncing project \"alpha\"",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "section",
+    "data": "close"
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "TARGET_CHANGED",
+        "selectedTabId": 1,
+        "tabs": [
+          {
+            "tabId": 1,
+            "url": "https://chat.qwen.ai/",
+            "title": "Qwen",
+            "provider": "qwen",
+            "state": "unknown",
+            "reason": "not opened yet",
+            "phase": "",
+            "selected": true,
+            "displayLabel": "Qwen (not opened yet)"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "TARGET_CHANGED",
+        "selectedTabId": 1,
+        "tabs": [
+          {
+            "tabId": 1,
+            "url": "https://chat.qwen.ai/",
+            "title": "Qwen",
+            "provider": "qwen",
+            "state": "unknown",
+            "reason": "not opened yet",
+            "phase": "",
+            "selected": true,
+            "displayLabel": "Qwen (not opened yet)"
+          },
+          {
+            "tabId": 2,
+            "url": "https://chat.deepseek.com/",
+            "title": "DeepSeek",
+            "provider": "deepseek",
+            "state": "unknown",
+            "reason": "not opened yet",
+            "phase": "",
+            "selected": false,
+            "displayLabel": "DeepSeek (not opened yet)"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "created qwen",
+      "value": 1
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "created deepseek",
+      "value": 2
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "none",
+        "detail": "",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1
+      }
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 2,
+          "tabs": [
+            {
+              "tabId": 1,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "Qwen"
+            },
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": false,
+              "displayLabel": "DeepSeek"
+            }
+          ],
+          "selectedTabId": 1,
+          "urls": [
+            "https://chat.qwen.ai/",
+            "https://chat.deepseek.com/"
+          ],
+          "docks": [
+            {
+              "stage": "none",
+              "detail": "",
+              "project": "",
+              "provider": "qwen",
+              "tabId": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "DOCK_STATE",
+        "stage": "none",
+        "detail": "",
+        "project": "",
+        "provider": "qwen",
+        "tabId": 1,
+        "removed": true
+      }
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "TARGET_CHANGED",
+        "selectedTabId": 2,
+        "tabs": [
+          {
+            "tabId": 2,
+            "url": "https://chat.deepseek.com/",
+            "title": "DeepSeek",
+            "provider": "deepseek",
+            "state": "unknown",
+            "reason": "",
+            "phase": "",
+            "selected": true,
+            "displayLabel": "DeepSeek"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "remove qwen (current target)",
+      "value": true
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 1,
+          "tabs": [
+            {
+              "tabId": 2,
+              "url": "https://chat.deepseek.com/",
+              "title": "DeepSeek",
+              "provider": "deepseek",
+              "state": "unknown",
+              "reason": "",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "DeepSeek"
+            }
+          ],
+          "selectedTabId": 2,
+          "urls": [
+            "https://chat.deepseek.com/"
+          ],
+          "docks": []
+        }
+      ]
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "TARGET_CHANGED",
+        "selectedTabId": null,
+        "tabs": []
+      }
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "remove deepseek (last agent)",
+      "value": true
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 0,
+          "tabs": [],
+          "selectedTabId": null,
+          "urls": [],
+          "docks": []
+        }
+      ]
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "remove nonexistent",
+      "value": false
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "remove qwen again",
+      "value": false
+    }
+  },
+  {
+    "kind": "forge-push",
+    "data": {
+      "channel": "transport:to-forge",
+      "payload": {
+        "action": "TARGET_CHANGED",
+        "selectedTabId": 3,
+        "tabs": [
+          {
+            "tabId": 3,
+            "url": "https://chat.qwen.ai/",
+            "title": "Qwen",
+            "provider": "qwen",
+            "state": "unknown",
+            "reason": "not opened yet",
+            "phase": "",
+            "selected": true,
+            "displayLabel": "Qwen (not opened yet)"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "call",
+    "data": {
+      "what": "reconnect qwen",
+      "value": 3
+    }
+  },
+  {
+    "kind": "reply",
+    "data": {
+      "request": {
+        "action": "PING"
+      },
+      "reply": [
+        {
+          "action": "PING_RESULT",
+          "ok": true,
+          "aiTabs": 1,
+          "tabs": [
+            {
+              "tabId": 3,
+              "url": "https://chat.qwen.ai/",
+              "title": "Qwen",
+              "provider": "qwen",
+              "state": "unknown",
+              "reason": "not opened yet",
+              "phase": "",
+              "selected": true,
+              "displayLabel": "Qwen (not opened yet)"
+            }
+          ],
+          "selectedTabId": 3,
+          "urls": [
+            "https://chat.qwen.ai/"
+          ],
+          "docks": []
+        }
+      ]
+    }
+  }
+]

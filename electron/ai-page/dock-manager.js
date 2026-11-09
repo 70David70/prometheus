@@ -1,7 +1,8 @@
-// extension/dock-manager.js
+// electron/ai-page/dock-manager.js
 (() => {
   if (window.top !== window) return;   // run only in the main page, not in iframes
   if (globalThis.__cockpitDockManagerLoaded) return;
+  globalThis.__cockpitDockManagerLoaded = true;
 
   const D = globalThis.CockpitDOM;
   const adapter = (globalThis.CockpitAdapters || []).find(a => a.hostTest && a.hostTest.test(location.hostname));
@@ -132,7 +133,7 @@
     while (Date.now() - start < timeoutMs) {
       const item = findProjectItem(name);
       if (item) return item;
-      const count = document.querySelectorAll('.project-item').length;
+      const count = document.querySelectorAll(PROJ.item).length;
       if (count !== lastCount) { lastCount = count; stableSince = Date.now(); }
       else if (Date.now() - start > 6000 && Date.now() - stableSince > 4000) return null;
       await sleep(300);
@@ -215,12 +216,12 @@
     const composer = await waitFor(() => D.firstVisible(S.composer), 40000);
     if (!composer) { report('failed', 'Chat input never appeared.'); return; }
     if (!project) { report('ready', 'No project selected in Forge'); return; }
-    if (!PROJ) { report('ready', adapter.name + ' has no project automation'); return; }
+        if (!PROJ) { report('ready', adapter.name + ' has no project automation'); return; }
 
-    await humanSleep(1500, 2500);
+    await humanSleep(300, 600);
     report('selecting', 'Ensuring sidebar is open');
-    if (!(await ensureSidebarOpen())) { report('failed', 'Could not open sidebar.'); return; }
-    await humanSleep(1000, 2000);
+        if (!(await ensureSidebarOpen())) { report('failed', 'Could not open sidebar.'); return; }
+    await humanSleep(200, 400);
 
     report('selecting', 'Looking for project "' + project + '"');
     let item = await waitForProjectItem(project, 15000);
@@ -235,8 +236,8 @@
       return;
     }
 
-    report('selecting', 'Opening project "' + project + '"');
-    await humanSleep(400, 800);
+        report('selecting', 'Opening project "' + project + '"');
+    await humanSleep(150, 300);
     const beforeUrl = location.href;
 
     // Click each part of the row (innermost first) until the project becomes active
@@ -260,11 +261,11 @@
       return;
     }
 
-    if (!(await waitFor(() => D.firstVisible(S.composer), 15000))) {
+        if (!(await waitFor(() => D.firstVisible(S.composer), 15000))) {
       report('failed', 'Project selected, but no chat input appeared.');
       return;
     }
-    await humanSleep(500, 1000);
+    await humanSleep(200, 400);
     report('ready', 'Project "' + project + '" is open and ready');
   }
 

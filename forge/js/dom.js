@@ -58,3 +58,30 @@ export function updateLoopStatus(text) {
   const el = $("loopStatus");
   if (el) el.textContent = "Loop: " + text;
 }
+
+// Replacement for window.prompt(), which Electron does not support.
+// Renders the shared #askDialog from index.html as a modal.
+// Returns the entered string, or null if the user cancels.
+export function askUser(label, defaultValue = '') {
+  return new Promise((resolve) => {
+    const dialog = $('askDialog');
+    const input = $('askDialogInput');
+    const labelEl = $('askDialogLabel');
+    const okBtn = $('askDialogOkBtn');
+    const cancelBtn = $('askDialogCancelBtn');
+
+    labelEl.textContent = label;
+    input.value = defaultValue;
+
+    okBtn.onclick = () => { dialog.close(); resolve(input.value); };
+    cancelBtn.onclick = () => { dialog.close(); resolve(null); };
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); okBtn.click(); }
+      else if (e.key === 'Escape') { e.preventDefault(); cancelBtn.click(); }
+    };
+
+    dialog.showModal();
+    input.focus();
+    input.select();
+  });
+}

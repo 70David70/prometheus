@@ -3,8 +3,9 @@
 // path discovery, project tree loading, and file read API calls.
 // NOTE: SETTINGS_KEY is a legacy identifier and must NOT be renamed.
 
-import { $, toast, autoGrow } from './dom.js';
+import { $, toast, autoGrow, askUser } from './dom.js';
 import { scheduleSave } from './state.js';
+import { workspaceStore } from './store.js';
 
 const SETTINGS_KEY = "qwen-cockpit-settings";
 
@@ -36,6 +37,7 @@ export function appendToTerminal(jobId, stream, chunk) {
     span.className = stream; // 'stdout' or 'stderr'
     span.textContent = chunk;
     outEl.appendChild(span);
+    while (outEl.childNodes.length > 3000) outEl.removeChild(outEl.firstChild);
 
     // Auto-scroll to bottom
     outEl.scrollTop = outEl.scrollHeight;
@@ -84,14 +86,6 @@ export function connectBridgeEvents() {
         console.log('[Prometheus SSE] Connected to bridge push spine');
     });
 
-    eventSource.onmessage = (e) => {
-        console.log('[Prometheus SSE] Message:', e.data);
-    };
-
-    eventSource.addEventListener('test_ping', (e) => {
-        console.log('[Prometheus SSE] 🎉 Received push from bridge:', JSON.parse(e.data));
-    });
-
     // --- LIVE COMMAND STREAMING ---
     eventSource.addEventListener('command_output', (e) => {
         try {
@@ -130,6 +124,37 @@ export function saveSettings() {
 
 export function bridgeHeaders() {
     return { "Content-Type": "application/json", "X-Bridge-Token": bridgeSettings.token };
+}
+
+export function newJobId() {
+    return 'job_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+}
+
+// POST /run. Returns { res, data } so callers can inspect the HTTP status.
+export async function postRun(command, cwd, jobId) {
+    const res = await fetch(bridgeSettings.url + "/run", {
+        method: "POST",
+        headers: bridgeHeaders(),
+        body: JSON.stringify({ command: command, cwd: cwd, jobId: jobId })
+    });
+    const data = await res.json();
+    return { res, data };
+}
+
+export async function fetchTools() {
+    const res = await fetch(bridgeSettings.url + "/api/tools", { headers: bridgeHeaders() });
+    if (!res.ok) throw new Error("Tools request failed (HTTP " + res.status + ")");
+    const data = await res.json();
+    return data.tools || [];
+}
+
+export async function executeTool(name, args) {
+    const res = await fetch(bridgeSettings.url + "/api/tools/" + encodeURIComponent(name) + "/execute", {
+        method: "POST",
+        headers: bridgeHeaders(),
+        body: JSON.stringify(args || {})
+    });
+    return await res.json();
 }
 
 export async function checkBridgeConnection(quiet) {
@@ -193,6 +218,7 @@ export async function checkBridgeConnection(quiet) {
 
         // Establish the persistent SSE push channel
         connectBridgeEvents();
+        window.dispatchEvent(new Event('bridge-authenticated'));
 
         if (el) {
             el.textContent =
@@ -234,19 +260,14 @@ export async function executeCommand(command) {
     }
 
     const cwd = ($("projectPath").value || "").trim();
-    const jobId = 'job_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+    const jobId = newJobId();
 
     // Show the live terminal
     showTerminal(jobId, command);
     toast("Running: " + command);
 
     try {
-        const res = await fetch(bridgeSettings.url + "/run", {
-            method: "POST",
-            headers: bridgeHeaders(),
-            body: JSON.stringify({ command: command, cwd: cwd, jobId: jobId })
-        });
-        const data = await res.json();
+        const { res, data } = await postRun(command, cwd, jobId);
 
         if (res.status === 401) {
             alert("Bridge rejected the token.\n\nGet it with:\ncat ~/.config/qwen-cockpit/bridge-token");
@@ -300,7 +321,7 @@ export async function findProjectPath(dirNameGuess) {
     }
 
     const guess = dirNameGuess || "";
-    const name = prompt("Search your home folder for a directory named:", guess);
+    const name = await askUser("Search your home folder for a directory named:", guess);
     if (!name || !name.trim()) return;
 
     toast("Searching for " + name.trim() + " ...");
@@ -336,18 +357,18 @@ export async function findProjectPath(dirNameGuess) {
         }
 
         if (matches.length === 1) {
-            $("projectPath").value = matches[0];
+            workspaceStore.setKey('projectPath', matches[0]);
             scheduleSave();
             toast("Project path set");
             return;
         }
 
         const list = matches.map(function (m, i) { return (i + 1) + ". " + m; }).join("\n");
-        const choice = prompt("Multiple matches. Type a number:\n\n" + list, "1");
+        const choice = await askUser("Multiple matches. Type a number:\n\n" + list, "1");
         const idx = parseInt(choice, 10) - 1;
 
         if (matches[idx]) {
-            $("projectPath").value = matches[idx];
+            workspaceStore.setKey('projectPath', matches[idx]);
             scheduleSave();
             toast("Project path set");
         }
@@ -485,8 +506,13 @@ export async function loadRequestedFiles(paths) {
         ].filter(Boolean).join("\n\n");
     }
 
-    $("currentCode").value = combinedCode;
-    autoGrow($("currentCode"));
+    // Write via the reactive store, not the DOM. buildPrompt() reads
+    // workspaceStore (via getCurrentState()), and only a setKey call reaches
+    // it — a direct $("currentCode").value write lands in the textarea but
+    // never reaches the next generated prompt. Same fix as loadProjectTree.
+    // bindElement's store->DOM listener updates the textarea and calls
+    // autoGrow automatically, so no explicit autoGrow here.
+    workspaceStore.setKey('currentCode', combinedCode);
 
     const status =
         failures.length === 0 && loadedPaths.length === requested.length
@@ -538,17 +564,49 @@ export async function loadRequestedFiles(paths) {
     };
 }
 
-export async function loadProjectTree() {
+// Remove the auto-loaded REQUESTED FILES block from CURRENT CODE/DATA.
+//
+// The block (delimited by PROMETHEUS REQUESTED FILES START/END) is a "response
+// to the AI's read_files question". Once the report containing it has been sent,
+// the file contents are in the AI's conversation history and re-including them
+// on subsequent prompts is redundant. User-pasted code outside the markers is
+// never touched.
+//
+// Returns true if a block was removed, false if there was nothing to clear.
+export function clearRequestedFilesBlock() {
+    const startMarker = "----- PROMETHEUS REQUESTED FILES START -----";
+    const endMarker = "----- PROMETHEUS REQUESTED FILES END -----";
+    const current = workspaceStore.get().currentCode || '';
+    const startIndex = current.indexOf(startMarker);
+    if (startIndex === -1) return false;
+    const endIndex = current.indexOf(endMarker, startIndex);
+    if (endIndex === -1) return false;
+
+    const before = current.slice(0, startIndex).trimEnd();
+    const after = current.slice(endIndex + endMarker.length).trimStart();
+    const cleaned = [before, after].filter(Boolean).join("\n\n");
+
+    workspaceStore.setKey('currentCode', cleaned);
+    scheduleSave();
+    return true;
+}
+
+export async function loadProjectTree(opts = {}) {
+    // opts.silent: skip success toasts (used for automatic refresh before Build).
+    // Failures still toast — a stale tree with no warning is worse than one line
+    // of noise.
+    const silent = !!opts.silent;
+
     if (!(await checkBridgeConnection(true))) {
         $("treeStatus").textContent = "Bridge offline";
-        toast("Bridge offline — cannot load tree");
-        return;
+        if (!silent) toast("Bridge offline — cannot load tree");
+        return false;
     }
     const cwd = ($("projectPath").value || "").trim();
     if (!cwd) {
         $("treeStatus").textContent = "Set a project path first";
-        toast("Set a Project path first");
-        return;
+        if (!silent) toast("Set a Project path first");
+        return false;
     }
     $("treeStatus").textContent = "Loading...";
     try {
@@ -560,7 +618,7 @@ export async function loadProjectTree() {
         if (!res.ok || data.error) {
             $("treeStatus").textContent = data.error || ("HTTP " + res.status);
             toast("Tree failed: " + (data.error || res.status));
-            return;
+            return false;
         }
         const tree = data.tree || "(empty)";
         const startMarker = "----- PROMETHEUS PROJECT TREE START -----";
@@ -572,7 +630,16 @@ export async function loadProjectTree() {
             endMarker
         ].join("\n");
 
-        const existing = $("manifest").value || "";
+        // Read and write through the reactive store, not the DOM.
+        //
+        // Why this matters: buildPrompt() -> getCurrentState() reads
+        // workspaceStore, which is only kept in sync with the textarea by
+        // bindElement's input-event listener. Writing $("manifest").value
+        // directly bypasses that listener, so the DOM would show the fresh
+        // tree while the store — and therefore the built prompt — kept the
+        // old one. The store -> DOM direction of bindElement updates the
+        // textarea as a side effect of setKey().
+        const existing = workspaceStore.get().manifest || '';
         const startIndex = existing.indexOf(startMarker);
         const endIndex = startIndex >= 0
             ? existing.indexOf(endMarker, startIndex)
@@ -600,13 +667,14 @@ export async function loadProjectTree() {
             ].filter(Boolean).join("\n\n");
         }
 
-        $("manifest").value = nextManifest;
-        autoGrow($("manifest"));
+        workspaceStore.setKey('manifest', nextManifest);
         $("treeStatus").textContent = "Loaded into FILE MANIFEST" + (data.truncated ? " (truncated)" : "");
         scheduleSave();
-        toast("Project tree loaded into FILE MANIFEST");
+        if (!silent) toast("Project tree loaded into FILE MANIFEST");
+        return true;
     } catch (err) {
         $("treeStatus").textContent = "Error: " + err.message;
         toast("Tree error: " + err.message);
+        return false;
     }
 }

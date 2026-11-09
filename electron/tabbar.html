@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+  <style>
+    body { margin: 0; background: #0b1220; font-family: system-ui, sans-serif; }
+    #bar { display: flex; align-items: center; gap: 12px; padding: 6px 8px; }
+    #tabs, #connect { display: flex; gap: 6px; align-items: center; }
+    #connect { margin-left: auto; }
+    button, select { background: #1a2744; color: #cbd5e1; border: 1px solid #28406b; border-radius: 6px; padding: 6px 12px; font-size: 14px; }
+    button { cursor: pointer; }
+    button.active { background: #1d4ed8; border-color: #3b82f6; color: white; }
+    button.connect { background: #14532d; border-color: #166534; color: white; }
+    button:disabled { opacity: 0.45; cursor: default; }
+    #tabs button { display: inline-flex; align-items: center; }
+    .tab-label { vertical-align: middle; }
+    .tab-close {
+      display: inline-block;
+      margin-left: 8px;
+      padding: 0 4px;
+      border-radius: 3px;
+      font-size: 15px;
+      line-height: 1;
+      opacity: 0.55;
+    }
+    .tab-close:hover { opacity: 1; background: rgba(255,255,255,0.15); }
+    select { min-width: 190px; }
+  </style>
+</head>
+<body><div id="bar"></div></body>
+</html>
