@@ -3,10 +3,30 @@
 export const $ = (id) => document.getElementById(id);
 
 export function toast(message) {
-  const el = $("toast");
-  el.textContent = message;
-  el.style.opacity = "1";
-  setTimeout(() => { el.style.opacity = "0"; }, 2200);
+  const text = String(message == null ? '' : message);
+  if (!text) return;
+  let stack = $('toastStack');
+  if (!stack) {
+    stack = document.createElement('div');
+    stack.id = 'toastStack';
+    document.body.appendChild(stack);
+  }
+  for (const old of Array.from(stack.children)) if (old.dataset.text === text) old.remove();
+  while (stack.children.length >= 4) stack.firstElementChild.remove();
+
+  const item = document.createElement('div');
+  item.className = 'toast-item' +
+    (/fail|error|could not|cannot|blocked|rejected|unavailable|not allowed/i.test(text) ? ' bad' : '');
+  item.dataset.text = text;
+  item.textContent = text;
+  const close = () => {
+    if (!item.isConnected || item.classList.contains('leaving')) return;
+    item.classList.add('leaving');
+    setTimeout(() => item.remove(), 220);
+  };
+  item.addEventListener('click', close);
+  stack.appendChild(item);
+  setTimeout(close, Math.min(9000, 2400 + text.length * 40));
 }
 
 export async function copyText(text) {

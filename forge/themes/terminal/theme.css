@@ -1,0 +1,10 @@
+.tm-scan { position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .18) 0 1px, transparent 1px 3px); opacity: .35; animation: tmFlick 6s steps(1) infinite; }
+.tm-vig { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, .45)); }
+@keyframes tmFlick { 50% { opacity: .28; } 52% { opacity: .4; } }
+@keyframes tmBlink { 50% { opacity: 0; } }
+.chat-bubble.assistant, .chat-bubble.user { border-radius: 0; }
+.chat-bubble.assistant.streaming::after { content: "█"; margin-left: 4px; color: var(--accent-green); animation: tmBlink 1s steps(1) infinite; }
+.th-face { border-radius: 2px; font-family: var(--font-mono); font-size: 13px; color: var(--accent-green); background: #030603; }
+html[data-generating="1"] .th-face::after { content: " █"; animation: tmBlink .6s steps(1) infinite; }
+.th-say { border-radius: 2px; background: #0b110b; color: var(--accent-green); border: 1px solid var(--border-light); }
+.chat-row.assistant .th-tag { color: var(--accent-blue-light); }

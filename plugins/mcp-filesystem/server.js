@@ -1,59 +1,75 @@
 // plugins/mcp-filesystem/server.js
+const fs = require("fs");
 const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
 const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
 
+// plugin.json config: "allowedDirs": ["/abs/path/a", "/abs/path/b"]  (the old single "allowedDir" still works)
+function resolveDirs(config) {
+    const list = [];
+    if (Array.isArray(config.allowedDirs)) list.push(...config.allowedDirs);
+    if (config.allowedDir) list.push(config.allowedDir);
+    const ok = [];
+    for (const d of list) {
+        if (typeof d !== "string" || !d.trim()) continue;
+        if (!fs.existsSync(d)) { console.warn(`[MCP Filesystem] Skipping "${d}": folder does not exist (paths are case-sensitive).`); continue; }
+        ok.push(d);
+    }
+    return Array.from(new Set(ok));
+}
+
+// MCP results can hold text, images or resources. Never print "undefined".
+function textOf(result) {
+    const parts = Array.isArray(result.content) ? result.content : [];
+    const text = parts
+        .map((c) => (c && c.type === "text") ? String(c.text) : (c && c.type ? `[${c.type} content not shown]` : ""))
+        .filter(Boolean)
+        .join("\n");
+    if (text) return text;
+    if (result.structuredContent !== undefined) return JSON.stringify(result.structuredContent);
+    return "";
+}
+
 module.exports = {
     init: async (app, registry, config) => {
-        const allowedDir = config.allowedDir || process.cwd();
-        console.log(`[MCP Filesystem] Starting MCP server for directory: ${allowedDir}`);
+        const dirs = resolveDirs(config || {});
+        if (!dirs.length) {
+            console.error("[MCP Filesystem] Not started: no existing folder in config.allowedDirs / allowedDir. Edit plugins/mcp-filesystem/plugin.json.");
+            return;
+        }
+        console.log(`[MCP Filesystem] Starting MCP server for: ${dirs.join(", ")}`);
 
-        // 1. Configure the transport to spawn the official MCP Filesystem server
-        // We use 'npx -y' to ensure it downloads and runs the latest version without prompting
         const transport = new StdioClientTransport({
             command: "npx",
-            args: ["-y", "@modelcontextprotocol/server-filesystem", allowedDir],
+            args: ["-y", "@modelcontextprotocol/server-filesystem", ...dirs],
         });
-
-        const client = new Client({
-            name: "prometheus-mcp-client",
-            version: "1.0.0",
-        }, {
-            capabilities: {}
-        });
+        const client = new Client({ name: "prometheus-mcp-client", version: "1.0.0" }, { capabilities: {} });
 
         try {
-            // 2. Connect to the MCP server (spawns the child process)
             await client.connect(transport);
-            console.log(`[MCP Filesystem] Connected to MCP server.`);
-            
-            // 3. Fetch available tools from the MCP server
-            const mcpToolsResult = await client.listTools();
-            const mcpTools = mcpToolsResult.tools || [];
-            
-            // 4. Dynamically register each MCP tool into the Prometheus Capability Registry
+            console.log("[MCP Filesystem] Connected to MCP server.");
+
+            // Best effort: stop the child process when the app exits.
+            process.on("exit", () => { try { transport.close(); } catch (e) { } });
+
+            const mcpTools = (await client.listTools()).tools || [];
             for (const tool of mcpTools) {
-                registry.registerTool('mcp-filesystem', {
+                registry.registerTool("mcp-filesystem", {
                     name: tool.name,
-                    description: `[MCP Filesystem] ${tool.description || ''}`,
-                    parameters: tool.inputSchema || { type: 'object', properties: {} }
+                    description: tool.description || "",
+                    parameters: tool.inputSchema || { type: "object", properties: {} },
+                    annotations: tool.annotations || {}
                 }, async (args) => {
-                    // 5. Forward the execution request to the MCP server
                     const result = await client.callTool({
                         name: tool.name,
-                        arguments: args
+                        arguments: (args && typeof args === "object") ? args : {}
                     });
-                    
-                    // MCP returns content as an array of {type: 'text', text: '...'}
-                    if (result.isError) {
-                        throw new Error(result.content.map(c => c.text).join('\n'));
-                    }
-                    return result.content.map(c => c.text).join('\n');
+                    if (result.isError) throw new Error(textOf(result) || "The MCP tool reported an error.");
+                    return textOf(result);
                 });
             }
             console.log(`[MCP Filesystem] Successfully registered ${mcpTools.length} tools.`);
         } catch (e) {
-            console.error(`[MCP Filesystem] Failed to initialize:`, e);
-            // Don't crash the bridge if the MCP server fails to start
+            console.error("[MCP Filesystem] Failed to initialize:", e);
         }
     }
 };

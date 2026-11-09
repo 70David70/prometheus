@@ -25,6 +25,7 @@
   // No adapter => refuse to run. Guessing selectors on an unknown site is how
   // the previous implementation produced silently wrong captures.
   if (!adapter || !D) {
+    if (location.protocol === 'about:') return;   // the blank bootstrap page is not a provider
     warn('No adapter for host', host, '- transport inactive on this tab.');
     try {
       chrome.runtime.sendMessage({
@@ -50,7 +51,7 @@
   const SETTLE_MS = 3000;       // stability needed when relying on signals alone
   const MIN_TURN_MS = 1500;     // never complete faster than this after send
   const AWAIT_FIRST_MS = 60000; // give up waiting for the first token
-    // How long to wait before giving up and reporting 'partial'. Raised from
+  // How long to wait before giving up and reporting 'partial'. Raised from
   // 5 min to 15 min after a real case where the AI's long code-interpreter
   // run took ~10 min and the 5-min timeout captured the mid-thinking status
   // card instead of the answer. Cancel capture aborts any in-flight wait.
@@ -88,10 +89,15 @@
   let pending = null;      // { requestId, baselineRoots, baselineText, startedAt }
   let lastText = '';
   let lastChange = 0;
+  let injecting = false;   // true while injectPrompt is typing/sending
+  let pasteOff = false;            // set when a paste did not land on this page session
+  let trustedTypingOff = false;   // set when trusted typing failed or was slow on this page
   let watcher = null;
   let idlePoller = null;
-    let lastReportAt = 0;
+  let lastReportAt = 0;
   let lastReportKey = '';
+  let lastProgressAt = 0;
+  const PROGRESS_THROTTLE_MS = 1000; // Throttle progress to 1/sec to avoid DOM thrashing
 
   // ---------- state reporting ----------
 
@@ -180,7 +186,9 @@
       out.locked = true;
     }
 
-    const composerEmpty = composer && (!composer.value || composer.value.trim().length === 0);
+    const composerText = !composer ? '' :
+      (composer.value !== undefined ? String(composer.value) : String(composer.textContent || ''));
+    const composerEmpty = composer && composerText.trim().length === 0;
     if (!composerEmpty) {
       const sendHit = D.firstVisible(S.sendButton);
       if (!sendHit || D.isDisabled(sendHit.el)) {
@@ -213,6 +221,23 @@
     const body = document.body ? (document.body.innerText || '') : '';
     lastCmp = patterns.some(re => re.test(body));
     return lastCmp;
+  }
+
+  // Generic "a human must act" check: visible, large bot-check frames.
+  // Small invisible-captcha badges are ignored on purpose.
+  function humanCheckReason() {
+    try {
+      const frames = document.querySelectorAll(
+        'iframe[src*="recaptcha/api2/bframe"], iframe[src*="hcaptcha.com"][src*="challenge"], iframe[src*="challenges.cloudflare.com"]'
+      );
+      for (const f of frames) {
+        const r = f.getBoundingClientRect();
+        if (D.isVisible(f) && r.width > 200 && r.height > 100) {
+          return 'A human check (CAPTCHA) is showing in the AI page';
+        }
+      }
+    } catch (e) { /* never break capture for this */ }
+    return '';
   }
 
   function isStructurallyComplete(text) {
@@ -269,7 +294,7 @@
     }, POLL_MS);
   }
 
-    function tick() {
+  function tick() {
     if (!pending) { stopWatcher(); return; }
 
     const ctx = {
@@ -303,7 +328,7 @@
           }
           pending.lastErrorRetryAt = Date.now();
           log('Detected provider error card. Auto-clicking retry (' + pending.errorRetries + '/' + MAX_ERROR_RETRIES + ')...');
-          retryHit.el.click();
+          D.realClick(retryHit.el);
           // Reset baseline so we wait for the NEW response
           pending.baselineText = '';
           pending.startedAt = Date.now();
@@ -315,6 +340,16 @@
       }
     }
     // -----------------------------
+
+    const humanCheck = humanCheckReason();
+    if (humanCheck) {
+      lastChange = Date.now();
+      setPhase(Phase.NEEDS_INPUT, humanCheck);
+      if (Date.now() - pending.startedAt > MAX_WAIT_MS) {
+        return finish('partial', 'Timed out waiting for the human check.', '');
+      }
+      return;
+    }
 
     const text = root ? textOf(root) : '';
     const elapsed = Date.now() - pending.startedAt;
@@ -357,6 +392,20 @@
       if (pending.awaitingContinue && grew) {
         pending.awaitingContinue = false;
         pending.continueClicks = 0; // the last click worked; the cap counts failures in a row
+      }
+
+      // §22 Step 1: Throttled streaming progress for the in-app chat UI
+      const now = Date.now();
+      if (pending && pending.requestId && now - lastProgressAt >= PROGRESS_THROTTLE_MS) {
+        lastProgressAt = now;
+        const md = D.toMarkdown(contentOf(root), { selectors: S }) || text;
+        try {
+          chrome.runtime.sendMessage({
+            action: 'RESPONSE_PROGRESS',
+            requestId: pending.requestId,
+            text: md
+          });
+        } catch (e) { /* context invalidated */ }
       }
       return;
     }
@@ -410,7 +459,7 @@
           catch (e) { warn('buildProbe failed:', e); }
         }
       }
-            // If a new assistant message appeared but no text could be extracted
+      // If a new assistant message appeared but no text could be extracted
       // after a full minute, the selectors are almost certainly wrong for
       // this layout. Fail fast instead of sitting for the 15-minute cap.
       if (!text && !sig.any && elapsed > 60000) {
@@ -437,7 +486,7 @@
     }
 
     setPhase(sig.any ? Phase.STREAMING : Phase.SETTLING,
-      sig.any ? sig.reason : 'stabilising ' + stableFor + 'ms');
+      sig.any ? sig.reason : 'Waiting for the reply to settle');
   }
 
   function finish(captureStatus, reason, rawText, how) {
@@ -456,12 +505,20 @@
         partialAnswer: partial ? partial.slice(-MAX) : '',
         thinkingTail: String(rawText || '')
       };
-    } else if (root) {
-      // Extract via DOM walking (Monaco virtualization handled inside D.extractCodeBlock)
+    } else if (root && pending && (roots.length > pending.baselineRoots || textOf(root) !== pending.baselineText)) {
+      // Only a NEW reply counts; never hand back the previous turn as this one's text.
+      // Extract via DOM walking
       const md = D.toMarkdown(contentOf(root), { selectors: S });
       if (md && md.trim()) {
         text = md.trim();
         log('Extracted response via DOM walk | length', text.length);
+        // Evidence for the lost-fence bug: JSON machine block but no code fence.
+        if (/"status"\s*:/.test(text) && text.indexOf('```') === -1) {
+          warn('FENCE-LOSS evidence (send this to your AI helper):', JSON.stringify({
+            html: String((contentOf(root) || root).innerHTML || '').slice(-2500),
+            probe: buildProbe()
+          }));
+        }
       } else {
         text = String(rawText || '').trim();
       }
@@ -479,7 +536,7 @@
       ? (reason || '')
       : [reason, 'No assistant text could be extracted.'].filter(Boolean).join(' ');
 
-        // Log enough context to diagnose "captured a status card instead of the
+    // Log enough context to diagnose "captured a status card instead of the
     // response" cases: URL, length, and the last 200 chars of what was
     // captured. The tail is what reveals whether we caught real response
     // text or just a "Running code interpreter… Skip" style status card.
@@ -492,13 +549,13 @@
       tail: text.slice(-200)
     });
 
-        const requestId = pending ? pending.requestId : null;
+    const requestId = pending ? pending.requestId : null;
     pending = null;
 
     setPhase(
       status === 'complete' ? Phase.COMPLETE :
-      status === 'length-limit' ? Phase.LENGTH_LIMIT :
-      Phase.FAILED,
+        status === 'length-limit' ? Phase.LENGTH_LIMIT :
+          Phase.FAILED,
       detail
     );
 
@@ -541,6 +598,8 @@
         } else {
           setPhase(Phase.STREAMING, sig.reason + ' (not initiated by Prometheus)');
         }
+      } else if (humanCheckReason()) {
+        setPhase(Phase.NEEDS_INPUT, humanCheckReason());
       } else if (comparisonActive()) {
         setPhase(Phase.NEEDS_INPUT, 'Response selection is pending');
       } else if (!findComposer()) {
@@ -559,14 +618,38 @@
 
   // ---------- prompt injection ----------
 
-  function injectPrompt(msg, sendResponse) {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const jitter = (a, b) => a + Math.random() * (b - a);
+
+  async function waitUntil(fn, timeoutMs, stepMs) {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      let v = null;
+      try { v = fn(); } catch (e) { }
+      if (v) return v;
+      await wait(stepMs || 100);
+    }
+    return null;
+  }
+
+  async function injectPrompt(msg, sendResponse) {
+    if (injecting) {
+      sendResponse({ ok: false, error: 'A prompt is already being sent on this tab.' });
+      return;
+    }
+    injecting = true;
+    try { await injectPromptInner(msg, sendResponse); }
+    finally { injecting = false; }
+  }
+
+  async function injectPromptInner(msg, sendResponse) {
     if (pending) {
       sendResponse({ ok: false, error: 'A capture is already in progress on this tab.' });
       return;
     }
 
-    const composer = findComposer();
-    if (!composer) {
+    const composer0 = findComposer();
+    if (!composer0) {
       setPhase(Phase.FAILED, 'Composer not found');
       sendResponse({ ok: false, error: 'Could not find the chat input on ' + host });
       return;
@@ -578,48 +661,185 @@
 
     stopIdlePolling();
     setPhase(Phase.SENDING, 'Injecting prompt');
-    D.typeInto(composer, msg.prompt);
 
-    setTimeout(() => {
-      const send = findSendButton();
-      if (send) { send.el.click(); log('Send clicked via', send.via); }
-      else { warn('No send button; falling back to Enter.'); D.pressEnter(composer); }
+    // Any failure must leave the tab clean and answer Forge, or later sends are refused.
+    const bail = (why) => {
+      warn(why);
+      setPhase(Phase.FAILED, why);
+      try { sendResponse({ ok: false, error: why }); } catch (e) { }
+      startIdlePolling();
+    };
 
-      setTimeout(() => {
-                // The page may swap the input box when the route changes (for example when a
-        // project page turns into a new chat). The element we typed into is then
-        // detached and still holds our text, so check the box that is on screen now.
-        const liveComposer = composer.isConnected ? composer : findComposer();
-        const remaining = liveComposer
-          ? (liveComposer.value || liveComposer.textContent || '').trim()
-          : '';
-        if (remaining.length > 0) {
-          setPhase(Phase.FAILED, 'Composer did not clear after send');
-          sendResponse({
-            ok: false,
-            error: 'Typed the prompt but the composer did not clear. Verify in the chat tab whether it sent.'
-          });
-          startIdlePolling();
-          return;
+    // Qwen replaces the composer element, so always re-find the live one.
+    const live = () => findComposer() || composer0;
+    const squash = (s) => String(s || '').replace(/\s+/g, '');
+    const textIn = (el) => !el ? '' : (el.value !== undefined ? String(el.value) : String(el.textContent || ''));
+    const want = squash(msg.prompt).length;
+    // Some sites turn a long paste into an attachment chip (adapter.paste describes it, per provider).
+    const PA = adapter.paste || {};
+    const chipPresent = () => {
+      if (PA.attachmentSelectors && D.anyVisible(PA.attachmentSelectors)) return true;
+      if (PA.attachmentText) {
+        return D.queryAll('button, [role="button"]').some((b) => D.isVisible(b) && PA.attachmentText.test(b.textContent || ''));
+      }
+      return false;
+    };
+    let chipUsed = false;
+    // Remove leftover attachment chips (from an earlier failed send) so they are not sent with this prompt.
+    const clearChips = async () => {
+      for (let i = 0; i < 6 && chipPresent(); i++) {
+        const btn = D.queryAll('button, [role="button"]').find((b) => D.isVisible(b) && PA.attachmentText && PA.attachmentText.test(b.textContent || ''));
+        const root = btn && (PA.chipRoot ? btn.closest(PA.chipRoot) : btn.parentElement);
+        if (!root || !PA.removeIconPath) break;
+        // The close button has no text. The chip itself also contains the icon, but it has text.
+        const close = D.queryAll('[tabindex]', root).find((c) =>
+          D.isVisible(c) && !(c.textContent || '').trim() && c.querySelector('path[d^="' + PA.removeIconPath + '"]'));
+        if (!close) break;
+        await D.realClick(close);
+        await wait(350);
+      }
+    };
+    const typedOk = () => chipPresent() || squash(textIn(live())).length >= want * 0.98;
+
+    // 1. Type: robust synthetic injection (CDP Input.insertText often fails to trigger React state)
+    try {
+      let el = live();
+      el.focus();
+      await wait(100);
+
+      if (chipPresent()) { await clearChips(); el.focus(); await wait(100); }
+      // 1) Real paste (trusted "paste" event, like Ctrl+V). Default for every provider.
+      let pasted = false;
+      if (adapter.noPaste !== true && !pasteOff) {
+        const tp = Date.now();
+        try {
+          if (el.select) el.select();
+          else { const r = document.createRange(); r.selectNodeContents(el); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+          if (await D.pasteTrusted(msg.prompt)) {
+            pasted = !!(await waitUntil(typedOk, 4000, 80));
+            chipUsed = pasted && chipPresent();
+            if (pasted) await waitUntil(() => { const s = findSendButton(); return s && !D.isDisabled(s.el); }, 3000, 100);
+          }
+        } catch (e) { /* fall through to typing */ }
+        if (pasted) log('Prompt PASTED (trusted) in ' + (Date.now() - tp) + ' ms (' + msg.prompt.length + ' chars, chip=' + chipUsed + ')');
+        else { pasteOff = true; warn('Paste did not land; typing instead. Paste disabled for this page session.'); }
+      }
+
+      let trustedTyped = false;
+      if (!pasted && adapter.noTrustedTyping !== true && !trustedTypingOff) {
+        const t0 = Date.now();
+        try {
+          if (await D.typeTrusted(msg.prompt)) {
+            await waitUntil(typedOk, 1500, 50);
+            const armed = await waitUntil(() => {
+              const s = findSendButton();
+              return s && !D.isDisabled(s.el);
+            }, 1500, 100);
+            trustedTyped = typedOk() && !!armed;
+          }
+        } catch (e) { /* fall through to synthetic */ }
+        const took = Date.now() - t0;
+        if (trustedTyped) log('Prompt typed via TRUSTED input in ' + took + ' ms (' + msg.prompt.length + ' chars)');
+        else warn('Trusted typing not accepted after ' + took + ' ms; using synthetic typing.');
+        if (!trustedTyped || took > 2500) {
+          trustedTypingOff = true;
+          warn('Trusted typing disabled for this page session.');
         }
+      }
 
-                pending = {
-          requestId: msg.requestId || null,
-          baselineRoots: baselineRoots,
-          baselineText: baselineText,
-          startedAt: Date.now(),
-          // DeepSeek chunking state. Ignored by providers without a
-          // continueButton selector, but declared explicitly here so the
-          // shape of `pending` is documented in one place.
-          awaitingContinue: false,
-          lastContinueClickAt: 0,
-          continueClicks: 0
-        };
-        setPhase(Phase.AWAITING, 'Waiting for first token');
-        startWatcher();
-        sendResponse({ ok: true, usedButton: !!send, via: send ? send.via : 'enter' });
-      }, 1500);
-    }, 300);
+      if (pasted || trustedTyped) {
+        /* done: nothing more to type */
+      } else if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+        // Native setter for React/Vue compatibility
+        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+        if (desc && desc.set) desc.set.call(el, msg.prompt);
+        else el.value = msg.prompt;
+        
+        // Dispatch events that frameworks listen to
+        el.dispatchEvent(new Event('focus', { bubbles: true }));
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      } else {
+        // contenteditable div
+        el.innerHTML = ''; // Clear first
+        el.textContent = msg.prompt;
+        // Dispatch events for contenteditable
+        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType: 'insertText', data: msg.prompt }));
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: msg.prompt }));
+      }
+
+      const typed = await waitUntil(typedOk, 2000, 50);
+      if (!typed) { 
+        bail('The prompt did not appear in the chat box after injection.'); 
+        return; 
+      }
+    } catch (e) {
+      bail('Could not type into the chat box: ' + e.message);
+      return;
+    }
+
+    // 2. Send: robust send button click + Enter fallback
+    // D.realClick and D.pressEnter automatically try CDP first (for isTrusted:true events) 
+    // and fallback to synthetic if the CDP bridge times out or fails.
+    try {
+      await wait(jitter(300, 600)); // Let framework state settle
+      let send = await waitUntil(() => findSendButton(), 4000, 100);
+
+      const started = () => {
+        const s = generationSignals();
+        return s.stop || s.marker || assistantRoots().length > baselineRoots;
+      };
+      const cleared = () => chipUsed ? !chipPresent() : squash(textIn(live())).length === 0;
+
+      let via = 'none';
+      let sent = false;
+      
+      // Attempt 1: Click the send button (CDP with synthetic fallback handled inside D.realClick)
+      if (send && !D.isDisabled(send.el)) {
+        await D.realClick(send.el);
+        via = 'click:' + send.via;
+        sent = !!(await waitUntil(() => cleared() || started(), 3000, 100));
+      }
+
+      // Attempt 2: If click failed or button missing, try Enter key (CDP with synthetic fallback handled inside D.pressEnter)
+      if (!sent) {
+        warn('Send button click had no effect or was disabled. Trying Enter key. ' + JSON.stringify({
+          sendFound: !!send,
+          sendDisabled: send ? D.isDisabled(send.el) : null,
+          composerChars: squash(textIn(live())).length
+        }));
+        const el = live();
+        el.focus();
+        await wait(100);
+        await D.pressEnter(el);
+        via = 'enter';
+        sent = !!(await waitUntil(() => cleared() || started(), 3000, 100));
+      }
+
+      if (!sent) {
+        setPhase(Phase.FAILED, 'Send did not go through');
+        sendResponse({ ok: false, error: 'The prompt was typed but sending failed (click and Enter both had no effect). Check the AI page.' });
+        startIdlePolling();
+        return;
+      }
+      log('Sent via', via);
+
+      pending = {
+        requestId: msg.requestId || null,
+        baselineRoots: baselineRoots,
+        baselineText: baselineText,
+        startedAt: Date.now(),
+        awaitingContinue: false,
+        lastContinueClickAt: 0,
+        continueClicks: 0
+      };
+      setPhase(Phase.AWAITING, 'Waiting for first token');
+      startWatcher();
+      sendResponse({ ok: true, usedButton: via.indexOf('click') === 0, via: via });
+    } catch (e) {
+      bail('Send failed: ' + e.message);
+    }
   }
 
   // ---------- diagnostics ----------
@@ -708,7 +928,12 @@
     }
 
 
-        if (msg.action === 'CANCEL_CAPTURE') {
+    if (msg.action === 'CANCEL_CAPTURE') {
+      // If the AI is still generating, press its own stop button first.
+      try {
+        const stopHit = D.firstVisible(S.stopControl);
+        if (stopHit && !D.isDisabled(stopHit.el)) D.realClick(stopHit.el);
+      } catch (e) { warn('Could not press the AI stop button:', e.message); }
       stopWatcher();
       const rid = pending ? pending.requestId : null;
       pending = null;
@@ -758,6 +983,6 @@
 
   });
 
-    startIdlePolling();
+  startIdlePolling();
   log('Ready. Phase:', session.phase);
 })();

@@ -1,0 +1,14 @@
+.au-blob { position: absolute; width: 55vw; height: 55vh; border-radius: 50%; filter: blur(90px); opacity: .2; mix-blend-mode: screen; animation: auMove 22s ease-in-out infinite alternate; transition: opacity 1s; }
+.au-blob.a { background: #7c4dff; left: -10vw; top: -10vh; }
+.au-blob.b { background: #22d3a6; right: -15vw; top: 20vh; animation-duration: 28s; animation-delay: -8s; }
+.au-blob.c { background: #ff5fa2; left: 20vw; bottom: -20vh; animation-duration: 33s; animation-delay: -14s; }
+@keyframes auMove { to { transform: translate(12vw, 10vh) scale(1.25); } }
+html[data-generating="1"] .au-blob { opacity: .32; }
+.th-particle { color: #cdbfff; }
+.chat-bubble.assistant { backdrop-filter: blur(8px); }
+.chat-bubble.assistant.streaming {
+  border: 1px solid transparent;
+  background: linear-gradient(var(--bg-card), var(--bg-card)) padding-box, linear-gradient(120deg, #7c4dff, #22d3a6, #ff5fa2, #7c4dff) border-box;
+  background-size: auto, 300% 100%; animation: auBorder 3s linear infinite;
+}
+@keyframes auBorder { to { background-position: 0 0, -300% 0; } }

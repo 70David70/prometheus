@@ -3,15 +3,19 @@
 // path discovery, project tree loading, and file read API calls.
 // NOTE: SETTINGS_KEY is a legacy identifier and must NOT be renamed.
 
-import { $, toast, autoGrow, askUser } from './dom.js';
-import { scheduleSave } from './state.js';
-import { workspaceStore } from './store.js';
+import { $, toast, askUser } from '../ui/dom.js';
+import { scheduleSave } from '../core/state.js';
+import { workspaceStore } from '../core/store.js';
 
 const SETTINGS_KEY = "qwen-cockpit-settings";
 
 export const bridgeSettings = { url: "http://127.0.0.1:4321", token: "" };
-let bridgeConnected = false;
 let eventSource = null;
+
+// Smart file reading is injected by context/index.js (keeps this file free of context logic).
+let fileReader = null;
+let fileLimits = () => ({ maxFiles: 12, totalChars: 300000 });
+export function setFileReader(fn, getLimits) { fileReader = fn; if (getLimits) fileLimits = getLimits; }
 
 // ---------- Live Terminal ----------
 let activeJobId = null;
@@ -19,6 +23,7 @@ let activeJobId = null;
 export function showTerminal(jobId, command) {
     activeJobId = jobId;
     const panel = $("liveTerminal");
+    if (typeof window.showWorkspaceTerminal === 'function') window.showWorkspaceTerminal(command);
     const cmdEl = $("terminalCommand");
     const outEl = $("terminalOutput");
     if (!panel || !cmdEl || !outEl) return;
@@ -31,6 +36,7 @@ export function showTerminal(jobId, command) {
 export function appendToTerminal(jobId, stream, chunk) {
     if (jobId !== activeJobId) return;
     const outEl = $("terminalOutput");
+    if (typeof window.appendWorkspaceTerminal === 'function') window.appendWorkspaceTerminal(stream, chunk);
     if (!outEl) return;
 
     const span = document.createElement("span");
@@ -45,23 +51,90 @@ export function appendToTerminal(jobId, stream, chunk) {
 
 export function finalizeTerminal(jobId, code) {
     if (jobId !== activeJobId) return;
+
     const outEl = $("terminalOutput");
-    if (!outEl) return;
 
-    const exitLine = document.createElement("span");
-    exitLine.style.color = code === 0 ? "#4ade80" : "#f87171";
-    exitLine.textContent = "\n\n[Process exited with code " + code + "]";
-    outEl.appendChild(exitLine);
-    outEl.scrollTop = outEl.scrollHeight;
+    if (typeof window.appendWorkspaceTerminal === 'function') {
+        const stream = code === 0 ? 'stdout' : 'stderr';
+        window.appendWorkspaceTerminal(
+            stream,
+            `\n\n[Process exited with code ${code}]\n`
+        );
+    }
 
-    // Keep terminal visible until the next command runs or user closes it
-    // (Removed auto-hide timeout)
+    if (outEl) {
+        const exitLine = document.createElement("span");
+        exitLine.style.color = code === 0 ? "#4ade80" : "#f87171";
+        exitLine.textContent = "\n\n[Process exited with code " + code + "]";
+        outEl.appendChild(exitLine);
+        outEl.scrollTop = outEl.scrollHeight;
+    }
+
+    // The process has finished; it is no longer interruptible.
+    activeJobId = null;
+
+    // Keep terminal visible until the next command runs or user closes it.
+}
+
+function rejectTerminalStart(jobId, message) {
+    if (jobId !== activeJobId) return;
+
+    appendToTerminal(
+        jobId,
+        "stderr",
+        `\n[Command rejected before execution: ${message}]\n`
+    );
+
+    activeJobId = null;
 }
 
 export function hideTerminal() {
     const panel = $("liveTerminal");
     if (panel) panel.style.display = "none";
     activeJobId = null;
+}
+
+export function interruptActiveCommand() {
+    if (!activeJobId) {
+        toast("No active command to interrupt.");
+        return;
+    }
+    interruptCommand(activeJobId);
+}
+
+export async function interruptCommand(jobId) {
+    try {
+        const res = await fetch(bridgeSettings.url + "/run/" + encodeURIComponent(jobId) + "/signal", {
+            method: "POST",
+            headers: bridgeHeaders(),
+            body: JSON.stringify({ signal: "SIGINT" })
+        });
+        if (res.ok) {
+            toast("Sent Ctrl+C (SIGINT) to process.");
+            if (typeof window.appendWorkspaceTerminal === 'function') {
+                window.appendWorkspaceTerminal('stderr', '\n[Prometheus: Sent SIGINT (Ctrl+C)]\n');
+            }
+            // Also append to legacy terminal
+            const outEl = $("terminalOutput");
+            if (outEl) {
+                const span = document.createElement("span");
+                span.className = "stderr";
+                span.textContent = "\n[Prometheus: Sent SIGINT (Ctrl+C)]\n";
+                outEl.appendChild(span);
+                outEl.scrollTop = outEl.scrollHeight;
+            }
+        } else {
+            const data = await res.json().catch(() => ({}));
+            const msg = data.error || ("HTTP " + res.status);
+            if (/not found|already finished/i.test(msg)) {
+                toast("Process already finished.");
+            } else {
+                toast("Interrupt failed: " + msg);
+            }
+        }
+    } catch (e) {
+        toast("Interrupt failed: " + e.message);
+    }
 }
 
 let sseKey = '';
@@ -179,9 +252,6 @@ export async function checkBridgeConnection(quiet) {
         const health = await healthRes.json();
 
         if (health.tokenRequired && !bridgeSettings.token) {
-            bridgeConnected = false;
-            document.body.style.borderTop = "3px solid #a16207";
-
             if (el) {
                 el.textContent = "Bridge online, but a token is required.";
             }
@@ -213,9 +283,6 @@ export async function checkBridgeConnection(quiet) {
             );
         }
 
-        bridgeConnected = true;
-        document.body.style.borderTop = "3px solid #166534";
-
         // Establish the persistent SSE push channel
         connectBridgeEvents();
         window.dispatchEvent(new Event('bridge-authenticated'));
@@ -230,9 +297,6 @@ export async function checkBridgeConnection(quiet) {
         return true;
 
     } catch (e) {
-        bridgeConnected = false;
-        document.body.style.borderTop = "3px solid #7f1d1d";
-
         if (eventSource) {
             eventSource.close();
             eventSource = null;
@@ -255,7 +319,7 @@ export async function executeCommand(command) {
     saveSettings();
 
     if (!(await checkBridgeConnection(true))) {
-        alert("Bridge is offline or the token is missing.\n\nStart it:\n  systemctl --user start qwen-bridge\nThen click Test Bridge.");
+        alert("Bridge is offline or the token is missing.\n\nPrometheus starts the bridge by itself. Restart the app, then open Settings and click Test bridge. The token must match ~/.config/qwen-cockpit/bridge-token.");
         return;
     }
 
@@ -270,23 +334,45 @@ export async function executeCommand(command) {
         const { res, data } = await postRun(command, cwd, jobId);
 
         if (res.status === 401) {
+            rejectTerminalStart(jobId, "Bridge rejected the token.");
+
             alert("Bridge rejected the token.\n\nGet it with:\ncat ~/.config/qwen-cockpit/bridge-token");
             return;
         }
 
         if (res.status === 403) {
-            $("reportOutput").value = "COMMAND: " + command + "\nBLOCKED BY BRIDGE: " + (data.error || "not whitelisted");
-            const r = document.querySelector('input[name="stepStatus"][value="failed"]');
+            const reason = data.error || "not whitelisted";
+
+            $("reportOutput").value =
+                "COMMAND: " + command +
+                "\nBLOCKED BY BRIDGE: " + reason;
+
+            const r = document.querySelector(
+                'input[name="stepStatus"][value="failed"]'
+            );
+
             if (r) r.checked = true;
-            toast("Blocked: " + (data.error || "not whitelisted"));
+
+            toast("Blocked: " + reason);
+            rejectTerminalStart(jobId, "Blocked by bridge: " + reason);
             return;
         }
 
         if (res.status === 400) {
-            $("reportOutput").value = "COMMAND: " + command + "\nBRIDGE ERROR: " + (data.error || "bad request");
-            const r2 = document.querySelector('input[name="stepStatus"][value="failed"]');
+            const reason = data.error || "bad request";
+
+            $("reportOutput").value =
+                "COMMAND: " + command +
+                "\nBRIDGE ERROR: " + reason;
+
+            const r2 = document.querySelector(
+                'input[name="stepStatus"][value="failed"]'
+            );
+
             if (r2) r2.checked = true;
-            toast("Bridge error: " + (data.error || ""));
+
+            toast("Bridge error: " + reason);
+            rejectTerminalStart(jobId, "Bridge error: " + reason);
             return;
         }
 
@@ -403,8 +489,8 @@ export async function loadRequestedFiles(paths) {
         return { status: "success", loaded: 0, requested: 0 };
     }
 
-    const MAX_FILES = 12;
-    const MAX_TOTAL_CHARS = 300000;
+    const MAX_FILES = fileLimits().maxFiles;
+    const MAX_TOTAL_CHARS = fileLimits().totalChars;
 
     const cwd = ($("projectPath").value || "").trim();
 
@@ -431,7 +517,7 @@ export async function loadRequestedFiles(paths) {
     toast("Loading requested files...");
 
     for (const p of toLoad) {
-        const result = await fetchFileContent(p, cwd);
+        const result = fileReader ? await fileReader(p, cwd) : await fetchFileContent(p, cwd);
 
         if (!result.ok) {
             const reason = result.error || "Unknown read error";

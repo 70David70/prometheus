@@ -51,7 +51,7 @@
     if (isCollapsed) {
       const expandBtn = document.querySelector(DOCK.expandButton);
       if (expandBtn) {
-        expandBtn.click();
+        await realClick(expandBtn);
         await humanSleep(1200, 2000);
       }
     }
@@ -69,10 +69,15 @@
     return !!found;
   }
 
+  const isCreateRow = (item) => {
+    try { return !!(PROJ.createRow && item.matches(PROJ.createRowSelectorOverride || PROJ.createRow)); } catch (e) { return false; }
+  };
+
   function findProjectItem(name) {
     const want = norm(name);
     const items = document.querySelectorAll(PROJ.item);
     for (const item of items) {
+      if (isCreateRow(item)) continue;
       const textEl = item.querySelector(PROJ.itemText);
       if (textEl && norm(textEl.textContent) === want) return item;
     }
@@ -83,6 +88,7 @@
     const want = norm(name);
     const items = document.querySelectorAll(PROJ.item);
     for (const item of items) {
+      if (isCreateRow(item)) continue;
       const textEl = item.querySelector(PROJ.itemText);
       const headerEl = item.querySelector(PROJ.itemHeader);
       if (textEl && headerEl && norm(textEl.textContent) === want) {
@@ -95,8 +101,11 @@
   // Click like a real user. The events go to the element itself and bubble up to its parents,
   // so it works no matter which parent (row, header, ...) owns the click handler.
   // Only ONE click is sent, so a toggle can not be switched twice.
-  function realClick(el) {
+  async function realClick(el) {
     if (!el) return false;
+    // D.clickTrusted is not exported. D.realClick tries a trusted click and falls back to synthetic by itself.
+    try { return await D.realClick(el); } catch (e) { }
+    // last resort: synthetic sequence below
     const r = el.getBoundingClientRect();
     const base = {
       bubbles: true, cancelable: true, composed: true, view: window,
@@ -157,7 +166,9 @@
     const sidebar = document.querySelector(DOCK.sidebar) || document;
     await humanSleep(500, 1000);
     let trigger = null;
-    const items = D.queryAll(PROJ.item);
+    const createRow = PROJ.createRow ? D.queryAll(PROJ.createRow)[0] : null;
+    if (createRow) trigger = createRow.querySelector(PROJ.itemLeft) || createRow.querySelector(PROJ.itemHeader) || createRow;
+    const items = trigger ? [] : D.queryAll(PROJ.item);
     for (const item of items) {
       const textEl = item.querySelector(PROJ.itemText);
       if (textEl && (PROJ.createText || /new\s+project/i).test(textEl.textContent)) {
@@ -168,7 +179,7 @@
     if (!trigger) trigger = findByText(PROJ.createText || /new\s+project/i, sidebar);
     if (!trigger) return false;
 
-    realClick(trigger);
+    await realClick(trigger);
     await humanSleep(1000, 1800);
 
     const input = await waitFor(() => {
@@ -180,15 +191,22 @@
     }, 6000);
     if (!input) return false;
 
-    input.focus();
     await humanSleep(300, 600);
-    input.value = '';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-    if (nativeSetter) nativeSetter.call(input, name);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-    input.dispatchEvent(new InputEvent('input', { bubbles: true, data: name, inputType: 'insertText' }));
+    // typeTrusted(text) types into the FOCUSED field: focus it first, then check that the name arrived.
+    await realClick(input);
+    input.focus();
+    await sleep(150);
+    let typed = false;
+    try { typed = await D.typeTrusted(name); } catch (e) { }
+    if (!typed || String(input.value || '').trim() !== name) {
+      log('Trusted typing did not fill the name box; using synthetic typing');
+      // fallback: synthetic typing
+      input.focus();
+      const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      if (nativeSetter) nativeSetter.call(input, name);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
 
     await humanSleep(1000, 2000);
 
@@ -196,14 +214,14 @@
       const btns = D.queryAll('button');
       for (const b of btns) {
         const text = (b.textContent || '').trim();
-        if (/create\s*project/i.test(text) && !D.isDisabled(b) && D.isVisible(b)) return b;
+        if (/^(create(\s*project)?|confirm|ok)$/i.test(text) && !D.isDisabled(b) && D.isVisible(b)) return b;
       }
       return null;
     }, 5000);
 
     if (confirm) {
       await humanSleep(200, 500);
-      confirm.click();
+      await realClick(confirm);
     } else {
       D.pressEnter(input);
     }
@@ -246,7 +264,7 @@
       const row = findProjectItem(project);            // look it up again, the list may re-render
       const target = row && clickTargets(row)[i];
       if (!target) break;
-      realClick(target);
+      await realClick(target);
       selected = !!(await waitFor(() => isProjectSelected(project) || location.href !== beforeUrl, 3500, 150));
       log('Click attempt ' + (i + 1) + ' on .' + String(target.className).split(' ')[0] + ' -> ' + (selected ? 'worked' : 'no effect'));
     }

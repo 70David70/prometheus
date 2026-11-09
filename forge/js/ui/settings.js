@@ -1,0 +1,257 @@
+// forge/js/ui/settings.js  —  Settings modal: sections, status lines, visible results.
+import { $ } from './dom.js';
+import { listThemes, applyTheme, currentThemeId } from '../../themes/index.js';
+import { getPrefs, setPref } from './prefs.js';
+import { getContextSettings, setContextSetting } from '../context/settings.js';
+
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+const stamp = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+let lastSection = 'appearance';
+
+function setStatus(node, kind, msg) {
+  node.className = 'set-status ' + kind;
+  node.textContent = '';
+  node.append(
+    el('span', 'set-ico', kind === 'ok' ? '✓' : kind === 'bad' ? '✕' : kind === 'run' ? '' : '•'),
+    el('span', '', kind === 'run' ? msg : msg + '  ·  ' + stamp())
+  );
+}
+
+function head(pane, title, desc) {
+  const h = el('div', 'set-head');
+  h.append(el('h3', '', title), el('p', '', desc));
+  pane.append(h);
+}
+
+function row(parent, title, desc) {
+  const r = el('div', 'set-row');
+  const text = el('div', 'set-text');
+  text.append(el('div', 'set-title', title));
+  if (desc) text.append(el('div', 'set-desc', desc));
+  const status = el('div', 'set-status');
+  text.append(status);
+  const ctrl = el('div', 'set-ctrl');
+  r.append(text, ctrl);
+  parent.append(r);
+  return { ctrl, status };
+}
+
+// A button with a visible result: spinner while it works, then green check or red cross with the reason.
+function actionRow(parent, { title, desc, label, danger, run, after }) {
+  const { ctrl, status } = row(parent, title, desc);
+  const b = el('button', danger ? 'danger' : '', label);
+  ctrl.append(b);
+  b.addEventListener('click', async () => {
+    b.disabled = true;
+    setStatus(status, 'run', 'Working…');
+    let res;
+    try { res = await run(); } catch (e) { res = { ok: false, msg: e.message }; }
+    if (res === undefined || res === true) res = { ok: true, msg: 'Done' };
+    if (res === false) res = { ok: false, msg: 'Failed' };
+    setStatus(status, res.ok === true ? 'ok' : res.ok === false ? 'bad' : 'info', res.msg || (res.ok ? 'Done' : 'Failed'));
+    if (after) after();
+    b.disabled = false;
+  });
+}
+
+function toggleRow(parent, { title, desc, get, set }) {
+  const { ctrl } = row(parent, title, desc);
+  const lab = el('label', 'switch');
+  const cb = el('input');
+  cb.type = 'checkbox';
+  cb.checked = !!get();
+  cb.addEventListener('change', () => set(cb.checked));
+  lab.append(cb, el('span', 'knob'));
+  ctrl.append(lab);
+}
+
+function segRow(parent, { title, desc, options, get, set }) {
+  const { ctrl } = row(parent, title, desc);
+  const seg = el('div', 'seg');
+  for (const [v, l] of options) {
+    const b = el('button', String(get()) === String(v) ? 'active' : '', l);
+    b.addEventListener('click', () => {
+      set(v);
+      seg.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+    });
+    seg.append(b);
+  }
+  ctrl.append(seg);
+}
+
+// A text field whose value is mirrored into the hidden legacy input (which does the real saving).
+function fieldRow(parent, { title, desc, legacyId, type, placeholder }) {
+  const { ctrl } = row(parent, title, desc);
+  ctrl.classList.add('wide');
+  const input = el('input');
+  input.type = type || 'text';
+  input.placeholder = placeholder || '';
+  const l = $(legacyId);
+  if (l) {
+    input.value = l.value;
+    input.addEventListener('input', () => { l.value = input.value; l.dispatchEvent(new Event('input', { bubbles: true })); });
+    input.addEventListener('change', () => { l.value = input.value; l.dispatchEvent(new Event('change', { bubbles: true })); });
+  }
+  ctrl.append(input);
+  if (type === 'password') {
+    const eye = el('button', '', 'Show');
+    eye.addEventListener('click', () => { input.type = input.type === 'password' ? 'text' : 'password'; eye.textContent = input.type === 'password' ? 'Show' : 'Hide'; });
+    ctrl.append(eye);
+  }
+  return input;
+}
+
+function pillCard(parent) {
+  const card = el('div', 'set-card');
+  const pill = el('span', 'pill');
+  const sub = el('div', 'set-desc');
+  card.append(pill, sub);
+  parent.append(card);
+  return (kind, title, msg) => { pill.className = 'pill ' + kind; pill.textContent = title; sub.textContent = msg || ''; };
+}
+
+// ---------------- sections ----------------
+function buildAppearance(pane) {
+  head(pane, 'Appearance', 'Themes change colors, message style, the input box and can add animations.');
+  const grid = el('div', 'theme-grid');
+  const cur = currentThemeId();
+  for (const t of listThemes()) {
+    const v = t.vars || {};
+    const card = el('button', 'theme-card' + (t.id === cur ? ' active' : ''));
+    const prev = el('div', 'theme-prev');
+    prev.style.background = v['--bg-primary'] || '#121315';
+    for (const [w, c] of [['70%', v['--text-primary'] || '#ccc'], ['45%', v['--accent-blue-light'] || '#8aa9ff']]) {
+      const bar = el('i'); bar.style.width = w; bar.style.background = c; prev.append(bar);
+    }
+    card.append(prev, el('span', '', t.label));
+    card.addEventListener('click', () => {
+      applyTheme(t.id);
+      grid.querySelectorAll('.theme-card').forEach((c) => c.classList.toggle('active', c === card));
+    });
+    grid.append(card);
+  }
+  pane.append(grid);
+  pane.append(el('p', 'set-desc', 'Make your own: copy forge/themes/_template, rename it, add its id to THEME_IDS in forge/themes/index.js.'));
+
+  const p = getPrefs();
+  segRow(pane, { title: 'Text size', options: [[13, 'Small'], [14, 'Normal'], [15, 'Large'], [16, 'XL']], get: () => p.fontSize, set: (v) => setPref('fontSize', Number(v)) });
+  segRow(pane, { title: 'Chat width', options: [[680, 'Narrow'], [800, 'Normal'], [960, 'Wide'], [1180, 'XL']], get: () => p.width, set: (v) => setPref('width', Number(v)) });
+  toggleRow(pane, { title: 'Desktop notifications', desc: 'When the AI needs you or finishes, only while this window is not focused.', get: () => p.notify, set: (v) => setPref('notify', v) });
+  toggleRow(pane, { title: 'Notification sound', get: () => p.sound, set: (v) => setPref('sound', v) });
+}
+
+function buildConnection(pane, a) {
+  head(pane, 'Connection', 'How Forge talks to the local bridge that runs commands and reads files.');
+  const show = pillCard(pane);
+  const check = async () => {
+    show('run', 'Checking…', '');
+    const r = await a.testBridge();
+    show(r.ok ? 'ok' : 'bad', r.ok ? 'Connected' : 'Not connected', r.msg);
+    return r;
+  };
+  fieldRow(pane, { title: 'Bridge address', desc: 'Normally http://127.0.0.1:4321', legacyId: 'bridgeUrl' });
+  fieldRow(pane, { title: 'Bridge token', desc: 'Run  cat ~/.config/qwen-cockpit/bridge-token  in a terminal and paste the result.', legacyId: 'bridgeToken', type: 'password' });
+  actionRow(pane, { title: 'Test connection', desc: 'Checks the address and the token.', label: 'Test', run: check });
+  check();
+}
+
+function buildProject(pane, a) {
+  head(pane, 'Project folder', 'Prometheus needs the same folder twice: a path to run commands in, and a linked folder it may write files to.');
+  const show = pillCard(pane);
+  const refresh = () => {
+    const n = a.folderName();
+    n ? show('ok', 'Linked: ' + n, 'Writing files is allowed.')
+      : show('warn', 'Folder not linked', 'The browser forgets this permission every launch. Click "Link folder" once per launch.');
+  };
+  refresh();
+  const pathInput = fieldRow(pane, { title: 'Path for commands', desc: 'Absolute path, e.g. /home/you/projects/my-app', legacyId: 'projectPath' });
+  const syncPath = () => { pathInput.value = ($('projectPath') || {}).value || ''; };
+  actionRow(pane, { title: 'Find folder by name', desc: 'Searches your home folder for a directory with that name and fills the path above.', label: 'Find…', run: () => a.findPath(), after: syncPath });
+  actionRow(pane, { title: 'Load project tree', desc: 'Puts the file list into the AI context (FILE MANIFEST).', label: 'Load tree', run: () => a.loadTree() });
+  actionRow(pane, { title: 'Link folder for writing files', desc: 'Pick the same folder as above.', label: 'Link folder…', run: () => a.linkFolder(), after: refresh });
+}
+
+function buildLoop(pane) {
+  head(pane, 'Auto-loop', 'What happens automatically after each AI reply while the loop is on.');
+  for (const [id, title, desc] of [
+    ['loopAutoParse', 'Read replies automatically', 'Extract files, patches and commands from each reply.'],
+    ['loopAutoExecute', 'Run actions automatically', 'Write files, apply patches, run commands.'],
+    ['loopRequireApproval', 'Ask me before running', 'Shows an approval card in the chat first. Recommended.'],
+    ['loopAutoReport', 'Send results back to the AI', 'Reports command output so the AI can continue.']
+  ]) {
+    toggleRow(pane, {
+      title, desc,
+      get: () => ($(id) || {}).checked,
+      set: (v) => { const l = $(id); if (l) { l.checked = v; l.dispatchEvent(new Event('change', { bubbles: true })); } }
+    });
+  }
+  fieldRow(pane, { title: 'Max retries', desc: 'After this many failures in a row the loop stops.', legacyId: 'loopMaxRetries' });
+}
+
+function buildData(pane, a) {
+  head(pane, 'Memory & data', 'Project memory lives in PROMETHEUS.md inside your project folder.');
+  actionRow(pane, { title: 'Load PROMETHEUS.md', desc: 'Replaces the memory fields with the file from the folder.', label: 'Load', run: () => a.loadMd() });
+  actionRow(pane, { title: 'Save PROMETHEUS.md', desc: 'Writes the current memory fields to the folder.', label: 'Save', run: () => a.saveMd() });
+  actionRow(pane, { title: 'Rebuild context for a new chat', desc: 'Builds a reload prompt and copies it to the clipboard.', label: 'Build', run: () => a.reloadContext() });
+  actionRow(pane, { title: 'Sync project in the AI page', desc: 'Makes the AI site open the same project as Forge.', label: 'Sync', run: () => a.dock() });
+  actionRow(pane, { title: 'Load starter project', desc: 'Fills the fields with an example. Asks first.', label: 'Load starter', run: () => a.starter() });
+  actionRow(pane, { title: 'Export backup', desc: 'Downloads all projects as one JSON file.', label: 'Export', run: () => a.exportData() });
+  actionRow(pane, { title: 'Import backup', desc: 'Restores projects from a backup file.', label: 'Import…', run: () => a.importData() });
+  const dz = el('div', 'set-head'); dz.style.marginTop = '22px'; dz.append(el('h3', '', 'Danger zone'), el('p', '', 'This cannot be undone. Export a backup first.'));
+  pane.append(dz);
+  actionRow(pane, { title: 'Clear all data', desc: 'Deletes every project and setting stored in Forge, then reloads.', label: 'Clear all…', danger: true, run: () => a.clearAll() });
+}
+
+function buildContext(pane) {
+  head(pane, 'AI context', 'Controls what each prompt contains. All of this works automatically; change it only if you see problems.');
+  const s = getContextSettings();
+  toggleRow(pane, { title: 'Update-only prompts', desc: 'In a continuing chat, do not repeat rules, memory and tools that the chat already has.', get: () => s.delta, set: (v) => setContextSetting('delta', v) });
+  segRow(pane, { title: 'Resend everything every', desc: 'Long chats forget their beginning. 0 = never.', options: [[4, '4'], [8, '8'], [16, '16'], [0, 'Never']], get: () => s.refreshEvery, set: (v) => setContextSetting('refreshEvery', Number(v)) });
+  segRow(pane, { title: 'Prompt size limit', desc: 'Tokens. The session log and code map are trimmed first.', options: [[12000, '12k'], [24000, '24k'], [48000, '48k']], get: () => s.promptBudget, set: (v) => setContextSetting('promptBudget', Number(v)) });
+  segRow(pane, { title: 'Code map size', options: [[800, 'Small'], [1800, 'Normal'], [3500, 'Large']], get: () => s.mapBudget, set: (v) => setContextSetting('mapBudget', Number(v)) });
+  segRow(pane, { title: 'Chat window of the AI site', desc: 'Used for the "chat is getting full" warning.', options: [[32000, '32k'], [64000, '64k'], [128000, '128k']], get: () => s.chatWindow, set: (v) => setContextSetting('chatWindow', Number(v)) });
+  segRow(pane, { title: 'Show big files as an outline above', desc: 'Lines. Ask for a range with path:START-END or path#function.', options: [[150, '150'], [300, '300'], [500, '500']], get: () => s.readFileLines, set: (v) => setContextSetting('readFileLines', Number(v)) });
+  toggleRow(pane, { title: 'Syntax check after writing files', desc: 'JS, JSON, Python and shell files are parsed (not run) and problems go into the report.', get: () => s.diagnostics, set: (v) => setContextSetting('diagnostics', v) });
+  const { ctrl } = row(pane, 'Tools hidden from the prompt', 'Comma-separated names. Only hidden while the Code Intelligence plugin is loaded (it replaces them). They still work if called.');
+  ctrl.classList.add('wide');
+  const input = el('input');
+  input.type = 'text';
+  input.value = s.hiddenTools;
+  input.addEventListener('change', () => setContextSetting('hiddenTools', input.value));
+  ctrl.append(input);
+}
+
+export function openSettings({ showModal, actions }) {
+  showModal('Settings', '<div id="setRoot"></div>');
+  const root = $('setRoot');
+  if (!root) return;
+  const modal = root.closest('.modal-content');
+  if (modal) modal.classList.add('wide');
+  root.className = 'set-layout';
+  const nav = el('nav', 'set-nav');
+  const pane = el('div', 'set-pane');
+  root.append(nav, pane);
+
+  const sections = [
+    ['appearance', 'Appearance', buildAppearance], ['connection', 'Connection', buildConnection], ['context', 'AI context', buildContext], ['loop', 'Auto-loop', buildLoop], ['data', 'Memory & data', buildData]
+  ];
+  const buttons = {};
+  const show = (id) => {
+    lastSection = id;
+    pane.textContent = '';
+    for (const [k, , build] of sections) if (k === id) build(pane, actions);
+    for (const k of Object.keys(buttons)) buttons[k].classList.toggle('active', k === id);
+  };
+  for (const [id, label] of sections) {
+    const b = el('button', '', label);
+    b.addEventListener('click', () => show(id));
+    buttons[id] = b;
+    nav.append(b);
+  }
+  show(lastSection);
+}

@@ -17,6 +17,9 @@
           itemLeft: '.project-item-left',
           selectedClass: 'project-item-selected',
           createText: /new\s+project/i,
+          // The "New Project" button is also a .project-item. It is recognised by its icon, not its text,
+          // so a real project may be called "New Project" too.
+          createRow: '.project-item:has([*|href="#qwpcicon-add"])',
           nameInput: [
             '.pnn-edit__input',
             '.ant-modal input[type="text"]',

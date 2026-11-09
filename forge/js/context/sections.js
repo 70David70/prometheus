@@ -1,0 +1,158 @@
+// forge/js/context/sections.js  —  the pieces a prompt is made of.
+// registerSection({ id, build(ctx)|field|text, title?, cadence, priority, maxTokens, minTokens, trim, minGap, reminder })
+//   cadence 'change' (default): not repeated in a continuing chat while unchanged.   'always': sent every time.
+//   priority: higher number = trimmed first when the prompt is over budget (1 = never trimmed).
+//   build may return a string or { title, text }.
+import { repoMap, focusList, hasTool } from './retrieval.js';
+import { logDelta, dropLatestIfDup } from './log.js';
+import { stripGenerated } from '../core/prometheus-md.js';
+
+const registry = new Map();
+export function registerSection(def) {
+  if (!def || !def.id) throw new Error('registerSection needs an id');
+  registry.set(def.id, { cadence: 'change', priority: 5, key: def.id, ...def });
+}
+
+// A template entry is a section id, { id, ...overrides }, { field, title }, { key, title, build }, or { text }.
+export function resolveEntry(entry) {
+  if (typeof entry === 'string') return registry.get(entry) || null;
+  if (!entry) return null;
+  if (entry.id) { const b = registry.get(entry.id); return b ? { ...b, ...entry } : null; }
+  if (entry.field) return { cadence: 'change', priority: 4, maxTokens: 4000, minTokens: 200, ...entry, key: 'field:' + entry.field };
+  if (entry.build && entry.key) return { cadence: 'change', priority: 4, ...entry };
+  if (entry.text !== undefined) return { cadence: 'change', priority: 1, ...entry, key: 'text:' + String(entry.text).slice(0, 40) + String(entry.text).length };
+  return null;
+}
+
+// ---------- static texts ----------
+const ROLE = [
+  'ROLE: You are my senior software engineer, game developer, and reverse engineer. You are careful, precise, and skeptical of your own assumptions.',
+  'You do not have access to my machine. I will be your hands. I will run commands, copy files, click buttons, and paste results.'
+].join('\n');
+
+const RULES = [
+  'OPERATING RULES:',
+  '- You do not have access to my machine, files, compiler, debugger, or browser.',
+  '- I will run commands and paste results back to you.',
+  '- Work in the smallest possible verifiable step.',
+  '- Do not invent APIs, file paths, engine behavior, or library functions.',
+  '- If you are uncertain, mark the uncertain part as UNVERIFIED instead of guessing.',
+  '- Look before you edit: use the REPO MAP, search_code, find_symbol and read_code to see the exact current text. Do not guess file contents. Line numbers in tool output are NOT part of the file.',
+  '- Prefer complete files when the file is under about 200 lines.',
+  '- For larger existing files, provide exact FILE / FIND / REPLACE blocks. FIND must match the file exactly ONCE: include 2-3 neighbouring lines so it is unique.',
+  '- Include exact verification steps and expected output.'
+].join('\n');
+
+const OUTPUT = [
+  'AGENT OUTPUT FORMAT (mandatory):',
+  "IMPORTANT: Use EXACTLY the section headers below on their own lines. Do NOT use bullet points, dashes, or markdown formatting for section headers. Each section must start with the header name (e.g., 'STATUS:') at the beginning of a line.",
+  '1. STATUS: one of READY, NEED_INFO, BLOCKED, or DONE. READY = you have a step for me to execute, INCLUDING asking me to load files (read_files) or running tools. NEED_INFO = ONLY when you need an ANSWER FROM ME (a decision or fact that cannot be found by reading files or running commands). NEVER use NEED_INFO to ask for files or tools.',
+  '2. SUMMARY: one short paragraph.',
+  '3. ASSUMPTIONS / UNVERIFIED: list uncertain APIs, paths, versions, or facts.',
+  '4. PLAN STEP: the single smallest step you want executed now.',
+  '5. FILES: if code changes are needed, output code blocks. Put the file path in the first comment line. Example: // FILE: scripts/player.gd. For formats without comments (JSON), put a line `FILE: path/to/file.json` directly before the code block. Paths are relative to the PROJECT ROOT. A code block with no file path will NOT be written.',
+  '6. FIND/REPLACE: if modifying an existing file, output a fenced code block labeled patch. Inside it use exactly:',
+  '   FILE: path/to/file',
+  '   FIND:',
+  '   exact old text',
+  '   REPLACE:',
+  '   exact new text',
+  '7. COMMANDS: if commands must be run, output each command in its own shell block. The first line must be: # COMMAND: short label. You can add (expect <code>) or (expect failure) for expected failures. You can also add (verify "substring") to ensure the command\'s stdout/stderr contains a specific success message. Example: # COMMAND: run tests (verify "ALL TESTS PASSED"). CRITICAL: Do NOT use shell operators like &&, ||, pipes |, or redirection >, <. The local bridge security filter blocks these characters. Use simple, separate commands. CRITICAL: Each command runs in a new, stateless shell process. Do NOT use `cd` to change directories, as it will not persist to the next command. Always use paths relative to the project root.',
+  '8. MANUAL ACTIONS: if I must click, configure, install, or observe something, list exact steps.',
+  '9. VERIFICATION: how I know the step worked.',
+  '10. MACHINE BLOCK: end with a fenced block named agent-state containing JSON with these keys: status, next_action, files, commands, questions, expected_verification, read_files, tool_calls.',
+  '    - tool_calls: Use this array to invoke registered tools. Format: [{"name": "tool_name", "arguments": { ... }}].',
+  '    - CRITICAL: If a registered tool exists for a task, use `tool_calls` INSTEAD of a shell command. Code-reading tools (search_code, find_symbol, read_code) are the way to look at code.',
+  '11. FILE AWARENESS: the REPO MAP (when present) lists files with their functions and classes. Do NOT ask for whole files. To look inside code, use tool_calls (search_code to find text, find_symbol to locate a definition, read_code for a line range or one function); they run automatically and the results come back in my next message. Or list entries in the read_files array: "path", "path:120-220" (line range) or "path#functionName". Always ask for the narrowest range that answers your question. Files longer than about 300 lines come back as an outline unless you give a range. When you only request files, set STATUS to READY and send no other actions in that response (they would not be run).',
+  '12. AUTOMATED TESTING: When implementing complex logic, write a small test script (e.g. test.py or test.js) that verifies the feature. The script should exit with 0 on success and non-zero on failure. Run it with: `# COMMAND: run tests`. If it fails, I will return the test output for you to diagnose.',
+  '13. MEMORY CHECKPOINTS: This chat can be cut off at any time (rate limit, length limit). The project memory above is what the next chat starts from, so keep it current. In the first response AFTER my report confirms that a feature is finished, a bug is fixed, or a restructure is complete, also put a `memory` object in the MACHINE BLOCK: {"memory": {"project": "...", "manifest": "...", "decisions": "...", "gotchas": "...", "state": "..."}}. Include only the fields that changed, but each included field must be the COMPLETE new text (it replaces the old text). `state` must say what is done, what is in progress (for a large feature: which parts are finished and which remain), and the exact next step. Do NOT add memory after trivial steps, and never before the report confirms success.',
+  '',
+  'If STATUS is NEED_INFO, put each question on its own line under a QUESTIONS: header AND in the questions array of the machine block; ask only what you need. If STATUS is DONE, provide final verification and no further actions. One executable step only.'
+].join('\n');
+
+registerSection({ id: 'role', text: ROLE, priority: 1 });
+registerSection({ id: 'rules', text: RULES, priority: 1, reminder: 'Same OPERATING RULES as before: smallest verifiable step, no invented APIs, mark UNVERIFIED, FIND text must be unique.' });
+registerSection({
+  id: 'output', text: OUTPUT, priority: 1,
+  reminder: 'FORMAT REMINDER: answer in the same AGENT OUTPUT FORMAT as before (STATUS, SUMMARY, ASSUMPTIONS / UNVERIFIED, PLAN STEP, FILES, FIND/REPLACE, COMMANDS, MANUAL ACTIONS, VERIFICATION, MACHINE BLOCK with status, next_action, files, commands, questions, expected_verification, read_files, tool_calls). One executable step only.'
+});
+
+// ---------- project memory (same titles as before) ----------
+const MEMORY = [
+  ['mem.root', 'projectPath', 'PROJECT ROOT (absolute path on my machine)'],
+  ['mem.project', 'project', 'PROJECT BRIEF / CURRENT OBJECTIVE'],
+  ['mem.manifest', 'manifest', 'ARCHITECTURE / IMPORTANT FILES / COMMANDS'],
+  ['mem.decisions', 'decisions', 'DECISIONS / CONSTRAINTS / DO-NOTS'],
+  ['mem.gotchas', 'gotchas', 'GOTCHAS / TESTING / VERIFICATION'],
+  ['mem.state', 'philosophy', 'STATE / OPERATING PHILOSOPHY']
+];
+for (const [id, field, title] of MEMORY) {
+  registerSection({
+    id, title, priority: 4, maxTokens: 4000, minTokens: 300,
+    build: (ctx) => {
+      const v = String(ctx.state[field] || '').trim();
+      // With a repo map, the generated directory listing in the manifest is redundant.
+      return (field === 'manifest' && hasTool('repo_map')) ? stripGenerated(v).trim() : v;
+    }
+  });
+}
+
+// ---------- repo map ----------
+registerSection({
+  id: 'repoMap', title: 'REPO MAP (ranked by relevance; look inside with search_code / find_symbol / read_code)',
+  priority: 7, trim: 'head', minTokens: 300, minGap: 4,
+  maxTokens: (s) => Math.round(s.mapBudget * 1.3),
+  deferNote: 'Repo map omitted this turn; call repo_map if you need a fresh one.',
+  build: async (ctx) => {
+    if (!ctx.cwd) return '';
+    const q = [ctx.state.task, ctx.state.constraints].filter(Boolean).join(' ').slice(0, 600);
+    return repoMap({ cwd: ctx.cwd, query: q, focus: focusList(), maxTokens: ctx.settings.mapBudget, offline: ctx.offline });
+  }
+});
+
+// ---------- session log: only what is new in a continuing chat ----------
+registerSection({
+  id: 'sessionLog', cadence: 'always', priority: 9, trim: 'tail', minTokens: 200,
+  maxTokens: (s) => s.logBudget,
+  build: (ctx) => {
+    const log = String(ctx.state.sessionLog || '').trim();
+    if (!log) return '';
+    const err = ctx.hasErrorLog ? ctx.state.errorLog : '';   // only dedupe when the report is in this prompt anyway
+    const delta = ctx.full ? null : logDelta(log, ctx.chat.logSnapshot);
+    if (delta !== null) {
+      const t = dropLatestIfDup(delta, err);
+      return t ? { title: 'SESSION LOG (new entries since your last reply)', text: t } : '';
+    }
+    const t = dropLatestIfDup(log, err);
+    return t ? { title: ctx.templateId === 'compact' ? 'SESSION LOG TO COMPACT' : 'SESSION LOG (history of actions taken)', text: t } : '';
+  }
+});
+
+// ---------- tools: compact signatures instead of full schemas ----------
+const firstSentence = (d) => {
+  const s = String(d || '').replace(/\s+/g, ' ').trim();
+  const f = s.split(/(?<=[.!?])\s/)[0] || s;
+  return f.length > 160 ? f.slice(0, 157) + '...' : f;
+};
+const signature = (t) => {
+  const p = t.parameters || {};
+  const req = new Set(p.required || []);
+  const args = Object.entries(p.properties || {}).filter(([k]) => k !== 'cwd').map(([k, v]) => {
+    const type = Array.isArray(v.enum) ? v.enum.join('|') : (v.type || 'any');
+    return k + (req.has(k) ? '' : '?') + ':' + type;
+  });
+  return t.name + '(' + args.join(', ') + ')';
+};
+registerSection({
+  id: 'tools', priority: 6, minTokens: 200, maxTokens: 2500,
+  build: (ctx) => {
+    const hidden = String(ctx.settings.hiddenTools || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const smart = ctx.tools.some((t) => t.name === 'search_code');
+    const list = ctx.tools.filter((t) => !/DEPRECATED/i.test(t.description || '') && !(smart && hidden.includes(t.name)));
+    if (!list.length) return '';
+    return [
+      'REGISTERED TOOLS: call them with tool_calls in the MACHINE BLOCK, e.g. {"name": "search_code", "arguments": {"pattern": "login"}}. They run automatically and the results come back in my next message. Do not call them through any built-in function-calling feature of your chat site; only write them as JSON inside the MACHINE BLOCK. Prefer them over shell commands. "?" marks optional arguments; cwd is filled in for you. Code tools take paths relative to the project root; filesystem tools need ABSOLUTE paths.',
+      ...list.map((t) => '- ' + signature(t) + ' — ' + firstSentence(t.description))
+    ].join('\n');
+  }
+});

@@ -184,7 +184,7 @@ Three layers: Forge (UI), Electron (shell and transport), and the Node.js bridge
 ### 1. Clone and Install
 
 ```bash
-git clone https://github.com/your-username/qwen-manual-Harness.git
+git clone https://github.com/70David70/qwen-manual-Harness.git
 cd qwen-manual-Harness
 
 # Root dependencies (Electron, nodemon).

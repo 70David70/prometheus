@@ -1,0 +1,30 @@
+/* Loaded only while Sakura is active. */
+#themeLayer { position: fixed; inset: 0; pointer-events: none; z-index: 900; overflow: hidden; }
+.sk-petal { position: absolute; top: -30px; opacity: .5; animation: skFall linear infinite; }
+@keyframes skFall { from { transform: translate(0, -30px) rotate(0); } to { transform: translate(90px, 110vh) rotate(540deg); } }
+
+.sk-mascot { position: absolute; left: 18px; bottom: 18px; display: flex; align-items: flex-end; gap: 8px; }
+.sk-face { font-size: 20px; background: #fff; border: 2px solid #f1bfd1; border-radius: 22px; padding: 6px 12px;
+  box-shadow: 0 6px 18px rgba(226, 90, 143, .25); animation: skBob 2.6s ease-in-out infinite; }
+html[data-generating="1"] .sk-face { animation-duration: .6s; }
+.sk-say { background: #e25a8f; color: #fff; font-size: 12px; padding: 4px 10px; border-radius: 12px; opacity: 0; transition: opacity .25s; margin-bottom: 8px; }
+@keyframes skBob { 50% { transform: translateY(-5px); } }
+
+.chat-row { align-items: flex-start; gap: 10px; }
+.sk-avatar { width: 38px; height: 38px; flex: none; display: grid; place-items: center; border-radius: 50%;
+  background: #fff; border: 2px solid #f1bfd1; font-size: 20px; box-shadow: 0 3px 10px rgba(226, 90, 143, .2); }
+
+.chat-bubble.user, .chat-bubble.assistant { position: relative; min-width: 0; }
+.chat-bubble.user { box-shadow: 0 6px 18px rgba(226, 90, 143, .28); }
+.chat-bubble.user::after { content: ""; position: absolute; right: -8px; top: 16px; border: 8px solid transparent; border-left-color: #f06a9f; border-right: 0; }
+.chat-bubble.assistant { box-shadow: 0 4px 14px rgba(226, 90, 143, .1); }
+.chat-bubble.assistant::before { content: ""; position: absolute; left: -8px; top: 16px; border: 8px solid transparent; border-right-color: #f1bfd1; border-left: 0; }
+.chat-bubble.assistant.streaming { animation: skWobble 1.2s ease-in-out infinite; box-shadow: 0 0 0 2px #f6d3df; }
+@keyframes skWobble { 50% { transform: translateY(-2px); } }
+.chat-messages > .chat-row:last-child { animation: skPop .45s cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes skPop { from { opacity: 0; transform: scale(.85) translateY(8px); } to { opacity: 1; transform: none; } }
+
+#chatSendBtn { background: linear-gradient(135deg, #ff8fb8, #e25a8f); border-color: transparent; color: #fff; }
+#chatStopBtn { background: #e0455f; }
+.action-card { border-left-color: #f27aa8; }
+.empty-state-title { background: linear-gradient(135deg, #f27aa8, #e9a21f); -webkit-background-clip: text; background-clip: text; }
