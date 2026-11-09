@@ -81,14 +81,61 @@ export async function loadLargeFieldsFromIDB(projectName, state) {
     return state;
 }
 
+export const CHAT_HISTORY_IDB_KEY = (projectName) => `${IDB_PREFIX}${projectName}-chatHistory`;
+
+export async function saveChatHistoryToIDB(projectName, history) {
+    try {
+        let h = Array.isArray(history) ? history : [];
+        if (h.length > 300) h = h.slice(-300);
+        // Full prompts are huge. Keep them only for the last 12 messages.
+        const keepFrom = Math.max(0, h.length - 12);
+        h = h.map((m, i) => (i < keepFrom && m.fullPrompt) ? { ...m, fullPrompt: '' } : m);
+        await setMany([[CHAT_HISTORY_IDB_KEY(projectName), h]]);
+    } catch (e) {
+        console.warn('IDB chat history save failed:', e);
+    }
+}
+
+export async function loadChatHistoryFromIDB(projectName) {
+    try {
+        const values = await getMany([CHAT_HISTORY_IDB_KEY(projectName)]);
+        return Array.isArray(values[0]) ? values[0] : [];
+    } catch (e) {
+        console.warn('IDB chat history load failed:', e);
+        return [];
+    }
+}
+
 export async function deleteLargeFieldsFromIDB(projectName) {
-    try { await delMany(LARGE_FIELDS.map(f => idbKey(projectName, f))); }
+    try { 
+        await delMany([
+            ...LARGE_FIELDS.map(f => idbKey(projectName, f)),
+            CHAT_HISTORY_IDB_KEY(projectName)
+        ]); 
+    }
     catch (e) { console.warn('IDB delete failed:', e); }
 }
 
 // idb-keyval's default store is used only by Prometheus (folder handles use their own DB).
 export async function clearAllLargeFieldsIDB() {
     try { await clear(); } catch (e) { console.warn('IDB clear failed:', e); }
+}
+
+// Rename: copy the big fields and the chat history to the new name, then remove the old keys.
+export async function renameProjectInIDB(oldName, newName) {
+    try {
+        const fields = [...LARGE_FIELDS, 'chatHistory'];
+        const oldKeys = fields.map(f => idbKey(oldName, f));
+        const values = await getMany(oldKeys);
+        const pairs = [];
+        fields.forEach((f, i) => { if (values[i] !== undefined) pairs.push([idbKey(newName, f), values[i]]); });
+        if (pairs.length) await setMany(pairs);
+        await delMany(oldKeys);
+        return true;
+    } catch (e) {
+        console.warn('IDB rename failed:', e);
+        return false;
+    }
 }
 
 // Expose to window for console debugging

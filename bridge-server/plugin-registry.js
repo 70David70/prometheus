@@ -32,6 +32,11 @@ class CapabilityRegistry {
             throw new Error(`Tool handler for ${toolDef.name} must be a function`);
         }
         
+        const existing = this.tools.get(toolDef.name);
+        if (existing && existing.pluginId !== pluginId) {
+            console.warn(`[Registry] Tool "${toolDef.name}" from "${pluginId}" ignored: already provided by "${existing.pluginId}".`);
+            return;
+        }
         this.tools.set(toolDef.name, {
             pluginId,
             schema: toolDef,
@@ -49,11 +54,17 @@ class CapabilityRegistry {
     getToolDefinitions() {
         const defs = [];
         for (const [name, tool] of this.tools.entries()) {
-            defs.push({
+            const manifest = this.plugins.get(tool.pluginId) || {};
+            const ann = tool.schema.annotations || {};
+            const def = {
                 name,
                 description: tool.schema.description || '',
-                parameters: tool.schema.parameters || { type: 'object', properties: {} }
-            });
+                parameters: tool.schema.parameters || { type: 'object', properties: {} },
+                plugin: manifest.name || tool.pluginId,   // display name, used to group tools in Forge
+                pluginId: tool.pluginId
+            };
+            if (typeof ann.readOnlyHint === 'boolean') def.readOnly = ann.readOnlyHint;
+            defs.push(def);
         }
         return defs;
     }

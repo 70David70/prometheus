@@ -37,17 +37,19 @@ function resolveDependencies(manifests) {
     }
 
     // Calculate in-degrees (only count dependencies that actually exist in our loaded manifests)
+    const broken = new Set();
     for (const [id, deps] of graph.entries()) {
         for (const dep of deps) {
             if (graph.has(dep)) {
                 inDegree.set(id, (inDegree.get(id) || 0) + 1);
             } else {
                 console.warn(`[Plugin Loader] Plugin "${id}" requires missing dependency "${dep}". It will be skipped.`);
-                // Mark as unresolvable by setting inDegree to -1
-                inDegree.set(id, -1); 
+                broken.add(id);
             }
         }
     }
+    // Mark them only AFTER counting, so a later existing dependency cannot bring them back to 0.
+    for (const id of broken) inDegree.set(id, -1);
 
     // Kahn's Algorithm for Topological Sorting
     const queue = [];

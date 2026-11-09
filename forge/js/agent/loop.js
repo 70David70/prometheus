@@ -2,13 +2,16 @@
 // Phase 8 loop runner: state machine, approval gate, action execution,
 // automatic reporting, retry logic, and circuit breaker.
 
-import { $, toast, sleep, setTransport, updateLoopStatus } from './dom.js';
-import { scheduleSave } from './state.js';
-import { workspaceStore } from './store.js';
-import { buildPrompt } from './prompts.js';
-import { ensureProjectDir, writeFileByPath, applyPatch } from './filesystem.js';
+import { $, toast, sleep, setTransport, updateLoopStatus } from '../ui/dom.js';
+import { scheduleSave } from '../core/state.js';
+import { workspaceStore } from '../core/store.js';
+import { buildPrompt } from '../core/prompts.js';
+import { ensureProjectDir, writeFileByPath, applyPatch } from '../core/filesystem.js';
 import { executeTool } from './bridge.js';
 import { sendPrompt } from './transport.js';
+import { clipOutput, clipToolResult, clipLogEntry } from '../context/budget.js';
+import { getContextSettings } from '../context/settings.js';
+import { prepareToolArgs, runDiagnostics, touchFile } from '../context/retrieval.js';
 
 export const loopState = {
   enabled: false,
@@ -74,7 +77,7 @@ export async function buildAndSendReport(status, output) {
   workspaceStore.setKey('errorLog', errorLogVal);
 
   const previousLog = (workspaceStore.get().sessionLog || "").trim();
-  const newEntry = "--- Latest Action (" + status.toUpperCase() + ") ---\n" + clean;
+  const newEntry = "--- Latest Action (" + status.toUpperCase() + ") ---\n" + clipLogEntry(clean);   // the prompt carries the full report once
 
   const combinedLog = previousLog ? previousLog + "\n\n" + newEntry : newEntry;
 
@@ -182,12 +185,12 @@ async function loopExecuteTools(toolCalls) {
     if (!call.name) continue;
     updateLoopStatus("Executing tool: " + call.name);
     try {
-      const data = await executeTool(call.name, call.arguments || {});
+      const data = await executeTool(call.name, await prepareToolArgs(call.name, call.arguments));   // cwd is forced to the project root
       results.push({
         name: call.name,
         args: call.arguments,
         ok: data.success === true,
-        result: data.result !== undefined ? data.result : (data.error || "No result returned")
+        result: clipToolResult(data.result !== undefined ? data.result : (data.error || "No result returned"), getContextSettings().toolResultTokens)
       });
     } catch (e) {
       results.push({ name: call.name, args: call.arguments, ok: false, result: "Network error: " + e.message });
@@ -252,6 +255,14 @@ export async function executeLoopActions(parsed) {
     }).join("\n"));
   }
 
+  // Syntax check of everything just written. Reported to the AI; it does not stop the loop by itself.
+  const touched = execResults.filter(r => r.ok && r.path).map(r => r.path);
+  if (touched.length) {
+    touched.forEach(touchFile);
+    const diag = await runDiagnostics(touched);
+    if (diag) reportParts.push(diag);
+  }
+
   // 3. Execute Registered Tools (from MACHINE BLOCK)
   if (parsed.agentState && parsed.agentState.tool_calls && parsed.agentState.tool_calls.length) {
     const tr = await loopExecuteTools(parsed.agentState.tool_calls);
@@ -274,8 +285,9 @@ export async function executeLoopActions(parsed) {
     if (!cr.ok) allOk = false;
     execResults.push(...cr.results);
     reportParts.push(cr.results.map(r => {
-      const output = r.stdout || "(empty)";
-      const errOutput = r.ok ? (r.stderr || "(empty)") : summarizeError(r.stdout, r.stderr);
+      const clipOpts = { lines: getContextSettings().outputLines };
+      const output = clipOutput(r.stdout, clipOpts) || "(empty)";
+      const errOutput = r.ok ? (clipOutput(r.stderr, clipOpts) || "(empty)") : summarizeError(r.stdout, r.stderr);
       const expectStr = (r.expected !== undefined && r.expected !== 0) ? ` (expected: ${r.expected === -1 ? 'failure' : r.expected})` : "";
       const verifyStr = r.verify ? ` (verify: "${r.verify}")` : "";
 
@@ -333,23 +345,78 @@ export async function executeLoopActions(parsed) {
 }
 
 export function showApprovalGate(parsed) {
-  const container = $("checklist");
-  const gate = document.createElement("div");
-  gate.className = "checklist-section";
-  gate.id = "loopApprovalGate";
-  gate.style.borderColor = "#3b82f6";
-  gate.innerHTML =
-    '<h3 style="color:#3b82f6;">⏯ LOOP APPROVAL GATE</h3>' +
-    '<p class="hint" style="margin-bottom:10px;">' +
-    (parsed.files.length || 0) + ' file(s), ' + (parsed.patches.length || 0) + ' patch(es), ' + (parsed.commands.length || 0) + ' command(s), ' + ((parsed.agentState && parsed.agentState.tool_calls ? parsed.agentState.tool_calls.length : 0) || 0) + ' tool(s) ready. Review below, then continue.' +
-    '</p>' +
-    '<div class="toolbar">' +
-    '<button id="loopExecuteBtn" style="background:#166534; border-color:#15803d;">▶ Execute & Continue Loop</button>' +
-    '<button id="loopPauseBtn">⏸ Pause Loop</button>' +
-    '</div>';
-  container.insertBefore(gate, container.firstChild);
+  // The card sits in the chat, right above the input, where it cannot be missed.
+  const host = $("chatActionHost") || $("checklist");
+  const old = $("loopApprovalGate");
+  if (old) old.remove();
 
-  $("loopExecuteBtn").addEventListener("click", async () => {
+  // Show exactly what will happen. AI output is untrusted, so use textContent only.
+  const toolCalls = (parsed.agentState && parsed.agentState.tool_calls) || [];
+  const items = [];
+  (parsed.files || []).forEach(f => items.push(["write", f.filename]));
+  (parsed.patches || []).forEach(p => items.push(["patch", p.path]));
+  toolCalls.forEach(t => items.push(["tool", t.name]));
+  (parsed.commands || []).forEach(c => items.push(["run", typeof c === "object" ? c.text : c]));
+
+  const gate = document.createElement("div");
+  gate.className = "action-card";
+  gate.id = "loopApprovalGate";
+
+  const title = document.createElement("div");
+  title.className = "action-card-title";
+  title.textContent = "Approve " + items.length + " action" + (items.length === 1 ? "" : "s") + "?";
+  gate.appendChild(title);
+
+  const list = document.createElement("ul");
+  list.className = "action-list";
+  for (const [tag, text] of items.slice(0, 40)) {
+    const li = document.createElement("li");
+    const t = document.createElement("span");
+    t.className = "action-tag";
+    t.textContent = tag;
+    const v = document.createElement("span");
+    v.textContent = text;
+    li.appendChild(t);
+    li.appendChild(v);
+    list.appendChild(li);
+  }
+  if (items.length > 40) {
+    const li = document.createElement("li");
+    li.textContent = "… and " + (items.length - 40) + " more";
+    list.appendChild(li);
+  }
+  gate.appendChild(list);
+
+  const askLabel = document.createElement("label");
+  askLabel.className = "banner-ask";
+  const askBox = document.createElement("input");
+  askBox.type = "checkbox";
+  askBox.checked = loopState.requireApproval;
+  askBox.addEventListener("change", () => {
+    const legacy = $("loopRequireApproval");
+    if (legacy) { legacy.checked = askBox.checked; legacy.dispatchEvent(new Event("change", { bubbles: true })); }
+    else loopState.requireApproval = askBox.checked;
+  });
+  askLabel.append(askBox, document.createTextNode(" Ask me before running (uncheck to run automatically from now on)"));
+  gate.appendChild(askLabel);
+
+  const buttons = document.createElement("div");
+  buttons.className = "action-card-buttons";
+  const pauseBtn = document.createElement("button");
+  pauseBtn.id = "loopPauseBtn";
+  pauseBtn.textContent = "Pause loop";
+  const execBtn = document.createElement("button");
+  execBtn.id = "loopExecuteBtn";
+  execBtn.className = "btn-primary";
+  execBtn.textContent = "Approve & run";
+  buttons.appendChild(pauseBtn);
+  buttons.appendChild(execBtn);
+  gate.appendChild(buttons);
+
+  host.insertBefore(gate, host.firstChild);
+  gate.scrollIntoView({ block: "nearest" });
+
+  execBtn.addEventListener("click", async () => {
     const g = $("loopApprovalGate");
     if (g) g.remove();
 
@@ -360,7 +427,7 @@ export function showApprovalGate(parsed) {
 
     await executeLoopActions(parsed);
   });
-  $("loopPauseBtn").addEventListener("click", () => {
+  pauseBtn.addEventListener("click", () => {
     const g = $("loopApprovalGate");
     if (g) g.remove();
     stopLoop("paused at approval gate");

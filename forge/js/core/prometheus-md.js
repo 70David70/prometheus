@@ -2,6 +2,15 @@
 // Pure string manipulation for PROMETHEUS.md file format.
 // No DOM dependencies, no store dependencies. Easily unit-testable.
 
+// The directory listing is regenerated for every prompt; it must not be saved as project memory.
+export function stripGenerated(text) {
+    const s = String(text || '');
+    const a = s.indexOf('----- PROMETHEUS PROJECT TREE START -----');
+    const b = a >= 0 ? s.indexOf('----- PROMETHEUS PROJECT TREE END -----', a) : -1;
+    if (a < 0 || b < 0) return s;
+    return (s.slice(0, a) + s.slice(b + '----- PROMETHEUS PROJECT TREE END -----'.length)).replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export function formatPrometheusMd(state) {
     return [
         '# PROMETHEUS PROJECT MEMORY',
@@ -10,7 +19,7 @@ export function formatPrometheusMd(state) {
         state.project || '',
         '',
         '## ARCHITECTURE / IMPORTANT FILES / COMMANDS',
-        state.manifest || '',
+        stripGenerated(state.manifest),
         '',
         '## DECISIONS / CONSTRAINTS / DO-NOTS',
         state.decisions || '',

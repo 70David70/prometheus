@@ -1,0 +1,7 @@
+#chatArea { background: radial-gradient(ellipse at 50% -10%, color-mix(in srgb, var(--accent-blue) 14%, transparent), transparent 60%); }
+#chatArea::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; z-index: 5; opacity: 0; transition: opacity .4s;
+  background: linear-gradient(90deg, transparent, var(--accent-blue-light), transparent) no-repeat; background-size: 40% 100%; animation: mdSweep 1.4s linear infinite; }
+html[data-generating="1"] #chatArea::before { opacity: 1; }
+@keyframes mdSweep { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+.chat-bubble.assistant { border-left: 2px solid var(--border-accent); padding-left: 14px; }
+.chat-bubble.assistant.streaming { border-left-color: var(--accent-blue-light); }

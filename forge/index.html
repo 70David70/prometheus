@@ -12,16 +12,172 @@
         "imports": {
             "nanostores": "https://esm.sh/nanostores@0.10.3",
             "idb-keyval": "https://esm.sh/idb-keyval@6.2.1",
-            "marked": "https://esm.sh/marked@12.0.2"
+            "marked": "https://esm.sh/marked@12.0.2",
+            "dompurify": "https://esm.sh/dompurify@3.1.6"
         }
     }
     </script>
 
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/codex.css">
+  <link rel="stylesheet" href="css/panels.css">
   <script type="module" src="js/main.js" defer></script>
 </head>
 
 <body>
+    <!-- ============================================
+       APP SHELL: Left (projects) | Main (chat) | Right (workspace)
+       ============================================ -->
+  <div class="app-container" id="appContainer">
+
+    <!-- Left sidebar: projects + files -->
+    <aside class="left-sidebar" id="leftSidebar">
+      <div class="sidebar-header">
+        <h2>Prometheus</h2>
+        <button class="icon-btn" id="btnCollapseLeft" title="Collapse sidebar">◀</button>
+      </div>
+      <div class="sidebar-section">
+        <button id="btnNewProject" class="btn-primary btn-block">+ New project</button>
+      </div>
+      <div class="sidebar-content" id="projectListPanel"></div>
+      <div class="files-header">
+        <span id="filesTitle" class="section-label">Files</span>
+        <button id="btnRefreshFiles" class="icon-btn" title="Refresh files">↻</button>
+      </div>
+      <div class="file-tree" id="fileTree"></div>
+      <div class="sidebar-footer">
+        <button id="btnOpenPalette" class="btn-ghost btn-block"><span>Command palette</span><kbd>Ctrl K</kbd></button>
+        <button id="btnOpenSettings" class="btn-ghost btn-block">Settings</button>
+        <button id="btnOpenTools" class="btn-ghost btn-block">Tools &amp; plugins</button>
+      </div>
+    </aside>
+
+    <div class="resizer" id="resizerLeft" title="Drag to resize (double-click to reset)"></div>
+
+    <!-- Main column: top bar, chat, composer, bottom drawer -->
+    <main class="main-content" id="mainContent">
+      <div class="top-bar" id="topBar">
+        <button class="icon-btn" id="btnToggleLeft" title="Show / hide projects (Ctrl+B)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
+        </button>
+        <div id="agentTabsContainer" class="agent-tabs"></div>
+        <button class="icon-btn" id="btnToggleRight" title="Show / hide workspace drawer (Ctrl+J)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M1.5 10h13"/></svg>
+        </button>
+      </div>
+
+      <!-- Start screen -->
+      <div class="chat-area" id="emptyStatePanel" style="display: none;">
+        <div class="empty-state">
+          <svg class="welcome-logo" width="76" height="76" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <defs><linearGradient id="flameGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6b93ff"/><stop offset="1" stop-color="#3fcf8e"/></linearGradient></defs>
+            <path d="M32 4c2 10 14 16 14 32a14 14 0 0 1-28 0c0-8 4-12 8-17 1 5 3 7 6 8-2-9-2-15 0-23z" fill="url(#flameGrad)"/>
+          </svg>
+          <h1 class="empty-state-title">What are we building?</h1>
+          <p class="empty-state-sub">Prometheus turns free AI chat sites into an agent: it builds prompts, reads replies, writes files and runs commands.</p>
+          <div class="empty-state-buttons">
+            <button id="btnEmptyCreate" class="btn-primary">+ New project</button>
+            <button id="btnEmptyOpen">Settings</button>
+          </div>
+          <div class="welcome-recent" id="welcomeRecent"></div>
+        </div>
+      </div>
+
+      <!-- Chat -->
+      <div class="chat-area" id="chatArea">
+        <!-- ONE scroller: the conversation, then the cards that need you (approvals, questions, paste reply) -->
+        <div class="chat-scroll" id="chatScroll">
+          <div class="chat-messages" id="chatMessagesPanel">
+            <p class="placeholder-text">No messages yet.<br>Pick a template below and send your first prompt.</p>
+          </div>
+          <div class="chat-action-host" id="chatActionHost"></div>
+        </div>
+
+        <div class="chat-input-area" id="chatInputPanel">
+          <div class="loop-banner" id="loopBanner">
+            <span class="status-dot green"></span>
+            <span id="loopBannerText">Loop: armed</span>
+            <button id="loopBannerStop">Stop</button>
+          </div>
+
+          <div class="chat-input-box" id="chatInputBox">
+            <textarea id="chatInput" placeholder="Ask Prometheus to build something…   (Enter to send, Shift+Enter for a new line)"></textarea>
+
+            <div class="chat-input-controls">
+              <div class="chat-input-tools">
+                <div class="provider-picker">
+                  <span id="providerStatusDot" class="status-dot"></span>
+                  <button id="providerPickerBtn" title="Choose which AI agent receives your prompt">No agent connected</button>
+                  <div id="providerMenu" class="context-menu provider-menu"></div>
+                </div>
+
+                <div class="template-picker">
+                  <span class="field-caption">Template</span>
+                  <div id="templateSelectHost"></div>
+                </div>
+
+                <button id="wsLoopToggleBtn" class="toolbar-btn loop-chip" title="Let Prometheus parse, execute and report automatically">
+                  <span class="btn-label">Auto-loop</span>
+                </button>
+                <button id="pasteReplyBtn" class="btn-ghost" title="Paste the AI's answer by hand if automatic capture failed">Paste reply</button>
+              </div>
+
+              <div class="send-slot">
+                <button id="chatStopBtn" class="round-btn" style="display:none" title="Stop the AI (also presses stop on the AI page and stops the loop)">
+                  <svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" rx="2" fill="currentColor"/></svg>
+                </button>
+                <button id="chatSendBtn" class="round-btn" title="Send (Enter)">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="chat-input-status">
+            <span id="providerStatusText" class="hint">No agent selected</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom drawer = the old right sidebar (same ids, so all the code keeps working) -->
+      <aside class="right-sidebar collapsed" id="rightSidebar">
+        <div class="sidebar-header">
+          <h2>Workspace</h2>
+          <button class="icon-btn" id="btnCollapseRight" title="Close">✕</button>
+        </div>
+
+        <div class="panel-section">
+          <div class="workspace-toolbar" id="workspaceToolbar">
+            <button id="wsParseBtn" class="toolbar-btn" title="Read the AI's last reply and extract its files, patches and commands">
+              <span class="btn-label">Parse reply</span>
+            </button>
+            <button id="wsWriteFilesBtn" class="toolbar-btn" title="Write all parsed files to your project folder">
+              <span class="btn-label">Write files</span>
+            </button>
+            <button id="wsApplyPatchesBtn" class="toolbar-btn" title="Apply all parsed find/replace patches">
+              <span class="btn-label">Apply patches</span>
+            </button>
+            <button id="wsReportBtn" class="toolbar-btn" title="Send command output and results back to the AI">
+              <span class="btn-label">Report results</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="section-label">Activity</div>
+        <div class="sidebar-content" id="workspacePanel">
+          <p class="placeholder-text">Files written, patches applied and command output will appear here.</p>
+        </div>
+      </aside>
+    </main>
+
+  </div>
+  <!-- Modal Container (§22 Phase 2) -->
+  <div id="modalContainer"></div>
+
+  <!-- ============================================
+       LEGACY UI (hidden but fully functional)
+       All old JS bindings continue to work.
+       ============================================ -->
+  <div id="legacy-ui" style="display: none;">
   <header>
     <h1>Prometheus</h1>
     <p>Manual agentic framework. Build prompts, parse responses, write files, apply patches, report results.</p>
@@ -48,6 +204,12 @@
         style="max-height: 200px; overflow: auto; background: #071021; padding: 8px; border-radius: 6px; font-size: 12px; color: #8fa7cf; white-space: pre-wrap;">Ready.</pre>
     </div>
   </details>
+  <!-- §22 Step 3: Minimal Read-Only Chat Panel -->
+  <section class="card" style="margin: 16px auto 0; max-width: 1600px; max-height: 60vh; overflow-y: auto;">
+    <h2 style="margin-top: 0;">Live Chat (Read-Only)</h2>
+    <div id="liveChatPanel" style="display: flex; flex-direction: column; gap: 16px; padding-bottom: 16px;"></div>
+  </section>
+
   <main class="grid">
     <section class="card">
       <h2>1. Context & Memory</h2>
@@ -232,9 +394,11 @@
             <div id="liveTerminal"
               style="display: none; margin-bottom: 12px; border: 1px solid #166534; border-radius: 8px; overflow: hidden;">
               <div
-                style="display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: #0a1a0a; border-bottom: 1px solid #166534;">
+                style="display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: #0a1a0a; border-bottom: 1px solid #166534; gap: 8px;">
                 <span id="terminalCommand"
-                  style="font-family: ui-monospace, monospace; font-size: 13px; color: #4ade80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"></span>
+                  style="font-family: ui-monospace, monospace; font-size: 13px; color: #4ade80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0;"></span>
+                <button id="terminalInterruptBtn"
+                  style="padding: 2px 10px; font-size: 12px; background: #7c2d12; border-color: #9a3412; color: #fecaca;">Stop (Ctrl+C)</button>
                 <button id="terminalCloseBtn"
                   style="padding: 2px 10px; font-size: 12px; background: #1a2a1a; border-color: #166534;">✕</button>
               </div>
@@ -252,6 +416,7 @@
         </details>
     </section>
   </main>
+  </div> <!-- END legacy-ui -->
 
     <div id="toast"></div>
 
