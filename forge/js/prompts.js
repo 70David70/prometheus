@@ -4,7 +4,7 @@
 
 import { $ } from './dom.js';
 import { getCurrentState } from './state.js';
-import { bridgeSettings, bridgeHeaders } from './bridge.js';
+import { fetchTools } from './bridge.js';
 
 function section(title, body) {
   const text = String(body || "").trim();
@@ -13,11 +13,12 @@ function section(title, body) {
 
 function contextBlock(v) {
   return [
-    section("PROJECT CONTEXT", v.project),
-    section("DECISIONS", v.decisions),
-    section("GOTCHAS / KNOWN AI MISTAKES", v.gotchas),
-    section("FILE MANIFEST", v.manifest),
-    section("IMPLEMENTATION PHILOSOPHY", v.philosophy)
+    section("PROJECT ROOT (absolute path on my machine)", v.projectPath),
+    section("PROJECT BRIEF / CURRENT OBJECTIVE", v.project),
+    section("ARCHITECTURE / IMPORTANT FILES / COMMANDS", v.manifest),
+    section("DECISIONS / CONSTRAINTS / DO-NOTS", v.decisions),
+    section("GOTCHAS / TESTING / VERIFICATION", v.gotchas),
+    section("STATE / OPERATING PHILOSOPHY", v.philosophy)
   ].filter(Boolean).join("\n\n");
 }
 
@@ -47,11 +48,11 @@ function agentOutputFormat() {
   return [
     "AGENT OUTPUT FORMAT (mandatory):",
     "IMPORTANT: Use EXACTLY the section headers below on their own lines. Do NOT use bullet points, dashes, or markdown formatting for section headers. Each section must start with the header name (e.g., 'STATUS:') at the beginning of a line.",
-    "1. STATUS: one of READY, NEED_INFO, BLOCKED, or DONE.",
+    "1. STATUS: one of READY, NEED_INFO, BLOCKED, or DONE. READY = you have a step for me to execute, INCLUDING asking me to load files (read_files) or running tools. NEED_INFO = ONLY when you need an ANSWER FROM ME (a decision or fact that cannot be found by reading files or running commands). NEVER use NEED_INFO to ask for files or tools.",
     "2. SUMMARY: one short paragraph.",
     "3. ASSUMPTIONS / UNVERIFIED: list uncertain APIs, paths, versions, or facts.",
     "4. PLAN STEP: the single smallest step you want executed now.",
-    "5. FILES: if code changes are needed, output code blocks. Put the file path in the first comment line. Example: // FILE: scripts/player.gd",
+    "5. FILES: if code changes are needed, output code blocks. Put the file path in the first comment line. Example: // FILE: scripts/player.gd. For formats without comments (JSON), put a line `FILE: path/to/file.json` directly before the code block. Paths are relative to the PROJECT ROOT. A code block with no file path will NOT be written.",
     "6. FIND/REPLACE: if modifying an existing file, output a fenced code block labeled patch. Inside it use exactly:",
     "   FILE: path/to/file",
     "   FIND:",
@@ -61,13 +62,14 @@ function agentOutputFormat() {
     "7. COMMANDS: if commands must be run, output each command in its own shell block. The first line must be: # COMMAND: short label. You can add (expect <code>) or (expect failure) for expected failures. You can also add (verify \"substring\") to ensure the command's stdout/stderr contains a specific success message. Example: # COMMAND: run tests (verify \"ALL TESTS PASSED\"). CRITICAL: Do NOT use shell operators like &&, ||, pipes |, or redirection >, <. The local bridge security filter blocks these characters. Use simple, separate commands. CRITICAL: Each command runs in a new, stateless shell process. Do NOT use `cd` to change directories, as it will not persist to the next command. Always use paths relative to the project root.",
     "8. MANUAL ACTIONS: if I must click, configure, install, or observe something, list exact steps.",
     "9. VERIFICATION: how I know the step worked.",
-        "10. MACHINE BLOCK: end with a fenced block named agent-state containing JSON with these keys: status, next_action, files, commands, questions, expected_verification, read_files, tool_calls.",
+    "10. MACHINE BLOCK: end with a fenced block named agent-state containing JSON with these keys: status, next_action, files, commands, questions, expected_verification, read_files, tool_calls.",
     "    - tool_calls: Use this array to invoke registered plugins/tools. Format: [{\"name\": \"tool_name\", \"arguments\": { ... }}].",
-    "    - CRITICAL: If a registered tool exists for a task, use `tool_calls` INSTEAD of a shell command.",
-    "11. FILE AWARENESS: the FILE MANIFEST above shows the project tree. If you must see the contents of specific existing files before acting, list their paths in the read_files array of the machine block, e.g. \"read_files\": [\"myCowsay.c\", \"Makefile\"]. I will load them and return them under RELEVANT CODE.",
+    "    - CRITICAL: If a registered tool exists for a task (except reading files, see 11), use `tool_calls` INSTEAD of a shell command. Paths inside tool_calls arguments MUST be ABSOLUTE (start with the PROJECT ROOT); relative paths do not resolve against the project.",
+    "11. FILE AWARENESS: the FILE MANIFEST above shows the project tree. To see the contents of existing files, list their paths (relative to the PROJECT ROOT) in the read_files array of the machine block, e.g. \"read_files\": [\"myCowsay.c\", \"Makefile\"], and set STATUS to READY. I will load them and return them under RELEVANT CODE in my next message. Do this INSTEAD of a read tool, and send no other actions in that response (they would not be run).",
     "12. AUTOMATED TESTING: When implementing complex logic, write a small test script (e.g. test.py or test.js) that verifies the feature. The script should exit with 0 on success and non-zero on failure. Run it with: `# COMMAND: run tests`. If it fails, I will return the test output for you to diagnose.",
+    "13. MEMORY CHECKPOINTS: This chat can be cut off at any time (rate limit, length limit). The project memory above is what the next chat starts from, so keep it current. In the first response AFTER my report confirms that a feature is finished, a bug is fixed, or a restructure is complete, also put a `memory` object in the MACHINE BLOCK: {\"memory\": {\"project\": \"...\", \"manifest\": \"...\", \"decisions\": \"...\", \"gotchas\": \"...\", \"state\": \"...\"}}. Include only the fields that changed, but each included field must be the COMPLETE new text (it replaces the old text). `state` must say what is done, what is in progress (for a large feature: which parts are finished and which remain), and the exact next step. Do NOT add memory after trivial steps, and never before the report confirms success.",
     "",
-    "If STATUS is NEED_INFO, ask only the questions you need. If STATUS is DONE, provide final verification and no further actions. One executable step only."
+    "If STATUS is NEED_INFO, put each question on its own line under a QUESTIONS: header AND in the questions array of the machine block; ask only what you need. If STATUS is DONE, provide final verification and no further actions. One executable step only."
   ].join("\n");
 }
 
@@ -103,7 +105,7 @@ const templates = {
       "Continue from the last step. If successful, propose next step. If the report says 'DIAGNOSIS REQUIRED', you MUST analyze the error output, identify the root cause (e.g. syntax error, missing file, wrong path), and propose a corrected file or command. Do NOT blindly retry the exact same failing action."
     ].join("\n")
   },
-    agent_reload: {
+  agent_reload: {
     label: "🔄 Reload: Resume in New Session",
     build: (v) => [
       roleLine(), noMachineLine(), "",
@@ -127,6 +129,76 @@ const templates = {
       "Continue from the last step. If the previous action was successful, propose",
       "the next smallest step. If it failed, diagnose first. Do NOT repeat work that",
       "was already completed in the SESSION LOG above."
+    ].join("\n")
+  },
+  compact: {
+    label: "💾 System: Compact Memory (Claude-style)",
+    build: (v) => [
+      roleLine(), noMachineLine(), "",
+
+      "MEMORY COMPACT MODE (CLAUDE.md-style):",
+      "The current task is DONE. Your ONLY job now is to update the project's long-term operating memory.",
+      "Do NOT propose new work. Do NOT ask questions. Do NOT output files, patches, commands, or tool_calls unless explicitly required to update memory.",
+      "",
+
+      "Treat the memory as a concise instruction manual for the next AI session, not as a chat summary.",
+      "Use the existing memory below and the SESSION LOG. Preserve valuable old information unless the session proved it wrong. Prune stale details.",
+      "",
+
+      "Update the MACHINE BLOCK `memory` object. Output complete replacement text for any field you include. Omit unchanged fields.",
+      "",
+
+      "Field rules:",
+      "1. project:",
+      "   - Project brief, stack, current state, and immediate objective.",
+      "   - Imperative and factual.",
+      "   - Maximum 8 lines.",
+      "",
+      "2. manifest:",
+      "   - Important files, what each file does, and ownership boundaries.",
+      "   - Include exact run/build/test commands if known.",
+      "   - Use bullets.",
+      "   - Maximum 40 lines.",
+      "",
+      "3. decisions:",
+      "   - Accepted decisions, conventions, hard constraints, and DO-NOT rules.",
+      "   - Include why when obvious.",
+      "   - Use bullets.",
+      "   - Maximum 30 lines.",
+      "",
+      "4. gotchas:",
+      "   - Known traps, failed approaches, provider quirks, debugging lessons, and verification rules.",
+      "   - Include testing expectations when known.",
+      "   - Use bullets.",
+      "   - Maximum 30 lines.",
+      "",
+      "5. state:",
+      "   - Current implementation state, what was just completed, what is likely next.",
+      "   - Do not invent unverified next steps.",
+      "   - Maximum 10 lines.",
+      "",
+
+      "Memory quality rules:",
+      "- Be high-signal. No vague advice.",
+      "- Use exact file paths and exact commands when known.",
+      "- Do not store secrets, tokens, or passwords.",
+      "- Do not duplicate the session log.",
+      "- Do not include temporary debugging noise unless it reveals a permanent lesson.",
+      "- If something is unverified, mark it UNVERIFIED or omit it.",
+      "",
+
+      "Output format:",
+      "STATUS: DONE",
+      "SUMMARY: Memory compacted.",
+      "MACHINE BLOCK: a fenced agent-state JSON block containing at least:",
+      `{ "status": "DONE", "memory": { "project": "...", "manifest": "...", "decisions": "...", "gotchas": "...", "state": "..." } }`,
+      "",
+
+      "CURRENT MEMORY:",
+      contextBlock(v), "",
+
+      section("SESSION LOG TO COMPACT", v.sessionLog), "",
+      section("LAST ERROR / OUTPUT", v.errorLog)
     ].join("\n")
   },
   agent_intake: {
@@ -225,6 +297,13 @@ const templates = {
   }
 };
 
+// First sentence only, capped. Full MCP descriptions cost thousands of tokens per prompt.
+function shortToolDesc(d) {
+  const s = String(d || "").replace(/\s+/g, " ").trim();
+  const first = s.split(/(?<=[.!?])\s/)[0] || s;
+  return first.length > 220 ? first.slice(0, 217) + "..." : first;
+}
+
 export async function buildPrompt() {
   const state = getCurrentState();
   const pluginTemplate = window.CockpitAPI.getTemplate(state.template);
@@ -234,19 +313,17 @@ export async function buildPrompt() {
   // Fetch and inject registered tools
   let toolsSection = "";
   try {
-    const res = await fetch(bridgeSettings.url + "/api/tools", { headers: bridgeHeaders() });
-    if (res.ok) {
-      const data = await res.json();
-      const tools = data.tools || [];
+    const tools = ['compact', 'agent_intake'].includes(state.template) ? [] : await fetchTools();
+    if (Array.isArray(tools)) {
       if (tools.length > 0) {
         toolsSection = "\n\n### REGISTERED TOOLS (Plugin Capabilities)\n";
         toolsSection += "You have access to the following specialized tools. Use these INSTEAD of shell commands when applicable.\n";
-        toolsSection += "To use a tool, add it to the `tool_calls` array in your MACHINE BLOCK.\n\n";
-        for (const tool of tools) {
-          toolsSection += `- **${tool.name}**: ${tool.description}\n`;
+        toolsSection += "To use a tool, add it to the `tool_calls` array in your MACHINE BLOCK, e.g. {\"name\": \"list_directory\", \"arguments\": {\"path\": \"<PROJECT ROOT>\"}}. Tool paths must be absolute. To read files use read_files (see 11), not a read tool.\n\n";
+        for (const tool of tools.filter(t => !/DEPRECATED/i.test(t.description || ''))) {
+          toolsSection += `- **${tool.name}**: ${shortToolDesc(tool.description)}\n`;
           if (tool.parameters && tool.parameters.properties) {
             const args = Object.entries(tool.parameters.properties)
-              .map(([k, v]) => `  - ${k} (${v.type}${tool.parameters.required && tool.parameters.required.includes(k) ? ', required' : ''}): ${v.description || ''}`)
+              .map(([k, v]) => `  - ${k} (${v.type}${tool.parameters.required && tool.parameters.required.includes(k) ? ', required' : ''}${Array.isArray(v.enum) ? ', one of: ' + v.enum.join('|') : ''}): ${v.description || ''}`)
               .join('\n');
             if (args) toolsSection += args + '\n';
           }
@@ -283,4 +360,14 @@ export function populateTemplateSelect() {
   select.appendChild(agentGroup);
   select.appendChild(directGroup);
   select.value = getCurrentState().template || "agent_start";
+}
+
+// Put in front of the first prompt sent into a brand-new chat.
+export function newChatNotice() {
+  return [
+    "=== NEW CHAT ===",
+    "This is a NEW chat session. You have no memory of earlier conversations about this project.",
+    "The project memory below was loaded from PROMETHEUS.md, and the SESSION LOG lists what has already been done. Do not redo finished work; continue from the log.",
+    "", ""
+  ].join("\n");
 }

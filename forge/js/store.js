@@ -1,6 +1,6 @@
 // forge/js/store.js
-import { map } from 'nanostores';
-import { get as idbGet, set as idbSet } from 'idb-keyval';
+import { map, listenKeys } from 'nanostores';
+import { setMany, getMany, delMany, clear } from 'idb-keyval';
 
 // 1. The Reactive Store (Single source of truth for UI-bound workspace fields)
 export const workspaceStore = map({
@@ -9,6 +9,7 @@ export const workspaceStore = map({
     gotchas: '',
     manifest: '',
     philosophy: '',
+    projectPath: '',
     task: '',
     constraints: '',
     currentCode: '',
@@ -40,7 +41,7 @@ export function bindElement(elementId, storeKey) {
     });
 
         // Store -> DOM (Programmatic updates from AI/Loop)
-    const unsubscribe = workspaceStore.listen((state) => {
+    const unsubscribe = listenKeys(workspaceStore, [storeKey], (state) => {
         const newValue = state[storeKey] || '';
         if (el.value !== newValue) {
             el.value = newValue;
@@ -58,14 +59,11 @@ export function bindElement(elementId, storeKey) {
 // 3. IndexedDB Persistence for Large Fields (Prevents localStorage bloat)
 const LARGE_FIELDS = ['aiResponse', 'sessionLog', 'currentCode'];
 const IDB_PREFIX = 'prometheus-idb-';
+const idbKey = (projectName, field) => `${IDB_PREFIX}${projectName}-${field}`;
 
 export async function saveLargeFieldsToIDB(projectName, state) {
     try {
-        for (const field of LARGE_FIELDS) {
-            if (state[field] && state[field].length > 1000) {
-                await idbSet(`${IDB_PREFIX}${projectName}-${field}`, state[field]);
-            }
-        }
+        await setMany(LARGE_FIELDS.map(f => [idbKey(projectName, f), state[f] || '']));
     } catch (e) {
         console.warn('IDB save failed:', e);
     }
@@ -73,17 +71,24 @@ export async function saveLargeFieldsToIDB(projectName, state) {
 
 export async function loadLargeFieldsFromIDB(projectName, state) {
     try {
-        for (const field of LARGE_FIELDS) {
-            const idbVal = await idbGet(`${IDB_PREFIX}${projectName}-${field}`);
-            // Only overwrite if IDB has a longer/newer version than localStorage
-            if (idbVal && idbVal.length > (state[field] || '').length) {
-                state[field] = idbVal;
-            }
-        }
+        const values = await getMany(LARGE_FIELDS.map(f => idbKey(projectName, f)));
+        // IDB is authoritative once it has a value (even an empty one).
+        // Before the first save it is undefined, so legacy data is kept.
+        LARGE_FIELDS.forEach((f, i) => { if (typeof values[i] === 'string') state[f] = values[i]; });
     } catch (e) {
         console.warn('IDB load failed:', e);
     }
     return state;
+}
+
+export async function deleteLargeFieldsFromIDB(projectName) {
+    try { await delMany(LARGE_FIELDS.map(f => idbKey(projectName, f))); }
+    catch (e) { console.warn('IDB delete failed:', e); }
+}
+
+// idb-keyval's default store is used only by Prometheus (folder handles use their own DB).
+export async function clearAllLargeFieldsIDB() {
+    try { await clear(); } catch (e) { console.warn('IDB clear failed:', e); }
 }
 
 // Expose to window for console debugging

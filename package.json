@@ -1,7 +1,7 @@
 {
   "name": "qwen-manual-harness",
   "version": "1.0.0",
-  "description": "Prometheus is a local-first framework for building longer-running development workflows around AI chat websites, without requiring direct model API access or API credits. Its **Forge** frontend manages project context and prompts; a Manifest V3 browser extension moves text between Forge and supported chat tabs; a local Node.js bridge provides bounded project discovery, file reading, and validated command execution. The frontend parses structured model responses into proposed file writes, exact-text patches, commands, and status information, then can report the results back to the AI.",
+  "description": "Prometheus is a local-first framework for building longer-running development workflows around AI chat websites, without requiring direct model API access or API credits. Its **Forge** frontend manages project context and prompts; an **Electron** desktop shell (main process + tab bar + per-site agent views) moves text between Forge and supported chat tabs; a local Node.js bridge provides bounded project discovery, file reading, and validated command execution. The frontend parses structured model responses into proposed file writes, exact-text patches, commands, and status information, then can report the results back to the AI.",
   "homepage": "https://github.com/70David70/qwen-manual-Harness#readme",
   "bugs": {
     "url": "https://github.com/70David70/qwen-manual-Harness/issues"
@@ -11,16 +11,20 @@
     "url": "git+https://github.com/70David70/qwen-manual-Harness.git"
   },
   "type": "commonjs",
-  "main": "index.js",
+  "main": "electron/main.js",
   "directories": {
     "test": "tests"
   },
   "scripts": {
     "start": "node bridge-server/bridge.js",
     "dev": "nodemon bridge-server/bridge.js",
+    "electron:dev": "electron .",
+    "test:transport": "node tests/transport.test.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "devDependencies": {
+    "electron": "^45.0.0",
+    "electron-builder": "^26.18.0",
     "nodemon": "^3.1.14"
   }
 }

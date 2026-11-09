@@ -1,4 +1,4 @@
-// extension/dom-utils.js
+// electron/ai-page/dom-utils.js
 // DOM primitives shared by the content script: visibility, ordered selector
 // resolution, Markdown conversion, and provider-agnostic code-block extraction.
 // No provider knowledge lives here; adapters supply the selector lists.
@@ -8,7 +8,7 @@
   globalThis.__cockpitDomUtils = true;
 
   const SKIP_TAGS = new Set([
-    'SCRIPT', 'STYLE', 'NOSCRIPT', 'IFRAME', 'SVG',
+    'SCRIPT', 'STYLE', 'NOSCRIPT', 'IFRAME', 'SVG', 'svg',
     'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'VIDEO', 'AUDIO'
   ]);
 
@@ -23,6 +23,9 @@
     if (!el || !el.getBoundingClientRect) return false;
     const r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) return false;
+    if (typeof el.checkVisibility === 'function') {
+      return el.checkVisibility({ checkVisibilityCSS: true });
+    }
     let p = el;
     while (p && p.nodeType === 1) {
       const s = getComputedStyle(p);
@@ -107,7 +110,21 @@
 
     const bodies = Array.from(pre.children).filter(k => !isHeader(k));
     if (bodies.length === 1) return bodies[0];
-    if (bodies.length > 1) return bodies[bodies.length - 1];
+    // Zero or multiple body children: use the whole <pre>.
+    //
+    // The old "return bodies[bodies.length - 1]" assumed the code was a single
+    // child and any additional children were chrome. That holds for Qwen
+    // (<pre><header/><code/></pre>) but not for DeepSeek, which splits a
+    // single code block into many sibling <span> children during syntax
+    // highlighting (<pre><span/><span/>...<span/></pre>). Picking the last
+    // span captures only the last fragment, truncating the block. Returning
+    // null makes extractCodeBlock() fall back to pre.innerText / pre.textContent,
+    // which see all the fragments at once.
+    //
+    // The only case this could regress is a provider whose <pre> contains
+    // BOTH a header child AND multiple content children — in that case the
+    // header text would leak into the extracted code. No such provider exists
+    // today (Qwen's header always pairs with exactly one content child).
     return null;
   }
 
@@ -189,24 +206,44 @@
 
   function toMarkdown(root, options) {
     const selectors = (options && options.selectors) || {};
+    // Provider-specific chrome comes from the adapter (selectors.noise), not from NOISE_CLASS.
+    const extraNoise = (selectors.noise && selectors.noise.length)
+      ? new RegExp(selectors.noise.join('|'), 'i') : null;
     let out = '';
 
     function walk(node) {
       if (node.nodeType === Node.TEXT_NODE) { out += node.textContent; return; }
       if (node.nodeType !== Node.ELEMENT_NODE) return;
 
-      const el = node;
+            const el = node;
       if (SKIP_TAGS.has(el.tagName)) return;
       if (el.getAttribute && el.getAttribute('aria-hidden') === 'true') return;
+      // Skip elements flagged as buttons via ARIA. SKIP_TAGS already covers
+      // real <button> tags, but many chat UIs use <div role="button"> for
+      // icon buttons (Copy/Download/Read aloud/etc.). Those are always chrome,
+      // never content. Skipping them here removes their text from the capture
+      // without affecting any provider's actual reply text.
+      if (el.getAttribute && el.getAttribute('role') === 'button') return;
 
       const cls = typeof el.className === 'string' ? el.className : '';
-      if (NOISE_CLASS.test(cls)) return;
+      if (NOISE_CLASS.test(cls) || (extraNoise && extraNoise.test(cls))) return;
 
       if (el.tagName === 'PRE') {
         const block = extractCodeBlock(el, selectors);
         // Ensure we have clean newlines
         const cleanCode = block.code.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n');
         out += '\n\n```' + (block.lang || '') + '\n' + cleanCode + '\n```\n\n';
+        return;
+      }
+      if (el.tagName === 'TABLE') {
+        const rows = Array.from(el.querySelectorAll('tr')).map(tr =>
+          Array.from(tr.children).map(c => (c.textContent || '').replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim()));
+        if (rows.length) {
+          const width = Math.max(...rows.map(r => r.length));
+          const line = (r) => '| ' + r.concat(Array(width - r.length).fill('')).join(' | ') + ' |';
+          out += '\n\n' + line(rows[0]) + '\n| ' + Array(width).fill('---').join(' | ') + ' |\n' +
+            rows.slice(1).map(line).join('\n') + '\n\n';
+        }
         return;
       }
       if (el.tagName === 'BR') { out += '\n'; return; }
@@ -272,6 +309,23 @@
     el.dispatchEvent(new KeyboardEvent('keyup', o));
   }
 
+  // Full pointer sequence for buttons that ignore a bare el.click().
+  function realClick(el) {
+    const r = el.getBoundingClientRect();
+    const o = {
+      bubbles: true, cancelable: true, composed: true,
+      clientX: Math.round(r.left + r.width / 2),
+      clientY: Math.round(r.top + r.height / 2),
+      button: 0
+    };
+    const p = { pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    el.dispatchEvent(new PointerEvent('pointerdown', { ...o, ...p, buttons: 1 }));
+    el.dispatchEvent(new MouseEvent('mousedown', { ...o, buttons: 1 }));
+    el.dispatchEvent(new PointerEvent('pointerup', { ...o, ...p, buttons: 0 }));
+    el.dispatchEvent(new MouseEvent('mouseup', { ...o, buttons: 0 }));
+    el.dispatchEvent(new MouseEvent('click', { ...o, buttons: 0 }));
+  }
+
   function isDisabled(el) {
     if (!el) return false;
     return !!el.disabled ||
@@ -316,7 +370,7 @@
     SKIP_TAGS, NOISE_CLASS,
     isVisible, queryAll, firstVisible, anyVisible, collectVisible, outermost,
     stripGutterNumbers, findCodeBody, extractCodeBlock, toMarkdown,
-    setNativeValue, typeInto, pressEnter, isDisabled, scoreSendButton,
+    setNativeValue, typeInto, pressEnter, realClick, isDisabled, scoreSendButton,
     describeTree
   };
 })();

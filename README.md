@@ -4,18 +4,19 @@
 
 ### Local-First Agentic AI Framework
 
-**Turn any AI chat interface into a full agentic development partner — no API keys, no credits, no lock-in.**
+**Turn AI chat websites into a full agentic development partner — no API keys, no credits, no lock-in.**
 
-[![Stage 2 Complete](https://img.shields.io/badge/Stage%202-100%25%20Complete-10b981?style=for-the-badge)](./masterHandOff.txt)
+[![Stage 5 In Progress](https://img.shields.io/badge/Stage%205-In%20Progress-f59e0b?style=for-the-badge)](./docs/HANDOFF.md)
 [![MCP Compatible](https://img.shields.io/badge/MCP-Model%20Context%20Protocol-blueviolet?style=for-the-badge)](#-plugin-system--mcp-integration)
-[![Local First](https://img.shields.io/badge/Privacy-100%25%20Local-orange?style=for-the-badge)](#-philosophy)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](./LICENSE)
+[![Local First](https://img.shields.io/badge/Tools-Run%20Locally-orange?style=for-the-badge)](#-philosophy)
+[![License: PolyForm](https://img.shields.io/badge/License-PolyForm%20Noncommercial%20%7C%20Small%20Business-blue?style=for-the-badge)](./LICENSE)
 
 [Features](#-features) •
 [Architecture](#-architecture) •
 [Quick Start](#-quick-start) •
 [Plugin Development](#-plugin-system--mcp-integration) •
-[Philosophy](#-philosophy)
+[Philosophy](#-philosophy) •
+[License](#-license)
 
 </div>
 
@@ -23,34 +24,34 @@
 
 ## 🌟 What Is Prometheus?
 
-Prometheus is a **local-first agentic framework** that transforms free AI chat websites (Qwen, Claude, ChatGPT, etc.) into powerful development partners.
+Prometheus is a **local-first agentic framework** that turns the AI chat websites you already use into development partners. Qwen and DeepSeek work today. Every site is a self-contained folder, so more can be added without touching the core.
 
-Instead of relying on paid API keys, Prometheus orchestrates a sophisticated control loop between three core components:
+Instead of paid API keys, Prometheus runs a control loop between three components:
 
-- **Forge:** A web-based interface for building prompts, managing project context, and controlling agentic workflows.
-- **Browser Extension:** A Manifest V3 extension that connects Forge to supported AI chat websites.
-- **Local Node.js Bridge:** A backend that provides controlled access to file operations, shell commands, plugins, and external MCP servers.
+- **Forge:** A web-based interface for building prompts, managing project memory, and controlling agentic workflows.
+- **Electron Desktop Shell:** A native application that hosts Forge, opens AI chat sites as embedded agent tabs, and routes prompts and responses between Forge and the AI.
+- **Local Node.js Bridge:** A backend that provides controlled access to shell commands, file reads, plugins, and external MCP servers.
 
-Together, these components give AI models access to real development tools while keeping execution and approvals under your control.
+The AI supplies the reasoning. Prometheus supplies memory, tools, execution, verification, and a way to feed results back, with every action under your approval.
 
 ### High-Level Overview
 
 ```text
 ┌─────────────┐         ┌──────────────┐         ┌─────────────┐
-│   Forge UI  │◄───────►│  Extension   │◄───────►│   AI Chat   │
-│             │ postMsg │   (MV3)      │   DOM   │ (Qwen/etc.)│
+│   Forge UI  │◄───────►│   Electron   │◄───────►│   AI Chat   │
+│             │   IPC   │  (transport) │   DOM   │ (Qwen/etc.) │
 └──────┬──────┘         └──────────────┘         └─────────────┘
        │ HTTP/SSE
        ▼
 ┌─────────────────────────────────────────────────────────┐
 │                Node.js Bridge (Fastify)                 │
-│  ┌──────────┐  ┌──────────┐  ┌─────────────────────┐   │
-│  │ Commands │  │ Plugins  │  │ MCP Servers (stdio) │   │
-│  └──────────┘  └──────────┘  └─────────────────────┘   │
+│  ┌──────────┐  ┌──────────┐  ┌─────────────────────┐    │
+│  │ Commands │  │ Plugins  │  │ MCP Servers (stdio) │    │
+│  └──────────┘  └──────────┘  └─────────────────────┘    │
 └─────────────────────────────────────────────────────────┘
 ```
 
-**The AI reasons. You control the tools. Your development tools and state run locally.**
+**The AI reasons. You control the tools. Your files, commands and project state stay on your machine.**
 
 ---
 
@@ -59,70 +60,82 @@ Together, these components give AI models access to real development tools while
 ### 🧠 Agentic Control Loop
 
 - **Auto-parse:** Convert AI responses into files, patches, commands, and tool calls.
-- **Auto-execute:** Execute actions with approval gates and circuit breakers.
-- **Auto-report:** Send execution results back to the AI for iterative problem-solving.
-- **Retry logic:** Detect recurring error signatures to help prevent infinite loops.
+- **Auto-execute:** Run actions behind an approval gate, with expected exit codes and output verification.
+- **Auto-report:** Send results back to the AI so it can diagnose and continue.
+- **Safety nets:** Retry limits, repeated-error detection, and an emergency stop.
+
+### 🧩 Project Memory That Survives Interruptions
+
+- **`PROMETHEUS.md`:** Project brief, architecture, decisions, gotchas, and current state live in a plain Markdown file inside your project. Readable, editable, and version-controllable.
+- **Checkpoints during work:** The AI is instructed to update the memory after each finished feature, bug fix, or restructure, including what is done, what is in progress, and the exact next step. A cut-off chat does not lose the work.
+- **Auto-compact:** When a task reports `DONE`, memory is compacted automatically.
+- **New-chat detection:** When an agent's chat is brand new, Prometheus reloads the memory from disk and tells the AI that it is starting fresh and must continue from the session log.
+- **Length-limit recovery:** If a provider's chat hits its length limit, Prometheus starts a new chat and resumes with the interrupted answer and the tail of the AI's reasoning.
 
 ### 🛠️ Universal Tool System
 
-- **AI-native tool execution:** AI invokes tools through `tool_calls` in structured JSON envelopes.
-- **MCP protocol support:** Connect to Model Context Protocol servers for filesystem access, SQLite, GitHub, Puppeteer, and more.
-- **Capability registry:** Discover and register tools dynamically without modifying core code.
-- **Bridge and UI plugins:** Extend functionality in both Node.js and browser environments.
+- **AI-native tool execution:** The AI invokes tools through `tool_calls` in a structured JSON block.
+- **MCP support:** Connect Model Context Protocol servers for filesystem access and more.
+- **Capability registry:** Tools are registered dynamically; the core never hardcodes them.
+- **Bridge and UI plugins:** Extend Node.js and browser sides.
 
 ### 🖥️ Provider Agnosticism
 
-- **Multi-provider support:** Qwen, Claude, and ChatGPT through provider adapters.
-- **Dock window:** A dedicated popup window that synchronizes with the current project.
-- **Response-capture state machine:** Handles streaming responses, pauses, and completion detection.
-- **Project-aware navigation:** Tracks which project is associated with each dock session.
+- **One folder per site:** `providers/<name>/` holds `metadata.js`, `adapter.js` (selectors as data), and optional `dom-hooks.js` (behavior). Drop in a folder and the site appears in the picker. A provider with a bug is skipped without affecting the others.
+- **Auto-dock on connect:** For sites with projects (Qwen), a new agent selects the current Forge workspace automatically.
+- **Response-capture state machine:** Streaming, pauses, "Continue" buttons, error cards, and structural-completeness checks.
+- **Per-agent state:** Dock and session state are tracked per agent, which is the base for running several agents on one site.
 
 ### 🔒 Local-First Security
 
-- **Loopback-only bridge:** Restrict the local bridge to the loopback interface and authenticate requests with a token.
-- **Command allowlist:** Permit approved commands while blocking known-dangerous patterns.
-- **Path traversal protection:** Restrict file operations to permitted project paths.
-- **No paid API dependency:** Use supported browser-based AI chat interfaces without requiring paid API tokens.
+- **Loopback-only bridge, deny by default:** Every API route needs the bridge token; only static Forge files and the health check are open.
+- **Command allowlist and blocklist:** Approved commands run; dangerous patterns are refused; runaway processes are killed with their whole process tree.
+- **Path protection:** File reads cannot escape the project folder, follow symlinks out of it, or touch dot-files. Writes into `.git` are blocked.
+- **Sandboxed AI views:** Each AI chat runs in its own Electron `WebContentsView` with `contextIsolation` and `sandbox` on and Node.js off.
+- **No paid API dependency.**
 
 ### 💾 Smart Persistence
 
-- **Multi-project workspaces:** Maintain separate state for different projects.
-- **IndexedDB offloading:** Store large fields without exhausting local storage quotas.
-- **Reactive state management:** Use `nanostores` with two-way DOM binding.
-- **Context reload:** Resume work in new AI sessions using the `agent_reload` template.
+- **Multi-project workspaces**, each with its own state and its own linked project folder.
+- **IndexedDB offloading** for large fields, with correct export/import and cleanup.
+- **Reactive state** with `nanostores` and two-way DOM binding.
+- **Context reload** with the `agent_reload` template.
 
 ---
 
 ## 🏗️ Architecture
 
-Prometheus is organized into three main layers: Forge, the browser extension, and the Node.js bridge.
+Three layers: Forge (UI), Electron (shell and transport), and the Node.js bridge (backend). Provider-specific knowledge lives in `providers/`, not in any of them.
 
 ```text
 ┌──────────────────────────────────────────────────────────────────┐
-│                           FORGE UI                               │
+│                          FORGE UI                                │
+│                    (a WebContentsView in Electron)               │
 │                                                                  │
 │  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐            │
 │  │ prompts  │ │  parser  │ │   loop   │ │  bridge  │            │
 │  └──────────┘ └──────────┘ └──────────┘ └──────────┘            │
-│                                                                  │
 │  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐            │
 │  │  store   │ │  state   │ │filesystem│ │   dom    │            │
 │  └──────────┘ └──────────┘ └──────────┘ └──────────┘            │
 └──────────────────────────────────────────────────────────────────┘
                               │
-             window.postMessage: FROM_COCKPIT / TO_COCKPIT
+                window.postMessage: FROM_COCKPIT / TO_COCKPIT
                               ▼
 ┌──────────────────────────────────────────────────────────────────┐
-│                    EXTENSION (Manifest V3)                       │
+│                  ELECTRON (Main Process)                         │
 │                                                                  │
-│  ┌──────────────┐ ┌────────────────┐ ┌──────────────────┐      │
-│  │ background   │ │ content-chat   │ │ content-cockpit  │      │
-│  │ (tab router) │ │ (phase FSM)    │ │ (bridge relay)   │      │
-│  └──────────────┘ └────────────────┘ └──────────────────┘      │
+│  ┌──────────────┐ ┌────────────────┐ ┌──────────────────┐       │
+│  │ transport.js │ │  providers.js  │ │  tabbar.html +   │       │
+│  │ (agent       │ │ (loads         │ │  tabbar-preload  │       │
+│  │  registry)   │ │  providers/*)  │ │                  │       │
+│  └──────────────┘ └────────────────┘ └──────────────────┘       │
 │                                                                  │
-│  ┌──────────────┐ ┌────────────────┐                            │
-│  │ dock-manager │ │ adapters.js    │                            │
-│  └──────────────┘ └────────────────┘                            │
+│  ┌────────────────────────────────────────────────────────────┐ │
+│  │  AI Page Preload (one per connected agent view)            │ │
+│  │  generic: dom-utils · content-chat · dock-manager          │ │
+│  │  per site: providers/<name>/adapter.js + dom-hooks.js      │ │
+│  └────────────────────────────────────────────────────────────┘ │
 └──────────────────────────────────────────────────────────────────┘
                               │
                     HTTP/SSE on 127.0.0.1:4321
@@ -134,7 +147,6 @@ Prometheus is organized into three main layers: Forge, the browser extension, an
 │  │   /run     │ │  /api/tools  │ │    SSE Push Spine   │       │
 │  │ (commands) │ │ (tool exec)  │ │  (command_output)   │       │
 │  └────────────┘ └──────────────┘ └──────────────────────┘       │
-│                                                                  │
 │  ┌──────────────────────────────────────────────────────────┐    │
 │  │           CAPABILITY REGISTRY + PLUGIN LOADER            │    │
 │  │  plugins/<name>/plugin.json → server.js | client.js       │    │
@@ -145,12 +157,7 @@ Prometheus is organized into three main layers: Forge, the browser extension, an
                               ▼
                ┌─────────────────────────────┐
                │      External MCP Servers   │
-               │                             │
-               │  • Filesystem               │
-               │  • SQLite                   │
-               │  • GitHub                   │
-               │  • Puppeteer                │
-               │  • Any MCP-compatible API   │
+               │  Filesystem · SQLite · ...  │
                └─────────────────────────────┘
 ```
 
@@ -158,10 +165,12 @@ Prometheus is organized into three main layers: Forge, the browser extension, an
 
 | Component | Responsibility |
 |---|---|
-| **Forge UI** | Prompt construction, workspace state, response parsing, loop management, and execution controls. |
-| **Browser extension** | AI tab selection, prompt injection, response capture, session tracking, and provider-specific interactions. |
-| **Node.js bridge** | Authenticated command execution, file access, tool dispatch, plugins, and server-sent events. |
-| **MCP servers** | Provide additional tools through the Model Context Protocol. |
+| **Forge UI** | Prompt construction, workspace state, response parsing, loop management, execution controls. |
+| **Electron shell** | Hosts Forge, the tab bar, and one view per agent. Tracks every agent (page, session state, dock state) and routes prompts and replies over IPC. |
+| **AI page preload** | Injected into each AI view: prompt injection, response capture, session reporting, project navigation. Site details come from `providers/<name>/`. |
+| **`providers/`** | One folder per AI site: metadata, selectors, and site-specific behavior. |
+| **Node.js bridge** | Authenticated command execution, file access, tool dispatch, plugins, server-sent events. |
+| **MCP servers** | Additional tools through the Model Context Protocol. |
 
 ---
 
@@ -169,9 +178,8 @@ Prometheus is organized into three main layers: Forge, the browser extension, an
 
 ### Prerequisites
 
-- **Node.js 18 or later** for the bridge.
-- **A Chromium-based browser**, such as Chrome, Edge, Brave, or Arc.
-- **An account with a supported AI chat provider**, such as Qwen, Claude, or ChatGPT.
+- **Node.js 18 or later**.
+- **An account with a supported AI chat site** (Qwen or DeepSeek).
 
 ### 1. Clone and Install
 
@@ -179,70 +187,52 @@ Prometheus is organized into three main layers: Forge, the browser extension, an
 git clone https://github.com/your-username/qwen-manual-Harness.git
 cd qwen-manual-Harness
 
-# Install root dependencies, including nodemon for development.
+# Root dependencies (Electron, nodemon).
 npm install
 
-# Install bridge dependencies.
-cd bridge-server
-npm install
-cd ..
+# Bridge dependencies.
+cd bridge-server && npm install && cd ..
 
-# Install MCP filesystem plugin dependencies.
-cd plugins/mcp-filesystem
-npm install
-cd ../..
+# MCP filesystem plugin dependencies.
+cd plugins/mcp-filesystem && npm install && cd ../..
 ```
 
-### 2. Load the Browser Extension
-
-1. Open `chrome://extensions` in your browser.
-2. Enable **Developer mode**.
-3. Click **Load unpacked**.
-4. Select the repository's `extension/` directory.
-5. Pin the extension to your browser toolbar for easy access.
-
-### 3. Start the Bridge
-
-From the repository root, run:
+### 2. Start the App
 
 ```bash
-npm start
+npm run electron:dev
 ```
 
-Fastify serves the bridge API and Forge UI on port `4321`.
+Electron starts the bridge on port `4321` (the port must be free) and opens one window with the Forge tab visible. Forge loads some libraries from the internet at startup.
 
-Open Forge in your browser:
-
-**http://127.0.0.1:4321/**
-
-### 4. Authenticate the Bridge
-
-Retrieve the generated bridge token:
+### 3. Authenticate the Bridge
 
 ```bash
 cat ~/.config/qwen-cockpit/bridge-token
 ```
 
-Paste the token into the **Bridge token** field in Forge's **Execution Targets** section, then click **Test Bridge**.
+Paste the token into **Bridge token** in Forge's **Execution Targets** section and click **Test Bridge**. Tools and plugins load once the token is accepted.
 
-A successful connection should be reflected by the bridge status indicator.
+### 4. Set Up Your Project
 
-### 5. Start Building
+1. In **Execution Targets**, enter the project's absolute path (or use **Find by name**), then click **Select Project Folder** and pick the same folder. Each workspace remembers its own folder.
+2. Optionally click **Load Project Tree** so the AI can see your files.
 
-1. Open a supported AI chat website, such as [Qwen](https://chat.qwen.ai).
-2. In Forge, select the chat tab from the **Target AI tab** dropdown.
-3. Click **🪟 Dock & Sync** to open a project-aware popup.
-4. Choose a prompt template, such as `🤖 Agent: Start / Continue`.
-5. Click **Build prompt**.
-6. Click **🚀 Send to Chat**.
+### 5. Connect an Agent
 
-Prometheus can then help generate code, apply changes, run approved commands, and iterate on problems under your supervision.
+1. Choose **Qwen** (or **DeepSeek**) in the picker at the top right.
+2. Click **+ Connect agent** and log in once; the login is remembered.
+3. For Qwen, the agent docks to your current Forge workspace automatically. Watch the **Dock:** indicator.
+
+### 6. Start Building
+
+1. Choose a template such as `🤖 Agent: Start / Continue`, write your task, and click **Build prompt**.
+2. Click **🚀 Send to Chat**.
+3. Optionally enable the **Auto-Loop** to parse, execute (with approval), and report automatically.
 
 ---
 
 ## 🎮 How It Works
-
-### The Agentic Loop
 
 ```text
 1. Build Prompt ──► 2. Send to AI ──► 3. Parse Response
@@ -251,40 +241,35 @@ Prometheus can then help generate code, apply changes, run approved commands, an
 5. Report Results ◄── 4. Execute Actions ◄────┘
 ```
 
-### Execution Flow
-
-1. **Build:** Forge combines workspace memory (PROJECT, DECISIONS, GOTCHAS, and MANIFEST) with the current task to construct a structured prompt.
-2. **Send:** The extension injects the prompt into the selected AI chat tab and initiates submission.
-3. **Parse:** `parser.js` processes the response and extracts files, patches, commands, `tool_calls`, and status information.
-4. **Execute:** Prometheus writes files through the File System Access API, applies patches, runs commands through the bridge, and invokes registered tools.
-5. **Report:** Results are formatted into a report and sent back to the AI so it can continue working.
-
-The loop continues until the AI reports `DONE`, `BLOCKED`, or `NEED_INFO`, or the retry limit is reached.
+1. **Build:** Forge combines project memory with the task, session log, and registered tool schemas.
+2. **Send:** The transport injects the prompt into the selected agent's chat. If that chat is new, a short notice tells the AI to continue from the log.
+3. **Parse:** `parser.js` extracts files, patches, commands, `tool_calls`, memory updates, and status.
+4. **Execute:** Files are written to your folder, patches applied, commands run through the bridge, tools invoked.
+5. **Report:** Results go back to the AI, and the loop continues until `DONE`, `BLOCKED`, or `NEED_INFO`, or until a retry limit stops it.
 
 ---
 
 ## 🔌 Plugin System & MCP Integration
 
-Prometheus uses a **multi-environment plugin architecture**. Plugins can run in the Node.js bridge, the browser UI, or both.
+Plugins can run in the Node.js bridge, in the Forge UI, or both.
 
 ### Plugin Structure
 
 ```text
 plugins/
 └── my-plugin/
-    ├── plugin.json      # Required plugin manifest
-    ├── package.json     # Isolated plugin dependencies
-    ├── server.js        # Node.js bridge environment
-    └── client.js        # Browser UI environment
+    ├── plugin.json      # Required manifest
+    ├── package.json     # Isolated dependencies (if any)
+    ├── server.js        # Bridge environment
+    └── client.js        # UI environment
 ```
+
+Bridge plugin routes are protected by the bridge token. Each plugin installs its own dependencies in its own folder.
 
 ### Example: Bridge Plugin
 
-The following example demonstrates registering a tool from a bridge-side plugin.
-
 ```javascript
 // plugins/my-plugin/server.js
-
 module.exports = {
   init: async (app, registry, config) => {
     registry.registerTool('my-plugin', {
@@ -293,60 +278,41 @@ module.exports = {
       parameters: {
         type: 'object',
         properties: {
-          target: {
-            type: 'string',
-            description: 'What to act on'
-          }
+          target: { type: 'string', description: 'What to act on' }
         },
         required: ['target']
       }
     }, async (args) => {
-      // Your logic here.
-      return {
-        success: true,
-        result: '...'
-      };
+      // Validate args: AI output is untrusted input.
+      return { success: true, result: '...' };
     });
   }
 };
 ```
 
-Once registered, the AI can invoke `my_tool` through the `MACHINE BLOCK` contract.
-
-Example payload:
+The AI then calls it from its `MACHINE BLOCK`:
 
 ```json
 {
   "status": "READY",
   "tool_calls": [
-    {
-      "name": "my_tool",
-      "arguments": {
-        "target": "hello"
-      }
-    }
+    { "name": "my_tool", "arguments": { "target": "hello" } }
   ]
 }
 ```
 
 ### Example: UI Plugin
 
-Browser-side plugins can use the `CockpitAPI` to listen for application events and extend Forge's functionality.
-
 ```javascript
 // plugins/my-plugin/client.js
-
 (function () {
   CockpitAPI.registerPlugin({
     id: 'my-ui-plugin',
     name: 'My UI Plugin',
     version: '1.0.0',
-
     onLoad: (api) => {
       api.on('fileWritten', (data) => {
         api.log('my-ui-plugin', `File written: ${data.path}`);
-
-        // Additional actions could include formatting, linting, or commits.
       });
     }
   });
@@ -355,69 +321,43 @@ Browser-side plugins can use the `CockpitAPI` to listen for application events a
 
 ### MCP Integration
 
-Prometheus can connect to MCP-compatible servers over stdio. The `mcp-filesystem` plugin demonstrates this integration.
+The `mcp-filesystem` plugin launches the official filesystem MCP server over stdio, discovers its tools, and registers them so the AI can call them like any other tool. The same pattern applies to other MCP servers (SQLite, GitHub, browser automation, and more).
 
-Example plugin configuration:
+See the [Plugin Development Guide](./docs/HANDOFF.md#95-plugin-development-guide) in `docs/HANDOFF.md`.
 
-```json
-{
-  "id": "mcp-filesystem",
-  "name": "MCP Filesystem",
-  "environments": {
-    "bridge": {
-      "entry": "server.js"
-    }
-  },
-  "config": {
-    "allowedDir": "/path/to/project"
-  }
-}
-```
+---
 
-This integration is intended to launch the MCP Filesystem server and register its available tools, such as `read_file`, `write_file`, `list_directory`, and `search_files`, with Prometheus.
+## ➕ Adding an AI Site
 
-### Available MCP Servers
+Create `providers/<name>/` with:
 
-Potential integrations include:
+| File | Purpose |
+|---|---|
+| `metadata.js` | `{ id, label, url, capabilities: { projects } }`. Lists the site in the picker. |
+| `adapter.js` | Pure data: host test, DOM selectors, optional project-sidebar (dock) config. |
+| `dom-hooks.js` | Optional behavior: interruptions, chunked replies, "new chat", new-session detection. |
 
-- 📁 `@modelcontextprotocol/server-filesystem` — filesystem access.
-- 🗄️ `@modelcontextprotocol/server-sqlite` — SQLite operations.
-- 🐙 `@modelcontextprotocol/server-github` — GitHub interactions.
-- 🎭 Puppeteer MCP — browser automation.
-- 🎨 Blender MCP — 3D modeling.
-- 📊 Custom MCP-compatible servers.
-
-For more details, see the [Plugin Development Guide](./masterHandOff.txt#95-plugin-development-guide-for-future-ai-sessions) in `masterHandOff.txt`.
+Nothing in the core needs editing. See the provider guide in [`docs/HANDOFF.md`](./docs/HANDOFF.md).
 
 ---
 
 ## 🎯 Philosophy
 
-Prometheus is built around four core principles.
+### 1. 🔒 Local-First
 
-### 1. 🔒 Local-First Privacy
-
-Project files, workspace state, and development tools remain local. The browser-based AI provider still receives the prompts and context you choose to send it.
-
-Prometheus avoids requiring paid API keys for its browser-based workflow.
+Project files, memory, and execution stay on your machine. The AI site you use still receives the prompts and context you send it.
 
 ### 2. 🎯 Explicit State Over Inference
 
-Unknown status is never treated as success.
-
-The AI must explicitly declare `DONE`, `BLOCKED`, or `NEED_INFO`. Command exit codes and output verification are preferred over fragile heuristics.
+Unknown status is never treated as success. The AI must declare `DONE`, `BLOCKED`, or `NEED_INFO`. Exit codes and output verification beat heuristics.
 
 ### 3. 🧪 Evidence-Driven Development
 
-A feature is not considered complete just because the happy path worked once.
-
-Automated regression suites, including `tests/bridge.test.js` and `forge/tests.html`, help protect critical functionality. Changes should be tested end-to-end.
+A feature is not done because the happy path worked once. Regression suites protect critical paths, and hard bugs are diagnosed with evidence before code is changed.
 
 ### 4. 🧩 Extensibility Through Interfaces
 
-Provider-specific logic belongs in pure-data adapters. Plugin behavior should remain separate from core application logic.
-
-The `tool_calls` contract lets AI models invoke registered capabilities without requiring the framework to hardcode each tool.
+Site-specific logic lives only in `providers/<name>/`. Tools arrive through plugins and the `tool_calls` contract, not through core changes.
 
 ---
 
@@ -426,121 +366,148 @@ The `tool_calls` contract lets AI models invoke registered capabilities without 
 ```text
 qwen-manual-Harness/
 │
-├── bridge-server/              # Node.js bridge (Fastify)
-│   ├── bridge.js               # Main server, authentication, routing
+├── bridge-server/              # Local HTTP backend (Fastify, :4321)
+│   ├── bridge.js               # Server, auth, command/file routes, SSE
 │   ├── plugin-loader.js        # Plugin manifest scanner
-│   └── plugin-registry.js      # Capability registry
+│   └── plugin-registry.js      # Capability / tool registry
 │
-├── extension/                  # Manifest V3 browser extension
-│   ├── adapters.js             # Provider selectors and configuration
-│   ├── background.js           # Service worker and tab routing
-│   ├── content-chat.js         # Response-capture state machine
-│   ├── content-cockpit.js      # Forge ↔ extension relay
-│   ├── dock-manager.js         # Project-aware dock synchronization
-│   └── manifest.json
+├── electron/                   # Electron desktop shell
+│   ├── main.js                 # Window, tab bar, agent views, auto-dock
+│   ├── preload.js              # Forge-side transport shim
+│   ├── transport.js            # Agent registry, send/capture, dock + session state
+│   ├── providers.js            # Loads providers/*/metadata.js
+│   ├── ai-preload-shim.js      # chrome.runtime shim for AI pages
+│   ├── build-ai-preload.js     # Builds the AI-page preload (generated file)
+│   ├── tabbar.html             # Tab bar
+│   ├── tabbar-preload.js       # Tab bar script
+│   └── ai-page/                # Generic code injected into AI chat views
+│       ├── dom-utils.js        # DOM helpers (Markdown, code blocks)
+│       ├── content-chat.js     # Response-capture state machine
+│       └── dock-manager.js     # Project sidebar synchronization
 │
-├── forge/                      # Web UI using native ES modules
+├── providers/                  # One folder per AI site
+│   ├── qwen/                   # metadata.js, adapter.js, dom-hooks.js
+│   └── deepseek/               # metadata.js, adapter.js, dom-hooks.js
+│
+├── forge/                      # Web UI (served by the bridge)
 │   ├── index.html
-│   ├── tests.html              # Browser-based parser tests
+│   ├── tests.html              # Browser-based parser/memory tests
+│   ├── css/style.css
 │   └── js/
-│       ├── main.js             # UI orchestration
-│       ├── prompts.js           # Prompt templates and tool injection
-│       ├── parser.js            # AST-based response parser
-│       ├── loop.js              # Auto-loop and tool execution
-│       ├── bridge.js            # API client and SSE
-│       ├── store.js             # nanostores workspace state
-│       └── state.js             # Persistence and IndexedDB
+│       ├── main.js             # UI orchestration, sending, recovery
+│       ├── prompts.js          # Templates, output contract, tool injection
+│       ├── parser.js           # AST-based response parser
+│       ├── loop.js             # Auto-loop, execution, retries
+│       ├── bridge.js           # API client and SSE terminal
+│       ├── filesystem.js       # File System Access API
+│       ├── prometheus-md.js    # PROMETHEUS.md format/parse
+│       ├── transport.js        # Seam between loop and sender
+│       ├── dom.js              # DOM helpers
+│       ├── store.js            # nanostores workspace state
+│       └── state.js            # Persistence and projects
 │
-├── plugins/                    # Self-contained plugins
+├── plugins/                    # Self-contained capability plugins
 │   ├── example-tool/           # Example bridge plugin
 │   ├── git-auto-commit/        # Example UI plugin
-│   └── mcp-filesystem/         # MCP integration example
+│   └── mcp-filesystem/         # MCP integration
 │
-├── tests/
-│   └── bridge.test.js          # Node.js API regression suite
+├── tests/                      # Node-based regression suites
+│   ├── bridge.test.js          # Bridge API tests (app must be running)
+│   ├── transport.test.js       # Transport event replay
+│   └── transport.golden.json   # Recorded transport events
 │
-├── package.json                # Root scripts and dependencies
-├── masterHandOff.txt           # Technical handoff documentation
-└── README.md                   # Project documentation
+├── docs/
+│   ├── HANDOFF.md              # Master engineering handoff
+│   └── STRUCTURE.md            # What lives where
+│
+├── LICENSE
+├── package.json
+└── README.md
 ```
 
 ---
 
 ## 🗺️ Roadmap
 
-### ✅ Stage 1 — Foundation (100% Complete)
+### ✅ Stage 1 — Foundation
 
-- Reactive workspace store using `nanostores`.
-- IndexedDB offloading for large fields.
-- AST-based response parsing with `marked`.
-- Fastify bridge modernization.
-- Automated regression suites.
+Reactive store, IndexedDB offloading, AST parser, Fastify bridge, regression suites.
 
-### ✅ Stage 2 — Agentic Extensibility (100% Complete)
+### ✅ Stage 2 — Agentic Extensibility
 
-- Server-Sent Events (SSE) push spine for real-time command streaming.
-- Multi-environment plugin architecture.
-- Capability-based tool registry.
-- AI-native `tool_calls` contract.
-- **MCP protocol integration**, demonstrated with Filesystem MCP.
+SSE push spine, plugin architecture, capability registry, `tool_calls`, MCP integration.
 
-### 🚧 Stage 3 — Ambient Agent (Planned)
+### 🚧 Stage 5 — Electron Desktop Migration
 
-- Heartbeat scheduler for cron-like task automation.
-- Pluggable event collectors.
-- Local pre-filtering and AI triage.
-- Telegram and Discord gateway.
+- ✅ Single-window workspace with agent tabs and a model picker.
+- ✅ Anti-throttling for background views.
+- ✅ Auto-dock, per-agent close, persistent logins.
+- ✅ Qwen and DeepSeek providers (capture, Continue handling, length-limit recovery).
+- ✅ Provider folders; per-agent dock and session state.
+- ✅ Memory checkpoints and new-chat detection.
+- 🚧 Several agents on one site, each in its own chat.
+- 🚧 Packaging for Windows, macOS, and Linux.
 
-### 🚧 Stage 4 — Resilience (Planned)
+### 💤 Stage 3 — Ambient Agent (after Stage 5)
 
-- Provider rate-limit detection.
-- Account pooling and rotation.
-- Persistent cooldown management.
-- Seamless loop continuation across sessions.
+Heartbeat scheduler, event collectors, local pre-filtering, chat-app gateway.
+
+### 💤 Stage 4 — Resilience (after Stage 5)
+
+Rate-limit detection, account pooling, cooldown persistence, loop continuation across sessions.
 
 ---
 
 ## 🛡️ Security & Trust Boundaries
 
-Prometheus is designed as a **development convenience, not a security sandbox**.
+Prometheus is a **development convenience, not a security sandbox**.
 
-Keep the following boundaries in mind:
+- **Loopback only:** The bridge binds to `127.0.0.1`. Never expose it to a network.
+- **Token required:** Every API route needs `X-Bridge-Token`; unknown routes return 404.
+- **Allowlist is a guardrail:** Interpreters such as `node` and `python` are allowed commands, so a determined command can still do harm. Keep the approval gate on.
+- **Path limits:** Reads stay inside the project folder; dot-files and symlink escapes are refused; writes into `.git` are blocked.
+- **Sandboxed AI views:** The AI page cannot read local files or run commands itself.
+- **Plugin trust:** UI plugins run through `new Function` inside Forge and can control the AI tabs. Only load plugins you trust.
 
-- **Loopback-only bridge:** Bind the bridge to `127.0.0.1`. Never expose it directly to a LAN or the internet.
-- **Command allowlist:** Only explicitly permitted commands should run. Dangerous command patterns should be blocked.
-- **Path traversal protection:** File operations should remain constrained to permitted project paths.
-- **Token authentication:** Protected bridge routes require the `X-Bridge-Token` header.
-- **Plugin trust:** UI plugins are evaluated using `new Function`. Only load code you trust.
-- **Approval gates:** Automatic execution should require deliberate opt-in. Review the consequences before disabling approval requirements.
+> **Remember:** AI output is untrusted input. Review proposed changes before approving them.
 
-> **Remember:** AI output is untrusted input. Inspect proposed changes and verify actions before approving them.
+---
+
+## ⚠️ Third-Party Sites
+
+Prometheus automates the web pages of AI chat services. Each service has its own terms of use; you are responsible for complying with the terms of any site you connect. Provider pages change without notice, so a site's adapter may need updating.
 
 ---
 
 ## 🤝 Contributing
 
-Prometheus follows an evidence-driven development process.
+1. **Inspect first:** Read the current source before editing.
+2. **One change at a time:** One coherent, focused change per iteration.
+3. **Test:** Start the app, then run `node tests/bridge.test.js`; run `npm run test:transport`; open `forge/tests.html` through the running app.
+4. **Document:** Update `docs/HANDOFF.md`.
 
-When proposing changes:
+Please open an issue before sending a large change. By submitting a contribution you confirm you have the right to do so and agree that the author may distribute it under this project's license and any license the author grants for the project in the future.
 
-1. **Inspect first:** Read the current source code before editing.
-2. **Change one thing at a time:** Make one coherent, focused change per iteration.
-3. **Test end-to-end:** Run both regression suites.
-4. **Document:** Update `masterHandOff.txt` so future development sessions retain the relevant technical context.
-
-See [`masterHandOff.txt`](./masterHandOff.txt) for the full engineering protocol.
+See [`docs/HANDOFF.md`](./docs/HANDOFF.md) for the engineering protocol and [`docs/STRUCTURE.md`](./docs/STRUCTURE.md) for a one-page map.
 
 ---
 
 ## 📄 License
 
-MIT — build whatever you want, just don't blame me when the AI deletes your `node_modules`.
+Prometheus is **source-available**. You may use it under either of two [PolyForm](./LICENSE) licenses, whichever you qualify for:
+
+- **PolyForm Noncommercial 1.0.0:** personal, hobby, educational, and research use by anyone.
+- **PolyForm Small Business 1.0.0:** use for individual developers, sole proprietors, and small companies, including building and selling your own work.
+
+Everything you build *with* Prometheus (projects, files, tools, products) belongs to you, with no restrictions from this license.
+
+For any other use, please contact the author through the repository.
 
 ---
 
 <div align="center">
 
-**Built with ❤️ for the local-first future of AI development.**
+**Built for the local-first future of AI development.**
 
 *If Prometheus helped you build something cool, consider starring the repository ⭐*
 

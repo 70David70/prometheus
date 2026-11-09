@@ -8,6 +8,12 @@ import { $, toast, downloadText } from './dom.js';
 
 let projectDirHandle = null;
 
+// One saved folder handle per workspace (the dropdown value is the workspace name).
+function dirKey() {
+  const sel = $("projectSelect");
+  return "projectDir:" + (sel && sel.value ? sel.value : "Default");
+}
+
 export function getProjectDirHandle() { return projectDirHandle; }
 export function setProjectDirHandle(handle) { projectDirHandle = handle; }
 
@@ -71,8 +77,9 @@ export async function updateDirStatus() {
 }
 
 export async function restoreDirectoryHandle() {
+  projectDirHandle = null;
   try {
-    const handle = await idbGet("projectDir");
+    const handle = await idbGet(dirKey());
     if (handle) projectDirHandle = handle;
   } catch (e) {}
   await updateDirStatus();
@@ -87,7 +94,7 @@ export async function selectProjectDirectory() {
   try {
     projectDirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
     try {
-      await idbSet("projectDir", projectDirHandle);
+      await idbSet(dirKey(), projectDirHandle);
     } catch (e) {}
     await updateDirStatus();
     toast("Folder linked: " + projectDirHandle.name);
@@ -126,6 +133,10 @@ export async function ensureProjectDir() {
 function sanitizePath(p) {
   let s = String(p || "").trim();
   s = s.replace(/^["'`]+|["'`]+$/g, "");
+    // An absolute path under the project root becomes a path relative to it.
+  const root = ($("projectPath") ? $("projectPath").value : "").trim().replace(/[\\/]+$/, "").replace(/\\/g, "/");
+  const unified = s.replace(/\\/g, "/");
+  if (root && unified.startsWith(root + "/")) s = unified.slice(root.length + 1);
   s = s.replace(/^res:\/\//i, "");
   s = s.replace(/^[\\/]+/, "");
   s = s.replace(/^[A-Za-z]:\\/, "");
@@ -139,6 +150,7 @@ function splitSafePath(p) {
 
   if (!parts.length) throw new Error("Empty file path.");
   if (parts.some(part => part === "..")) throw new Error("Unsafe path containing '..'.");
+  if (parts.some(part => part.toLowerCase() === ".git")) throw new Error("Writing inside .git is blocked.");
 
   return parts;
 }
@@ -178,12 +190,21 @@ export async function readFileByPath(path) {
   return await file.text();
 }
 
+function assertUniqueFind(text, find) {
+  const first = text.indexOf(find);
+  if (first !== -1 && text.indexOf(find, first + find.length) !== -1) {
+    throw new Error("FIND text matches more than one place in the file. Include more surrounding lines so it is unique.");
+  }
+}
+
 export async function applyPatch(patch) {
   const original = await readFileByPath(patch.path);
   let updated = null;
 
   if (original.includes(patch.find)) {
-    updated = original.replace(patch.find, patch.replace);
+    assertUniqueFind(original, patch.find);
+    // Function replacer: a plain string would interpret "$&", "$1", etc.
+    updated = original.replace(patch.find, () => patch.replace);
   } else {
     const normOrig = original.replace(/\r\n/g, "\n");
     const normFind = patch.find.replace(/\r\n/g, "\n");
@@ -193,7 +214,8 @@ export async function applyPatch(patch) {
       throw new Error("FIND text not found in file.");
     }
 
-    updated = normOrig.replace(normFind, normRepl);
+    assertUniqueFind(normOrig, normFind);
+    updated = normOrig.replace(normFind, () => normRepl);
 
     if (original.includes("\r\n")) {
       updated = updated.replace(/\n/g, "\r\n");

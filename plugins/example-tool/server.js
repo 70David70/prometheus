@@ -19,10 +19,15 @@ module.exports = {
                 }
             },
             async (args) => {
-                if (args.format === 'unix') {
-                    return { time: Date.now() };
+                // AI output is untrusted: validate before use.
+                const format = (args && args.format) || 'iso';
+                if (format !== 'iso' && format !== 'unix') {
+                    throw new Error("format must be 'iso' or 'unix'");
                 }
-                return { time: new Date().toISOString() };
+                const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+                return format === 'unix'
+                    ? { time: Date.now(), timezone }
+                    : { time: new Date().toISOString(), timezone };
             }
         );
         
