@@ -40,7 +40,9 @@ const RULES = [
   '- Look before you edit: use the REPO MAP, search_code, find_symbol and read_code to see the exact current text. Do not guess file contents. Line numbers in tool output are NOT part of the file.',
   '- Prefer complete files when the file is under about 200 lines.',
   '- For larger existing files, provide exact FILE / FIND / REPLACE blocks. FIND must match the file exactly ONCE: include 2-3 neighbouring lines so it is unique.',
-  '- Include exact verification steps and expected output.'
+  '- Include exact verification steps and expected output.',
+  '- EXECUTION ENVIRONMENT: commands run unattended, with no human at the keyboard. A terminal may or may not be attached: isatty() can be true (PTY) or false (pipe) depending on the machine. NEVER exit with an error just because stdin/stdout is or is not a terminal, and never require a keypress to quit.',
+  '- Programs that animate, loop forever, or wait for input are killed after 120 seconds and count as FAILED. Give such programs a bounded demo mode (for example --frames 60 or --seconds 3) that prints its output and exits 0, and use that mode in COMMANDS.'
 ].join('\n');
 
 const OUTPUT = [
@@ -71,7 +73,7 @@ const OUTPUT = [
 ].join('\n');
 
 registerSection({ id: 'role', text: ROLE, priority: 1 });
-registerSection({ id: 'rules', text: RULES, priority: 1, reminder: 'Same OPERATING RULES as before: smallest verifiable step, no invented APIs, mark UNVERIFIED, FIND text must be unique.' });
+registerSection({ id: 'rules', text: RULES, priority: 1, reminder: 'Same OPERATING RULES as before: smallest verifiable step, no invented APIs, mark UNVERIFIED, FIND text must be unique. Commands run unattended: no isatty() error-exits, no keypress-to-quit, bounded demo mode for animations.' });
 registerSection({
   id: 'output', text: OUTPUT, priority: 1,
   reminder: 'FORMAT REMINDER: answer in the same AGENT OUTPUT FORMAT as before (STATUS, SUMMARY, ASSUMPTIONS / UNVERIFIED, PLAN STEP, FILES, FIND/REPLACE, COMMANDS, MANUAL ACTIONS, VERIFICATION, MACHINE BLOCK with status, next_action, files, commands, questions, expected_verification, read_files, tool_calls). One executable step only.'

@@ -7,6 +7,31 @@ const Fastify = require('fastify');
 const fastifyStatic = require('@fastify/static');
 const fastifyCors = require('@fastify/cors');
 const { spawn } = require('child_process');
+
+// ---------- command engine: PTY when available, pipes otherwise ----------
+// node-pty gives commands a real terminal (isatty() === true, TERM set), so
+// interactive programs work. If the native module is missing or fails to load
+// (e.g. Windows without build tools), we log it and keep the old pipe engine.
+// Debug switch: PROMETHEUS_NO_PTY=1 forces the pipe engine for comparison.
+let pty = null;
+try {
+  pty = require('node-pty');
+  console.log('[Prometheus Bridge] Command engine: PTY (node-pty).');
+} catch (e) {
+  console.warn('[Prometheus Bridge] node-pty unavailable (' + e.message + '). Using pipe engine (no TTY).');
+}
+
+// A PTY emits terminal control codes (cursor moves, colors, screen clears).
+// Strip them so the AI report and the Forge terminal stay readable.
+function stripAnsi(s) {
+  return String(s)
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '')
+    .replace(/\x1b[@-Z\\-_]/g, '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+}
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -427,17 +452,31 @@ app.post('/run', async (request, reply) => {
 
    return new Promise((resolve) => {
     const isPosix = process.platform !== 'win32';
+    const usePty = !!pty && !process.env.PROMETHEUS_NO_PTY;
     let child;
     try {
-      // detached = own process group on POSIX, so the whole tree can be killed.
-      child = spawn(v.command, { shell: true, cwd: c.cwd, detached: isPosix });
+      if (usePty) {
+        // A real pseudo-terminal: isatty() is true inside the command.
+        const shell = isPosix ? (process.env.SHELL || '/bin/sh') : (process.env.COMSPEC || 'cmd.exe');
+        const args = isPosix ? ['-c', v.command] : ['/d', '/s', '/c', v.command];
+        child = pty.spawn(shell, args, {
+          name: 'xterm-256color',
+          cols: 120,
+          rows: 30,
+          cwd: c.cwd,
+          env: Object.assign({}, process.env, { TERM: 'xterm-256color' })
+        });
+      } else {
+        // detached = own process group on POSIX, so the whole tree can be killed.
+        child = spawn(v.command, { shell: true, cwd: c.cwd, detached: isPosix });
+      }
     } catch (e) {
       resolve(reply.code(500).send({ error: 'Spawn failed: ' + e.message }));
       return;
     }
 
     // Track running jobs so the UI can send signals (like Ctrl+C)
-    runningJobs.set(jobId, { child, isPosix });
+    runningJobs.set(jobId, { child, isPosix, pty: usePty });
 
     let stdout = '', stderr = '';
     let settled = false;
@@ -464,29 +503,45 @@ app.post('/run', async (request, reply) => {
       }));
     };
 
-    child.stdout.on('data', function (d) {
-      const chunk = d.toString();
-      if (stdout.length < MAX) stdout += chunk;
-      broadcast('command_output', { jobId: jobId, stream: 'stdout', chunk: chunk });
-    });
+    if (usePty) {
+      // A PTY has ONE combined stream (no separate stderr). Everything is
+      // reported as stdout; control codes are stripped for readability.
+      child.onData(function (data) {
+        const chunk = stripAnsi(data);
+        if (!chunk) return;
+        if (stdout.length < MAX) stdout += chunk;
+        broadcast('command_output', { jobId: jobId, stream: 'stdout', chunk: chunk });
+      });
+      child.onExit(function (ev) {
+        // A timeout-kill must never look like success (explicit failure rule).
+        const code = (timedOut && (ev.exitCode === 0 || ev.exitCode == null)) ? 1 : ev.exitCode;
+        finish(code, ev.signal);
+      });
+    } else {
+      child.stdout.on('data', function (d) {
+        const chunk = d.toString();
+        if (stdout.length < MAX) stdout += chunk;
+        broadcast('command_output', { jobId: jobId, stream: 'stdout', chunk: chunk });
+      });
 
-    child.stderr.on('data', function (d) {
-      const chunk = d.toString();
-      if (stderr.length < MAX) stderr += chunk;
-      broadcast('command_output', { jobId: jobId, stream: 'stderr', chunk: chunk });
-    });
+      child.stderr.on('data', function (d) {
+        const chunk = d.toString();
+        if (stderr.length < MAX) stderr += chunk;
+        broadcast('command_output', { jobId: jobId, stream: 'stderr', chunk: chunk });
+      });
 
-    child.on('error', function (err) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      broadcast('command_complete', { jobId: jobId, code: -1, error: err.message });
-      resolve(reply.code(500).send({ error: err.message, jobId: jobId }));
-    });
+      child.on('error', function (err) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        broadcast('command_complete', { jobId: jobId, code: -1, error: err.message });
+        resolve(reply.code(500).send({ error: err.message, jobId: jobId }));
+      });
 
-    // 'exit' = the shell is gone. If a grandchild still holds the pipes, do not wait forever.
-    child.on('exit', function (code, signal) { setTimeout(() => finish(code, signal), 1500); });
-    child.on('close', function (code, signal) { finish(code, signal); });
+      // 'exit' = the shell is gone. If a grandchild still holds the pipes, do not wait forever.
+      child.on('exit', function (code, signal) { setTimeout(() => finish(code, signal), 1500); });
+      child.on('close', function (code, signal) { finish(code, signal); });
+    }
   });
 });
 
@@ -500,10 +555,13 @@ app.post('/run/:jobId/signal', async (request, reply) => {
     return reply.code(404).send({ error: 'Job not found or already finished.' });
   }
   
-  const { child, isPosix } = job;
+  const { child, isPosix, pty: isPtyJob } = job;
   try {
-    // Send signal to the process group to catch shell and children
-    if (isPosix && child.pid) {
+    if (isPtyJob && !isPosix && signal === 'SIGINT') {
+      // On a Windows PTY, Ctrl+C is a byte written into the terminal.
+      child.write('\x03');
+    } else if (isPosix && child.pid) {
+      // Send signal to the process group to catch shell and children
       process.kill(-child.pid, signal);
     } else if (child.pid) {
       child.kill(signal);
