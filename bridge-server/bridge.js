@@ -29,13 +29,40 @@ function stripAnsi(s) {
     .replace(/\r/g, '\n')
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
     .replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '')
-    .replace(/\x1b[@-Z\\-_]/g, '')
+    .replace(/\x1b[\x20-\x2f]*[\x30-\x7e]/g, '')
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
 }
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+
+// ---------- command shell (VS Code style: Git Bash on Windows when present) ----------
+// Windows: prefer Git for Windows' bash so the AI can use the same POSIX commands
+// on every OS (ls, cat, ./program). Override with PROMETHEUS_SHELL=<path to a
+// bash-compatible shell>. Falls back to cmd.exe when Git Bash is not installed.
+// Never picks C:\Windows\System32\bash.exe — that one is the WSL launcher and
+// would break Windows working directories.
+function resolveCommandShell() {
+  if (process.platform !== 'win32') {
+    return { path: process.env.PROMETHEUS_SHELL || process.env.SHELL || '/bin/sh', kind: 'posix' };
+  }
+  const candidates = [];
+  if (process.env.PROMETHEUS_SHELL) candidates.push(process.env.PROMETHEUS_SHELL);
+  const pf = process.env.ProgramFiles || 'C:\\Program Files';
+  const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const la = process.env.LOCALAPPDATA || '';
+  candidates.push(path.join(pf, 'Git', 'bin', 'bash.exe'));
+  candidates.push(path.join(pf86, 'Git', 'bin', 'bash.exe'));
+  if (la) candidates.push(path.join(la, 'Programs', 'Git', 'bin', 'bash.exe'));
+  for (const c of candidates) {
+    try { if (c && fs.existsSync(c)) return { path: c, kind: 'bash' }; } catch (e) { /* keep looking */ }
+  }
+  console.warn('[Prometheus Bridge] Git Bash not found - using cmd.exe. Install Git for Windows for POSIX commands.');
+  return { path: process.env.COMSPEC || 'cmd.exe', kind: 'cmd' };
+}
+const COMMAND_SHELL = resolveCommandShell();
+console.log('[Prometheus Bridge] Command shell: ' + COMMAND_SHELL.path + ' (' + COMMAND_SHELL.kind + ')');
 const { loadPlugins } = require('./plugin-loader');
 const { CapabilityRegistry } = require('./plugin-registry');
 
@@ -53,7 +80,7 @@ const ALLOWED_PREFIXES = [
   'godot ', 'godot4 ',
   'objdump ', 'readelf ', 'strings ', 'file ', 'hexdump ', 'xxd ', 'binwalk ',
   'rabin2 ', 'rz-bin ', 'radare2 ', 'r2 ', 'strace ', 'ltrace ',
-  './', 'chmod ', 'mkdir ', 'touch ', 'cp ', 'mv ',
+  './', '.\\', 'chmod ', 'mkdir ', 'touch ', 'cp ', 'mv ',
   'ls', 'dir', 'cat', 'type', 'echo', 'pwd', 'head', 'tail', 'wc',
   'grep', 'find', 'which', 'whoami', 'uname', 'tar ', 'unzip ', 'zip ', 'java ', 'javac '
 ];
@@ -117,7 +144,7 @@ const FORBIDDEN_CHARS = /[;&`<>\n\r]/;
 function segmentAllowed(seg) {
   return ALLOWED_PREFIXES.some(function (p) {
     if (p.endsWith(' ')) return seg.startsWith(p);
-    if (p.endsWith('/')) {
+    if (p.endsWith('/') || p.endsWith('\\')) {
       if (!seg.startsWith(p)) return false;
       const exe = seg.slice(p.length).split(/\s+/)[0];
       if (!exe) return false;
@@ -453,22 +480,29 @@ app.post('/run', async (request, reply) => {
    return new Promise((resolve) => {
     const isPosix = process.platform !== 'win32';
     const usePty = !!pty && !process.env.PROMETHEUS_NO_PTY;
+    const shellArgs = COMMAND_SHELL.kind === 'cmd'
+      ? ['/d', '/s', '/c', v.command]
+      : ['-c', v.command];
     let child;
     try {
       if (usePty) {
         // A real pseudo-terminal: isatty() is true inside the command.
-        const shell = isPosix ? (process.env.SHELL || '/bin/sh') : (process.env.COMSPEC || 'cmd.exe');
-        const args = isPosix ? ['-c', v.command] : ['/d', '/s', '/c', v.command];
-        child = pty.spawn(shell, args, {
+        // CHERE_INVOKING keeps Git Bash from cd-ing to $HOME.
+        child = pty.spawn(COMMAND_SHELL.path, shellArgs, {
           name: 'xterm-256color',
           cols: 120,
           rows: 30,
           cwd: c.cwd,
-          env: Object.assign({}, process.env, { TERM: 'xterm-256color' })
+          env: Object.assign({}, process.env, { TERM: 'xterm-256color', CHERE_INVOKING: '1' })
         });
-      } else {
-        // detached = own process group on POSIX, so the whole tree can be killed.
+      } else if (COMMAND_SHELL.kind === 'cmd') {
+        // Old pipe behavior (cmd.exe via Node's shell option).
         child = spawn(v.command, { shell: true, cwd: c.cwd, detached: isPosix });
+      } else {
+        // Spawn bash/sh explicitly. Node's shell:true would pass cmd.exe flags
+        // (/d /s /c) to bash on Windows, which bash does not understand.
+        // detached = own process group on POSIX, so the whole tree can be killed.
+        child = spawn(COMMAND_SHELL.path, shellArgs, { cwd: c.cwd, detached: isPosix, windowsHide: true });
       }
     } catch (e) {
       resolve(reply.code(500).send({ error: 'Spawn failed: ' + e.message }));

@@ -146,6 +146,43 @@
       assert(r.readFiles[0] === 'src/main.js', `readFiles[0]="${r.readFiles[0]}"`);
     });
 
+    await test('Recovers commands from MACHINE BLOCK when no fenced shell block', () => {
+      const cmd = 'node -e "console.log(\'isTTY\', process.stdout.isTTY)"';
+      const input = [
+        'STATUS: READY',
+        'SUMMARY: Check TTY.',
+        'COMMANDS:',
+        cmd,
+        'MACHINE BLOCK:',
+        '```json',
+        JSON.stringify({ status: 'READY', next_action: 'run', commands: [cmd] }),
+        '```'
+      ].join('\n');
+      const r = parseAgentResponse(input);
+      assert(r.agentState !== null, 'agentState is null');
+      assert(r.commands.length === 1, `commands.length=${r.commands.length}`);
+      assert(r.commands[0].text === cmd, `text="${r.commands[0].text}"`);
+      assert(r.commands[0].expect === 0, `expect=${r.commands[0].expect}`);
+    });
+
+    await test('No duplicate commands when fenced block AND machine block both present', () => {
+      const input = [
+        'STATUS: READY',
+        'COMMANDS:',
+        '```shell',
+        '# COMMAND: echo',
+        'echo hello',
+        '```',
+        'MACHINE BLOCK:',
+        '```json',
+        JSON.stringify({ status: 'READY', next_action: 'run', commands: ['echo hello'] }),
+        '```'
+      ].join('\n');
+      const r = parseAgentResponse(input);
+      assert(r.commands.length === 1, `commands.length=${r.commands.length} (expected 1, no duplicate)`);
+      assert(r.commands[0].text === 'echo hello', `text="${r.commands[0].text}"`);
+    });
+
     // ── Parser: Multi-block Response ─────────────────────────────
     section('Parser — Full Response');
 

@@ -1,12 +1,14 @@
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 23
-Updated: 2026-11-08 (rev 23: context pipeline, code-intel, paste work, ban findings, migration decision §24-§27)
+Revision: 24
+Updated: 2026-11-12 (rev 24: PTY terminal engine, Git Bash shell resolver, parser
+command recovery, ANSI cleanup, first Windows installer — §28)
 Status: Stage 5 (Electron migration) largely complete. The agent registry is keyed
 by AGENT ID. Provider code lives in providers/<name>/. The Forge UI overhaul (§22)
 was redone in rev 21: Codex-style layout, bottom drawer instead of a right sidebar,
 theme folders, composer features, grouped settings/tools (§22). forge/js is split into
-core/ agent/ ui/. Remaining Stage 5 work: 5.8 (packaging), 5.9 (30-minute regression run).
+core/ agent/ ui/. 5.8 packaging: first Windows installer BUILT (§28), runtime
+verification pending. Remaining Stage 5 work: 5.9 (30-minute regression run).
 Next feature work: roadmap step 5 (several agents on one site, §18.3).
 Trusted input (CDP), browser identity and detection posture: §23 (added rev 19).
 Prompt/context pipeline and code-intel plugin: §24. Ban findings and paste work: §25.
@@ -159,6 +161,10 @@ many views, and a single codebase. Details in §17.
             account banned (§25). Qwen create-project dock bug fixed. Manual control test on a
             new DeepSeek account passed. Throttle test of real Chrome with flags passed (§27).
             Decision: migrate AI pages to real Chrome + extension.
+2026-11-12: PTY command engine + Git Bash shell resolver + parser MACHINE-BLOCK command
+            recovery + ANSI escape cleanup (§28). First Windows installer built
+            (electron-builder, asar off, node-pty win32 prebuilds). Bridge tests 21/22
+            (one stale test path, fix pending §28.5).
 
 ===============================================================================
 4. CURRENT REPOSITORY AND MODULE OWNERSHIP
@@ -277,7 +283,11 @@ expected_verification, read_files, tool_calls, memory.
 Parser recovery (2026-11-04): if a captured reply lost its ``` fences, parser.js
 looks for a JSON object around `"status":`, parses it as the machine block, and
 takes the question list from it. The root cause of lost fences is UNVERIFIED (§10).
-File and command blocks that lose their fences are NOT recovered.
+Command recovery (2026-11-12, §28.3): when NO fenced shell block was found, commands
+are taken from the MACHINE BLOCK `commands` array (strings, or objects with .text /
+.command; expect 0, verify null). Only when zero fenced commands, so nothing runs
+twice; bridge whitelist/blocklist unchanged. FILE blocks that lose their fences are
+still NOT recovered.
 
 Item 13 (MEMORY CHECKPOINTS): in the first reply AFTER a report confirms a feature
 finished, a bug fixed, or a restructure done, the AI adds `memory: {project,
@@ -308,13 +318,16 @@ B. Persistence: COMPLETE. Large fields (aiResponse, sessionLog, currentCode) liv
    IndexedDB (loadChatHistoryFromIDB / saveChatHistoryToIDB).
 C. Parser: COMPLETE (§6 header rules; FILE hints; narrative-section code blocks
    ignored; shell blocks announced as files are files; unfenced machine-block
-   recovery).
+   recovery; MACHINE-BLOCK command recovery when no fenced commands, §28.3).
 D. Bridge: COMPLETE. Fastify; DEFAULT-DENY token hook (only /health, /events [own
    token check], OPTIONS, and static files [GET with extension or "/"] are open);
-   /run uses detached process groups, 120 s kill of the whole tree, single-settle;
-   /find is async; /tree?cwd=&depth= returns { tree, truncated }; unknown routes
-   return 404 (no SPA fallback); CORS limited to loopback origins; `find
-   -exec/-delete` blocked.
+   /run: PTY engine via node-pty when loadable (isatty true, TERM=xterm-256color,
+   ANSI stripped, combined stream reported as stdout, timeout-kill never reports
+   success), pipe fallback otherwise (PROMETHEUS_NO_PTY=1 forces pipes); shell
+   resolver prefers Git Bash on Windows (§28.2); detached process groups on POSIX,
+   120 s kill of the whole tree, single-settle; /find is async; /tree?cwd=&depth=
+   returns { tree, truncated }; unknown routes return 404 (no SPA fallback); CORS
+   limited to loopback origins; `find -exec/-delete` blocked.
 E. Dock automation: COMPLETE for Qwen (adapter.dock + dock-manager.js). Per-agent. If
    the page document is replaced mid-dock, the new document's DOCK_HELLO makes the
    transport re-send DOCK_SETUP (max 3 retries). Verified by the user.
@@ -519,7 +532,10 @@ A. Run (Electron starts the bridge in-process; port 4321 must be free)
 
 B. Tests
    - node tests/bridge.test.js   NEEDS THE APP RUNNING (bridge exists only inside
-     Electron). 22 tests. Last result: 22/22.
+     Electron). 22 tests. Last result (2026-11-12): 21/22 — the static-file test
+     still requests /js/parser.js, which moved to /js/core/parser.js in the rev-21
+     reorg. The 404 is CORRECT app behavior; the TEST path is stale. Fix pending
+     (needs tests/bridge.test.js pasted; §28.5).
    - npm run test:transport      fake-Electron event replay. Only run with --update
      after reading `git diff tests/transport.golden.json` and confirming it is an
      intended change. Expected diffs from the 2026-11 work: isDock removed, `dock` ->
@@ -556,7 +572,7 @@ F. Greps: always exclude electron/ai-preload.generated.js.
 ===============================================================================
 (Condensed; the longer original is in git history.)
 - Expected behavior and failure behavior are defined.
-- Relevant regression tests pass (§12B), and a new test exists when logic changed.
+- Relevant regression tests pass (§12B), and a new test exists when logic changed. 23 tests. Last result (2026-11-12): 23/23 (stale parser path fixed; added engine-agnostic /run test)
 - The user verified it in the running app.
 - This handoff is updated (status, risks, ids/contracts touched).
 - No unrelated changes.
@@ -604,10 +620,11 @@ Current state: the Electron shell, tab bar, Qwen and DeepSeek providers, plugin/
 system, loop, memory system, tests, and the redesigned Forge UI all work and were
 used by the user. The foundation was reviewed and hardened in 2026-11 (§21).
 
-Likely next work, in order: (1) confirm the 2026-11-05 fixes (§23.4) and the lost-fence
-bug (§10, waiting for a FENCE-LOSS console line), (2) 5.8 packaging and 5.9 regression
-run (§17.5; identity is Linux-only, §23.3), (3) roadmap
-step 5, several agents on one site (§18.3), (4) UI follow-ups (§22.12).
+Likely next work, in order: (1) Windows runtime verification of the first installer
+(§28.6) + fix the stale bridge-test path (§28.5), (2) 5.9 regression run on both OSes,
+(3) the real-Chrome + extension migration prototype (§27) OR roadmap step 5 (§18.3),
+(4) confirm the 2026-11-05 fixes (§23.4) and the lost-fence bug (§10), (5) UI
+follow-ups (§22.12). See §28 for the 2026-11-12 verified/unverified ledger.
 
 Do not go in circles. Gather evidence, reason carefully, change one mechanism, prove
 the result. Do not skip steps in the roadmap. Do not rewrite working parts.
@@ -645,9 +662,12 @@ old systemd service qwen-bridge must stay disabled.
 5.5 Transport replacement: COMPLETE (send, capture, session state, dock, cancel).
 5.6 Google login freeze (K1): self-resolved, diagnostic log kept.
 5.7 Merge bridge into main process / IPC: DEFERRED, not needed.
-5.8 Packaging with electron-builder: NOT STARTED.
+5.8 Packaging with electron-builder: first Windows installer BUILT 2026-11-12
+    (§28.5): asar off, root prod deps, dist:win skips native rebuild (node-pty ships
+    win32-x64 prebuilds; node-gyp cannot cross-compile). Windows RUNTIME verification
+    pending; esm.sh vendoring (K4) and an app icon still open.
 5.9 Regression + extension deprecation: file moves/deletions DONE; the 30-minute
-    covered-window regression run remains.
+    covered-window regression run remains (now on both OSes).
 Agent roadmap (§18.3): steps 1-4 DONE, plus the agent-id refactor. Step 5 is next.
 
 17.4 KNOWN ISSUES (carry forward)
@@ -1076,8 +1096,10 @@ Hurts (items 1, 2 and 3 were addressed on 2026-11-05, see 23.5):
    activity) cannot be fixed client-side.
 
 23.3 KNOWN LIMITS
-- chromeIdentity() hardcodes "X11; Linux x86_64" and platform "Linux". Wrong on
-  Windows/macOS: fix before packaging (5.8).
+- chromeIdentity(): a platform-aware version (Windows/macOS/Linux UA + navigator.
+  platform + client hints) was provided 2026-11-12 (§28.5); applied status UNVERIFIED
+  — confirm before trusting the Windows fingerprint. Win11 hints platformVersion is
+  approximated ("15.0.0" for build >= 22000), UNVERIFIED against real Chrome.
 - Wayland vs X11 does not matter: real Chrome on Wayland also reports X11 in the UA.
 
 23.4 2026-11-05 REVIEW FIXES (proposed in chat; applied status UNVERIFIED)
@@ -1337,3 +1359,107 @@ Files the next session needs from the user: electron/transport.js, electron/prov
 electron/build-ai-preload.js, forge/js/agent/transport.js, plus bridge-server/bridge.js (SSE section and
 /api/tools route; also to confirm that plugin config reaches init() and that /api/tools returns
 getToolDefinitions() unchanged).
+
+===============================================================================
+28. TERMINAL ENGINE, SHELL, PARSER RECOVERY, FIRST WINDOWS BUILD (2026-11-12, rev 24)
+===============================================================================
+
+28.1 PTY COMMAND ENGINE (bridge-server/bridge.js) — VERIFIED on Linux dev
+- node-pty ^1.1.0 is a ROOT production dependency. Loaded in try/catch at startup:
+  success logs "[Prometheus Bridge] Command engine: PTY (node-pty)."; failure logs
+  the reason and keeps the old pipe engine. PROMETHEUS_NO_PTY=1 forces pipes.
+- /run PTY branch: pty.spawn(shell, ['-c', cmd], {name:'xterm-256color', cols:120,
+  rows:30, cwd, env TERM + CHERE_INVOKING}). One combined stream -> reported as
+  stdout (STDERR empty in reports is EXPECTED). stripAnsi() cleans control codes.
+  onExit: a timeout-kill with exitCode 0/null is reported as 1 (explicit failure).
+- Pipe branch unchanged except it now spawns the resolved shell explicitly.
+- Behavioral proof: "./matrix --frames 5" exited 0 and printed emoji frames, i.e.
+  the program's isatty() guard PASSED. The bounded-demo prompt rule (sections.js
+  EXECUTION ENVIRONMENT: no isatty error-exits, no keypress-to-quit, --frames demo
+  mode; also in the rules reminder) is APPLIED and was seen in a real prompt.
+- node-pty rebuilt for Electron 45 via @electron/rebuild in root AND bridge-server.
+  Linux uses build/Release; the npm package also ships prebuilds/win32-x64 and
+  darwin (no linux prebuild).
+
+28.2 SHELL RESOLVER (VS Code style) — resolver VERIFIED, Windows runtime UNVERIFIED
+- resolveCommandShell(): POSIX -> PROMETHEUS_SHELL || $SHELL || /bin/sh (kind posix).
+  Windows -> PROMETHEUS_SHELL override, then %ProgramFiles%\Git\bin\bash.exe,
+  %ProgramFiles(x86)%\Git\..., %LOCALAPPDATA%\Programs\Git\... (kind bash); fallback
+  COMSPEC/cmd.exe (kind cmd) with a warning. NEVER picks System32\bash.exe (WSL).
+- Logs "[Prometheus Bridge] Command shell: <path> (<kind>)". Seen: /bin/bash (posix).
+- /run uses COMMAND_SHELL for BOTH engines. Pipe+bash spawns bash explicitly because
+  Node's shell:true would pass cmd.exe flags (/d /s /c) to bash on Windows.
+- Whitelist now also allows '.\' executables (same '..' guard as './') for the cmd
+  fallback; in Git Bash use './program.exe'. Safety filters unchanged.
+- Windows needs Git for Windows installed; without it, cmd.exe behaves as before.
+
+28.3 PARSER COMMAND RECOVERY (forge/js/core/parser.js) — VERIFIED
+- Trigger: a real reply put the command ONLY in the MACHINE BLOCK (no ```bash
+  fences, no MACHINE BLOCK header). Parse showed the machine block but zero
+  commands -> nothing to run.
+- Fix: before "Merge requested files and questions", if result.commands.length===0
+  and agentState.commands is an array, push {text, expect:0, verify:null} for each
+  string / {text} / {command} entry. Only when zero fenced commands (no double-run);
+  bridge validation and the approval gate unchanged. User confirmed it works.
+- Regression test for this case: NOT yet added (needs forge/tests.html pasted).
+
+28.4 ANSI STRIP FIX — provided; clean-output re-run UNVERIFIED
+- Evidence: matrix report littered with "(B" and a trailing ">" (ESC ( B charset
+  designation and ESC = / ESC > keypad sequences survived the old stripper).
+- Fix: replace .replace(/\x1b[@-Z\\-_]/g,'') with
+  .replace(/\x1b[\x20-\x2f]*[\x30-\x7e]/g,'') (after OSC and CSI removal). Covers
+  charset designations, keypad modes, cursor save/restore, RIS, etc.
+
+28.5 PACKAGING + TEST STATUS
+- Root package.json now carries: author "70David70"; production deps (@fastify/cors,
+  @fastify/static, @modelcontextprotocol/sdk, fastify, node-pty); allowScripts for
+  node-pty; scripts pack / dist:win / dist:linux; build block: appId
+  com.github.70david70.prometheus, productName Prometheus, asar:false (intentional
+  for v1: real files keep plugins/themes/static serving working), npmRebuild:true,
+  output release/, files = electron/** (minus ai-preload.generated.js),
+  bridge-server/**, forge/**, providers/**, plugins/**, package.json, LICENSE,
+  README.md; win nsis x64 (oneClick:false, per-user), linux AppImage.
+- dist:win MUST use --config.npmRebuild=false: @electron/rebuild fails with
+  "node-gyp does not support cross-compiling native modules from source" (observed).
+  node-pty's shipped win32-x64 prebuilds (pty.node, conpty.node,
+  conpty_console_list.node) are verified present in win-unpacked under BOTH
+  node_modules copies. Whether Electron 45 loads them (N-API) is UNVERIFIED; the
+  isTTY probe decides. If false: likely the loader tries the Linux build/Release
+  first; fix = exclude build/Release from the WINDOWS package only (afterPack hook),
+  not applied, evidence first.
+- First installer: release/Prometheus Setup 1.0.0.exe (unsigned -> SmartScreen
+  "More info -> Run anyway"; default Electron icon). win-unpacked contains
+  bridge-server, electron, forge, plugins, providers, node_modules, LICENSE, README.
+- bridge-server dependency cleanup (delete its package.json, package-lock.json,
+  node_modules; root resolves upward; plugins unaffected) APPROVED; completion
+  UNVERIFIED — confirm. If done, the duplicate-dependency warning disappears.
+- chromeIdentity() platform-aware rewrite provided (Win/mac/Linux UA + navigator.
+  platform + hints); applied status UNVERIFIED — confirm before Windows testing.
+- Tests 2026-11-12: bridge 21/22 (stale /js/parser.js path -> /js/core/parser.js;
+  test-only fix, pending file paste). forge/tests.html reported passing; exact
+  count UNVERIFIED. transport test not run this session.
+- Hygiene: the live bridge token was pasted into chat/logs. Loopback-only, low risk,
+  but rotate: delete ~/.config/qwen-cockpit/bridge-token, restart, re-paste in
+  Settings (packaged apps share the same file).
+
+28.6 OPEN ITEMS / NEXT STEPS (ordered)
+1. Paste tests/bridge.test.js -> one-line path fix -> expect 22/22.
+2. Rebuild Windows (npm run dist:win) AFTER the cleanup + latest fixes; the first
+   exe predates the parser/ANSI/bash changes.
+3. Windows runtime probes: token via notepad %USERPROFILE%\.config\qwen-cockpit\
+   bridge-token; "uname"+"ls" (Git Bash active?); isTTY one-liner (PTY vs pipe);
+   tools listed, theme switch, one command, one file write, one Qwen prompt.
+   MCP on Windows: install Node.js LTS and edit allowedDirs in %LOCALAPPDATA%\
+   Programs\Prometheus\resources\app\plugins\mcp-filesystem\plugin.json.
+4. 5.9: 30-minute covered-window regression on both OSes.
+5. Then choose: §27 Chrome+extension prototype (paste/chip test) or §18.3 step 5.
+
+28.7 LEDGER
+- VERIFIED (Linux dev): PTY engine load + isatty behavior (matrix exit 0); shell
+  resolver line; 4 plugins / 22 tools (code-intel 5, example-tool 1, mcp-filesystem
+  16, MCP connected); parser command recovery; bounded-demo prompt rule in use.
+- UNVERIFIED: Windows runtime (bash/PTY/probes); ANSI fix clean re-run; identity
+  rewrite applied; bridge-server cleanup done; forge/tests.html count; the one
+  capture stall observed 2026-11-12 (reply finished on page, Forge stayed in
+  streaming; resolved/bypassed, cause unknown — if it recurs, collect the AI-view
+  [Prometheus] console lines, especially "Entering SETTLING").

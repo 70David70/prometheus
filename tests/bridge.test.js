@@ -174,6 +174,17 @@ async function test(name, fn) {
     assert(res.status === 403, `Expected 403, got ${res.status}`);
   });
 
+  await test('POST /run executes a node one-liner (PTY or pipe, bash or cmd)', async () => {
+    const res = await fetch(`${BASE}/run`, {
+      method: 'POST', headers: AUTH,
+      body: JSON.stringify({ command: 'node -e "console.log(\'engine_ok\')"', cwd: projectCwd })
+    });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    const data = await res.json();
+    assert(data.code === 0, `Expected exit 0, got ${data.code}`);
+    assert(data.stdout.includes('engine_ok'), `Missing engine_ok in stdout: "${data.stdout}"`);
+  });
+
   // ── Plugins ────────────────────────────────────────────────────
   console.log('\n🧩 Plugins');
 
@@ -228,8 +239,8 @@ async function test(name, fn) {
     assert(ct.includes('css'), `Expected CSS content-type, got ${ct}`);
   });
 
-  await test('GET /js/parser.js returns JavaScript', async () => {
-    const res = await fetch(`${BASE}/js/parser.js`);
+  await test('GET /js/core/parser.js returns JavaScript', async () => {
+    const res = await fetch(`${BASE}/js/core/parser.js`);
     assert(res.status === 200, `Expected 200, got ${res.status}`);
     const ct = res.headers.get('content-type') || '';
     assert(ct.includes('javascript'), `Expected JS content-type, got ${ct}`);
