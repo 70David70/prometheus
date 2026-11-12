@@ -1,2 +1,18 @@
+# dependencies
 **/node_modules/
+
+# Build output
+release/
+dist/
+out/
+
+# Generated
 electron/ai-preload.generated.js
+
+# Logs & OS cruft
+*.log
+.DS_Store
+Thumbs.db
+
+# Secrets
+.env
