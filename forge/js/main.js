@@ -31,14 +31,14 @@ import {
 } from './agent/loop.js';
 import { setPromptSender, sendPrompt } from './agent/transport.js';
 import { initWsTransport } from './agent/ws-transport.js';
-import { listThemes, applyTheme, currentThemeId } from '../themes/index.js';
+import { listThemes, applyTheme } from '../themes/index.js';
 import { setupPalette } from './ui/palette.js';
 import { initContext, commitPrompt, resetChat, noteReply, forceFullNext } from './context/index.js';
 import { setupFolderPanel } from './ui/folder-panel.js';
 import { setupChatSearch } from './ui/chat-search.js';
 import { setupComposer } from './ui/composer.js';
 import { setupContextMeter } from './ui/context-meter.js';
-import { getPrefs, setPref, applyPrefs, notify } from './ui/prefs.js';
+import { applyPrefs, notify } from './ui/prefs.js';
 
 import { openSettings } from './ui/settings.js';
 import { openTools } from './ui/tools-modal.js';
@@ -173,158 +173,6 @@ function openSettingsModal() {
     openSettings({ showModal, actions: settingsActions() });
 }
 
-// Old version, no longer used. Delete when you are happy with the new one.
-function openSettingsModalLegacy() {
-    showModal('Settings', `
-        <div class="settings-group">
-            <div class="section-label">Appearance</div>
-            <label class="field-caption" for="setTheme">Theme</label>
-            <select id="setTheme"></select>
-            <p class="hint">Changes colors, message style and the input box. More themes: see js/themes.js.</p>
-            <label class="field-caption" for="setFontSize">Text size</label>
-            <select id="setFontSize"><option value="13">Small</option><option value="14">Normal</option><option value="15">Large</option><option value="16">Extra large</option></select>
-            <label class="field-caption" for="setWidth">Chat width</label>
-            <select id="setWidth"><option value="680">Narrow</option><option value="800">Normal</option><option value="960">Wide</option><option value="1180">Extra wide</option></select>
-            <label class="settings-row"><input type="checkbox" id="setNotify"> Desktop notification when the AI needs me (only when this window is not focused)</label>
-            <label class="settings-row"><input type="checkbox" id="setSound"> Play a sound with it</label>
-        </div>
-        <div class="settings-group">
-            <div class="section-label">Bridge connection</div>
-            <label class="field-caption" for="setBridgeUrl">Bridge URL</label>
-            <input id="setBridgeUrl" type="text">
-            <label class="field-caption" for="setBridgeToken">Bridge token</label>
-            <input id="setBridgeToken" type="password" placeholder="Paste the contents of ~/.config/qwen-cockpit/bridge-token">
-            <div class="settings-row">
-                <button id="setTestBridge">Test bridge</button>
-                <span id="setBridgeStatus" class="hint"></span>
-            </div>
-        </div>
-        <div class="settings-group">
-            <div class="section-label">Project folder</div>
-            <p class="hint">Prometheus needs the folder twice: a path for running commands, and a linked folder for writing files. Both must be the same folder.</p>
-            <label class="field-caption" for="setProjectPath">Path for commands</label>
-            <input id="setProjectPath" type="text" placeholder="/home/you/projects/my-app">
-            <div class="settings-row">
-                <button id="setFindPath">Find by name</button>
-                <button id="setLoadTree">Load project tree</button>
-            </div>
-            <div class="settings-row">
-                <button id="setSelectDir">Link folder for writing files…</button>
-                <span id="setDirStatus" class="hint"></span>
-            </div>
-        </div>
-        <div class="settings-group">
-            <div class="section-label">Auto-loop options</div>
-            <label class="settings-row"><input type="checkbox" id="setLoopAutoParse"> Auto-parse replies</label>
-            <label class="settings-row"><input type="checkbox" id="setLoopAutoExecute"> Auto-execute actions</label>
-            <label class="settings-row"><input type="checkbox" id="setLoopRequireApproval"> Ask me before running</label>
-            <label class="settings-row"><input type="checkbox" id="setLoopAutoReport"> Send results back to the AI automatically</label>
-            <div class="settings-row"><span class="field-caption">Max retries</span><input id="setLoopMaxRetries" type="text" style="width:60px"></div>
-        </div>
-        <div class="settings-group">
-            <div class="section-label">Memory (PROMETHEUS.md)</div>
-            <div class="settings-row">
-                <button id="setLoadMd">Load from folder</button>
-                <button id="setSaveMd">Save to folder</button>
-                <button id="setReloadCtx">Reload context</button>
-            </div>
-        </div>
-        <div class="settings-group">
-            <div class="section-label">AI page and starter</div>
-            <div class="settings-row">
-                <button id="setDock">Dock &amp; sync project</button>
-                <button id="setStarter">Load starter</button>
-            </div>
-        </div>
-        <div class="settings-group">
-            <div class="section-label">Backup</div>
-            <div class="settings-row">
-                <button id="setExport">Export</button>
-                <button id="setImport">Import</button>
-                <button id="setClearAll">Clear all data</button>
-            </div>
-        </div>
-    `);
-
-    const legacy = (id) => $(id);
-    const mirrorInput = (modalId, legacyId) => {
-        const m = $(modalId), l = legacy(legacyId);
-        if (!m || !l) return;
-        m.value = l.value;
-        m.addEventListener('input', () => {
-            l.value = m.value;
-            l.dispatchEvent(new Event('input', { bubbles: true }));
-        });
-        m.addEventListener('change', () => {
-            l.value = m.value;
-            l.dispatchEvent(new Event('change', { bubbles: true }));
-        });
-    };
-    mirrorInput('setBridgeUrl', 'bridgeUrl');
-    mirrorInput('setBridgeToken', 'bridgeToken');
-    mirrorInput('setProjectPath', 'projectPath');
-
-    const proxy = (modalId, legacyId) => {
-        const m = $(modalId);
-        if (m) m.addEventListener('click', () => { const l = legacy(legacyId); if (l) l.click(); });
-    };
-    proxy('setTestBridge', 'testBridgeBtn');
-    proxy('setFindPath', 'findPathBtn');
-    proxy('setLoadTree', 'loadTreeBtn');
-    proxy('setSelectDir', 'selectDirBtn');
-    proxy('setLoadMd', 'loadMdBtn');
-    proxy('setSaveMd', 'saveMdBtn');
-    proxy('setReloadCtx', 'reloadContextBtn');
-    proxy('setDock', 'dockBtn');
-    proxy('setStarter', 'starterBtn');
-    proxy('setExport', 'exportBtn');
-    proxy('setClearAll', 'clearBtn');
-    const importBtn = $('setImport');
-    if (importBtn) importBtn.addEventListener('click', () => { const f = $('importFile'); if (f) f.click(); });
-
-    for (const [modalId, legacyId] of [
-        ['setLoopAutoParse', 'loopAutoParse'],
-        ['setLoopAutoExecute', 'loopAutoExecute'],
-        ['setLoopRequireApproval', 'loopRequireApproval'],
-        ['setLoopAutoReport', 'loopAutoReport']
-    ]) {
-        const m = $(modalId), l = legacy(legacyId);
-        if (!m || !l) continue;
-        m.checked = l.checked;
-        m.addEventListener('change', () => {
-            l.checked = m.checked;
-            l.dispatchEvent(new Event('change', { bubbles: true }));
-        });
-    }
-    mirrorInput('setLoopMaxRetries', 'loopMaxRetries');
-
-    const prefsNow = getPrefs();
-    const fsSel = $('setFontSize'), wdSel = $('setWidth'), ntBox = $('setNotify'), sdBox = $('setSound');
-    if (fsSel) { fsSel.value = String(prefsNow.fontSize); fsSel.addEventListener('change', () => setPref('fontSize', Number(fsSel.value))); }
-    if (wdSel) { wdSel.value = String(prefsNow.width); wdSel.addEventListener('change', () => setPref('width', Number(wdSel.value))); }
-    if (ntBox) { ntBox.checked = !!prefsNow.notify; ntBox.addEventListener('change', () => setPref('notify', ntBox.checked)); }
-    if (sdBox) { sdBox.checked = !!prefsNow.sound; sdBox.addEventListener('change', () => setPref('sound', sdBox.checked)); }
-
-    const themeSel = $('setTheme');
-    if (themeSel) {
-        for (const t of listThemes()) {
-            const o = document.createElement('option');
-            o.value = t.id;
-            o.textContent = t.label;
-            themeSel.appendChild(o);
-        }
-        themeSel.value = currentThemeId();
-        themeSel.addEventListener('change', () => applyTheme(themeSel.value));
-    }
-
-    // Keep the status texts live while the modal is open.
-    const mirror = setInterval(() => {
-        const bs = $('setBridgeStatus');
-        if (!bs) { clearInterval(mirror); return; }
-        bs.textContent = (legacy('bridgeStatus') || {}).textContent || '';
-        $('setDirStatus').textContent = (legacy('dirStatus') || {}).textContent || '';
-    }, 400);
-}
 
 // Tools & plugins: reads what loadPlugins() already rendered, and "Run"
 // presses the matching hidden button so the existing logic is reused.
@@ -334,70 +182,6 @@ function openToolsModal() {
         getCwd: () => String(workspaceStore.get().projectPath || '').trim(),
         onResult: (name, args, ok, text) => pushChatEvent('tool', name + ' ' + JSON.stringify(args).slice(0, 120), text, ok)
     });
-}
-
-// Old version, no longer used. Delete when you are happy with the new one.
-function openToolsModalLegacy() {
-    const cards = Array.from(document.querySelectorAll('#pluginList > div'));
-    showModal('Tools & plugins', '<div id="toolsModalBody"></div>');
-    const body = $('toolsModalBody');
-    if (!body) return;
-
-    if (!cards.length) {
-        const p = document.createElement('p');
-        p.className = 'placeholder-text';
-        p.textContent = 'No tools loaded yet. Open Settings and check that the bridge token is correct.';
-        body.appendChild(p);
-        return;
-    }
-
-    for (const card of cards) {
-        const name = ((card.querySelector('strong') || {}).textContent || 'Plugin').trim();
-        const desc = ((card.querySelector('p') || {}).textContent || (card.querySelector('.hint') || {}).textContent || '').trim();
-        const runBtn = card.querySelector('.run-tool-btn');
-
-        const row = document.createElement('div');
-        row.className = 'tool-card';
-
-        const info = document.createElement('div');
-        const title = document.createElement('div');
-        title.className = 'tool-card-title';
-        title.textContent = name;
-        info.appendChild(title);
-        if (desc) {
-            const d = document.createElement('div');
-            d.className = 'hint';
-            d.textContent = desc;
-            info.appendChild(d);
-        }
-        row.appendChild(info);
-
-        if (runBtn) {
-            const b = document.createElement('button');
-            b.textContent = 'Run';
-            b.addEventListener('click', () => runBtn.click());
-            row.appendChild(b);
-        }
-        body.appendChild(row);
-    }
-
-    const con = $('pluginConsole');
-    if (con) {
-        const label = document.createElement('div');
-        label.className = 'section-label';
-        label.style.padding = '12px 0 6px';
-        label.textContent = 'Plugin log';
-        const pre = document.createElement('pre');
-        pre.className = 'full-prompt-box';
-        pre.textContent = con.textContent;
-        body.appendChild(label);
-        body.appendChild(pre);
-    }
-}
-
-function hideModal() {
-    const modal = $('activeModal');
-    if (modal) modal.remove();
 }
 
 // --- Project List Rendering ---
@@ -1462,8 +1246,9 @@ let autoDockAgentId = null;
 let autoDockTimer = null;
 
 function autoDockNow(agentId) {
-    const projectName = $("projectSelect") ? $("projectSelect").value : '';
-    if (!projectName) return;
+const projectName = $("projectSelect") ? $("projectSelect").value : '';
+if (!projectName) { console.warn('[Prometheus] Auto-dock skipped: no project selected'); return; }
+console.log('[Prometheus] Auto-dock: syncing agent', agentId, 'to project', projectName);
     window.postMessage({
         type: 'FROM_COCKPIT',
         action: 'DOCK_ENSURE_AND_SYNC',
@@ -1812,92 +1597,6 @@ function initWorkspacePanel() {
     }
 }
 
-// Right sidebar: three tabs (Reply / Activity / Terminal) so each gets the full height.
-function setupWorkspaceTabs() {
-    const panel = $('workspacePanel');
-    if (!panel || $('wsTabs')) return;
-
-    const prev = panel.previousElementSibling;
-    if (prev && prev.classList.contains('section-label')) prev.remove();
-
-    const defs = [
-        { id: 'reply', label: 'Reply', nodes: [$('checklist')] },
-        { id: 'activity', label: 'Activity', nodes: [$('workspaceFeed')] },
-    ];
-
-    const bar = document.createElement('div');
-    bar.className = 'ws-tabs';
-    bar.id = 'wsTabs';
-    panel.before(bar);
-
-    const tabs = {}, panes = {};
-    let active = 'reply';
-
-    function show(id) {
-        if (!panes[id]) return;
-        active = id;
-        for (const k of Object.keys(panes)) {
-            panes[k].classList.toggle('active', k === id);
-            tabs[k].classList.toggle('active', k === id);
-        }
-        tabs[id].classList.remove('has-new');
-    }
-    function flag(id) {
-        if (id !== active && tabs[id]) tabs[id].classList.add('has-new');
-    }
-
-    for (const d of defs) {
-        const pane = document.createElement('div');
-        pane.className = 'ws-pane';
-        d.nodes.forEach(n => { if (n) pane.appendChild(n); });
-        panel.appendChild(pane);
-        panes[d.id] = pane;
-
-        const tab = document.createElement('button');
-        tab.className = 'ws-tab';
-        tab.textContent = d.label;
-        tab.addEventListener('click', () => show(d.id));
-        bar.appendChild(tab);
-        tabs[d.id] = tab;
-    }
-    show('reply');
-    window.showWsTab = show;
-
-    // Terminal: docked at the bottom of the sidebar, visible on every tab.
-    const term = $('workspaceTerminal');
-    if (term) {
-        panel.after(term);
-        const maxBtn = $('wsTermMax');
-        const clearBtn = $('wsTermClear');
-        const setMax = (on) => {
-            term.classList.toggle('maximized', on);
-            if (maxBtn) maxBtn.textContent = on ? '⤡ Restore' : '⤢ Maximize';
-        };
-        if (maxBtn) maxBtn.addEventListener('click', () => setMax(!term.classList.contains('maximized')));
-        if (clearBtn) clearBtn.addEventListener('click', () => { const o = $('wsTerminalOut'); if (o) o.textContent = ''; });
-        document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && term.classList.contains('maximized')) setMax(false);
-        });
-    }
-
-    // Parsed a reply -> jump to it. Other events only light a dot on their tab.
-    window.CockpitAPI.on('responseParsed', (p) => {
-        show('reply');
-        const hasActions = p && ((p.files || []).length || (p.patches || []).length || (p.commands || []).length);
-        const rs = $('rightSidebar');
-        if (hasActions && rs) rs.classList.remove('collapsed');
-    });
-    for (const ev of ['fileWritten', 'patchApplied', 'commandExecuted']) {
-        window.CockpitAPI.on(ev, () => flag('activity'));
-    }
-    // A command starts -> show its live output.
-    const origShow = window.showWorkspaceTerminal;
-    window.showWorkspaceTerminal = function (command) {
-        if (origShow) origShow(command);
-        const rs = $('rightSidebar');
-        if (rs) rs.classList.remove('collapsed');
-    };
-}
 
 function addActivity(type, title, detail) {
     const feed = $('workspaceFeed');
@@ -3686,22 +3385,23 @@ window.addEventListener('message', (event) => {
     }
 
     if (d.action === 'SESSION_STATE_CHANGED') {
-        // Only the selected target may drive the session label; otherwise three open
-        // chat tabs fight over one indicator.
-        if (selectedTabId != null && d.tabId != null && d.tabId !== selectedTabId) return;
+    // Auto-dock is checked FIRST: it concerns the agent that just connected, not
+    // which tab owns the session label. The guard below must not swallow it.
+    if (autoDockAgentId != null && d.tabId === autoDockAgentId) {
+    const agentId = autoDockAgentId;
+    autoDockAgentId = null;
+    clearTimeout(autoDockTimer);
+    console.log('[Prometheus] Auto-dock: agent', agentId, 'reported', d.state);
+    autoDockNow(agentId);
+    }
+    // Only the selected target may drive the session label; otherwise three open
+    // chat tabs fight over one indicator.
+    if (selectedTabId != null && d.tabId != null && d.tabId !== selectedTabId) return;
         updateSessionStatus(d.state, d.reason, d.tabUrl, d.tabId);
         // Refresh the dropdown's per-tab [state] badges.
         if (Array.isArray(knownTabs) && knownTabs.length) {
             const t = knownTabs.find(x => x.tabId === d.tabId);
             if (t) { t.state = d.state; t.reason = d.reason; renderTargetTabs(knownTabs, selectedTabId); }
-        }
-        // First state from a freshly connected agent = its content script is alive.
-        // That is the safe moment to dock it to the current project.
-        if (autoDockAgentId != null && d.tabId === autoDockAgentId) {
-            const agentId = autoDockAgentId;
-            autoDockAgentId = null;
-            clearTimeout(autoDockTimer);
-            autoDockNow(agentId);
         }
     }
 

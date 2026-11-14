@@ -1,5 +1,5 @@
 'use strict';
-// Chrome driver: same message contract as electron/transport.js, but the
+// Chrome driver: same message contract as server/chrome-driver.js, but the
 // "view" is a real Chrome tab driven by the extension over the WS hub.
 // One active provider at a time; multi-agent swarm plugs in here later.
 //
@@ -270,7 +270,7 @@ module.exports = function createChromeDriver({ providers, pushToForge, sendToExt
         const mm = /Project "([^"]+)"/.exec(m.detail || '');
         const project = (mm && mm[1]) || prev.requestedProject || '';
         // Probe FIRST so Forge already knows the chat is new by the time it
-        // sees the dock is ready (same ordering as electron/transport.js).
+        // sees the dock is ready (same ordering as server/chrome-driver.js).
         a.probed = true;
         probeSession(a.id, project, () => {
           if (agents.has(a.id)) setDock(a, { stage: 'ready', detail: m.detail || '', project });

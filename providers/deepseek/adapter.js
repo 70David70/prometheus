@@ -1,4 +1,4 @@
-// electron/ai-page/providers/deepseek.js
+// providers/deepseek.js
 (function() {
   globalThis.CockpitAdapters.push({
     id: 'deepseek',

@@ -6,7 +6,7 @@ const os = require('os');
 const fs = require('fs');
 const root = path.join(__dirname, '..');
 
-// 1. ALWAYS rebuild the content bundle from electron/ai-page/ + providers/.
+// 1. ALWAYS rebuild the content bundle from agent-page/ + providers/.
 //    Forgetting this used to leave the extension running stale code, which
 //    looks identical to "the fix did not work".
 try {

@@ -1,4 +1,4 @@
-// bridge-server/bridge.js
+// server/server.js
 // Prometheus Bridge v4 — Fastify-based local server.
 // Serves Forge UI, executes validated commands, reads project files,
 // and pushes real-time events via SSE.

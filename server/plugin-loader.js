@@ -1,4 +1,4 @@
-// bridge-server/plugin-loader.js
+// server/plugin-loader.js
 // Scans the plugins directory, validates manifests, and resolves dependency order.
 
 const fs = require('fs');

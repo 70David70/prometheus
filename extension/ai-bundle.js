@@ -1,7 +1,7 @@
 function __prometheusRunContent() {
 globalThis.CockpitAdapters = [];
 (function () {
-// electron/ai-page/providers/deepseek.js
+// providers/deepseek.js
 (function() {
   globalThis.CockpitAdapters.push({
     id: 'deepseek',
@@ -310,7 +310,7 @@ globalThis.CockpitAdapters = [];
 
 })();
 (function () {
-// electron/ai-page/providers/qwen.js
+// providers/qwen.js
 (function() {
   globalThis.CockpitAdapters.push({
     id: 'qwen',
@@ -474,7 +474,7 @@ globalThis.CockpitAdapters = [];
 
 })();
 
-// electron/ai-page/dom-utils.js
+// agent-page/dom-utils.js
 // DOM primitives shared by the content script: visibility, ordered selector
 // resolution, Markdown conversion, and provider-agnostic code-block extraction.
 // No provider knowledge lives here; adapters supply the selector lists.
@@ -922,7 +922,7 @@ globalThis.CockpitAdapters = [];
     describeTree
   };
 })();
-// electron/ai-page/content-chat.js
+// agent-page/content-chat.js
 // Runs on AI provider tabs. Owns the response-capture state machine.
 //
 // Design rules:
@@ -1924,7 +1924,7 @@ globalThis.CockpitAdapters = [];
   startIdlePolling();
   log('Ready. Phase:', session.phase);
 })();
-// electron/ai-page/dock-manager.js
+// agent-page/dock-manager.js
 (() => {
   if (window.top !== window) return;   // run only in the main page, not in iframes
   if (globalThis.__cockpitDockManagerLoaded) return;

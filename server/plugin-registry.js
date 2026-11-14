@@ -1,4 +1,4 @@
-// bridge-server/plugin-registry.js
+// server/plugin-registry.js
 // Central registry for AI tools, resources, and plugin capabilities.
 
 class CapabilityRegistry {

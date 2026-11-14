@@ -1,4 +1,4 @@
-// electron/ai-page/dock-manager.js
+// agent-page/dock-manager.js
 (() => {
   if (window.top !== window) return;   // run only in the main page, not in iframes
   if (globalThis.__cockpitDockManagerLoaded) return;

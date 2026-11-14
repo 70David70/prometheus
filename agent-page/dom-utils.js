@@ -1,4 +1,4 @@
-// electron/ai-page/dom-utils.js
+// agent-page/dom-utils.js
 // DOM primitives shared by the content script: visibility, ordered selector
 // resolution, Markdown conversion, and provider-agnostic code-block extraction.
 // No provider knowledge lives here; adapters supply the selector lists.

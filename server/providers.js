@@ -1,4 +1,4 @@
-// electron/providers.js
+// server/providers.js
 // Dynamically loads provider metadata from the root /providers/*/metadata.js folders.
 // This keeps main.js and transport.js completely decoupled from the physical file layout.
 const fs = require('fs');

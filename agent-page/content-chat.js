@@ -1,4 +1,4 @@
-// electron/ai-page/content-chat.js
+// agent-page/content-chat.js
 // Runs on AI provider tabs. Owns the response-capture state machine.
 //
 // Design rules:
