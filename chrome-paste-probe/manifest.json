@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Prometheus Paste Probe",
+  "version": "0.0.1",
+  "description": "Diagnostic only: can an extension paste produce DeepSeek's attachment chip? Does not send anything.",
+  "permissions": ["clipboardRead", "clipboardWrite"],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chat.deepseek.com/*",
+        "https://chat.qwen.ai/*",
+        "https://*.qwen.ai/*"
+      ],
+      "js": ["probe.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

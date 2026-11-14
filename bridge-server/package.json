@@ -12,6 +12,7 @@
     "@fastify/cors": "^11.3.1",
     "@fastify/static": "^10.1.7",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "fastify": "^5.12.7"
+    "fastify": "^5.12.7",
+    "ws": "^8.23.0"
   }
 }

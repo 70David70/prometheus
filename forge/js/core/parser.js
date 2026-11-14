@@ -266,6 +266,21 @@ export function parseAgentResponse(text) {
     }
   }
 
+  // Command recovery: models sometimes omit the ```bash fences and put the
+  // commands only in the MACHINE BLOCK. The machine block is part of the same
+  // output contract, and every command still passes the bridge whitelist /
+  // blocklist / forbidden-character checks, so this does not weaken safety.
+  // Only used when NO fenced commands were found, so a normal reply can never
+  // run the same command twice.
+  if (result.commands.length === 0 && result.agentState && Array.isArray(result.agentState.commands)) {
+    for (const c of result.agentState.commands) {
+      const text = typeof c === 'string'
+        ? c
+        : (c && typeof c.text === 'string' ? c.text : (c && typeof c.command === 'string' ? c.command : ''));
+      if (text.trim()) result.commands.push({ text: text.trim(), expect: 0, verify: null });
+    }
+  }
+
   // Merge requested files and questions
   const requested = [];
   if (result.agentState && Array.isArray(result.agentState.read_files)) {

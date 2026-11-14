@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prometheus · Throttle Diagnostics</title>
+<link rel="stylesheet" href="diagnostics.css">
+</head>
+<body>
+<div class="aurora" aria-hidden="true"></div>
+<div class="grain" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="flame" aria-hidden="true"></span>
+    <div class="brandtext">
+      <h1>PROMETHEUS</h1>
+      <p>Throttle &amp; tab-life diagnostics</p>
+    </div>
+  </div>
+  <div class="topstats">
+    <div class="chip" id="chipBridge"><i></i><span>bridge</span></div>
+    <div class="chip" id="chipDriver"><i></i><span>driver</span></div>
+    <div class="chip" id="chipTabs"><i></i><span>0 tabs</span></div>
+    <div class="chip" id="chipUptime"><i></i><span>—</span></div>
+  </div>
+  <div class="topactions">
+    <button id="btnSound" class="ghost" title="Mute or unmute stall alerts"><span id="soundIcon">🔊</span><span id="soundLabel">Sound on</span></button>
+    <button id="btnHardenAll" class="solid">Harden all tabs</button>
+    <button id="btnExport" class="ghost">Export JSON</button>
+    <button id="btnCopy" class="ghost">Copy report</button>
+  </div>
+</header>
+
+<div class="shell">
+  <aside class="rail">
+    <div class="railhead">
+      <h2>Live controls</h2>
+      <p>Every change applies immediately to the running probes.</p>
+    </div>
+
+    <div class="ctl">
+      <label for="cProbe">Page timer probe <b id="vProbe">500 ms</b></label>
+      <input type="range" id="cProbe" min="100" max="2000" step="50" value="500">
+      <small>How often the tab schedules its own <code>setInterval</code>. Drift here is the throttling signal.</small>
+    </div>
+
+    <div class="ctl">
+      <label for="cTick">Capture tick <b id="vTick">400 ms</b></label>
+      <input type="range" id="cTick" min="150" max="1500" step="50" value="400">
+      <small>Rate of the service-worker tick and the in-page worker clock.</small>
+    </div>
+
+    <div class="ctl">
+      <label for="cHarden">Re-harden every <b id="vHarden">15 s</b></label>
+      <input type="range" id="cHarden" min="5" max="60" step="1" value="15">
+      <small>Re-asserts focus emulation, active lifecycle and discard protection.</small>
+    </div>
+
+    <div class="ctl">
+      <label for="cSmooth">Chart smoothing <b id="vSmooth">0.35</b></label>
+      <input type="range" id="cSmooth" min="0" max="0.9" step="0.05" value="0.35">
+      <small>Damping applied to the sparkline animation only.</small>
+    </div>
+
+    <div class="ctl">
+      <label for="cWindow">Sample window <b id="vWindow">120</b></label>
+      <input type="range" id="cWindow" min="30" max="180" step="10" value="120">
+      <small>How many recent samples each chart keeps on screen.</small>
+    </div>
+
+    <div class="ctl">
+      <label for="cFocusTab">Inspect</label>
+      <select id="cFocusTab"><option value="all">All AI tabs</option></select>
+      <small>Filter the cards below without stopping the other probes.</small>
+    </div>
+
+    <div class="switches">
+      <label class="sw"><input type="checkbox" id="cWorker" checked><span class="track"></span><span class="swtext"><b>Worker clock</b><small>Unthrottled dedicated-worker ticker inside the tab</small></span></label>
+      <label class="sw"><input type="checkbox" id="cAudio"><span class="track"></span><span class="swtext"><b>Audio keep-awake</b><small>19 kHz tone: Chrome exempts audible tabs. Adds a speaker icon.</small></span></label>
+      <label class="sw"><input type="checkbox" id="cFocus" checked><span class="track"></span><span class="swtext"><b>Focus emulation</b><small>Page believes it is focused even when hidden</small></span></label>
+      <label class="sw"><input type="checkbox" id="cActive" checked><span class="track"></span><span class="swtext"><b>Keep lifecycle active</b><small>Reverses Chrome freezing the document</small></span></label>
+      <label class="sw"><input type="checkbox" id="cDiscard" checked><span class="track"></span><span class="swtext"><b>Block tab discard</b><small>Memory Saver may not unload this tab</small></span></label>
+      <label class="sw"><input type="checkbox" id="cRunning" checked><span class="track"></span><span class="swtext"><b>Probes running</b><small>Pause measurement without detaching</small></span></label>
+    </div>
+
+    <div class="railbtns">
+      <button id="btnReset" class="ghost wide">Reset statistics</button>
+      <button id="btnClearLog" class="ghost wide">Clear event log</button>
+    </div>
+
+    <div class="legend">
+      <h3>Series</h3>
+      <div><i style="--c:var(--ember)"></i>Page timer interval</div>
+      <div><i style="--c:var(--cyan)"></i>Extension tick round-trip</div>
+      <div><i style="--c:var(--acid)"></i>Worker clock interval</div>
+      <div><i style="--c:var(--amber)"></i>Expected interval</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <section class="verdict" id="verdict">
+      <div class="vhead"><span class="vdot"></span><h2 id="verdictTitle">Waiting for the first AI tab</h2></div>
+      <p id="verdictBody">Open a provider below. The probe attaches automatically and starts measuring what Chrome does to the tab.</p>
+      <div class="vbars" id="verdictBars"></div>
+    </section>
+
+    <section id="cards" class="cards"></section>
+
+    <section class="empty" id="empty">
+      <div class="emptyart" aria-hidden="true"><span></span><span></span><span></span></div>
+      <h2>No AI tab is open</h2>
+      <p>Diagnostics needs a live provider tab to measure. Open one — it starts in the background, exactly like the real capture path.</p>
+      <div class="emptybtns">
+        <button class="solid" data-open="https://chat.qwen.ai/">Open Qwen</button>
+        <button class="solid alt" data-open="https://chat.deepseek.com/">Open DeepSeek</button>
+      </div>
+    </section>
+
+    <section class="logwrap">
+      <div class="loghead">
+        <h2>Tab life events</h2>
+        <div class="logfilters" id="logFilters">
+          <button class="lf active" data-f="all">All</button>
+          <button class="lf" data-f="lifecycle">Lifecycle</button>
+          <button class="lf" data-f="visibility">Visibility</button>
+          <button class="lf" data-f="cdp">CDP</button>
+          <button class="lf" data-f="capture">Capture</button>
+        </div>
+      </div>
+      <div class="log" id="log"></div>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="diagnostics.js"></script>
+</body>
+</html>

@@ -13,6 +13,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { loadPlugins } = require('./plugin-loader');
 const { CapabilityRegistry } = require('./plugin-registry');
+const { WebSocketServer } = require('ws');
 
 const PORT = process.env.QWEN_BRIDGE_PORT ? Number(process.env.QWEN_BRIDGE_PORT) : 4321;
 const registry = new CapabilityRegistry();
@@ -603,6 +604,39 @@ async function initializePlugins() {
         console.log('  token       : ' + (TOKEN || '(none)'));
         console.log('');
         console.log('Paste that token into Forge, then set a Project Path per workspace.');
+
+        // ---------- AGENT WEBSOCKET HUB (Chrome driver) ----------
+        const createChromeDriver = require('./chrome-driver');
+        const extSockets = new Set();
+        const forgeSockets = new Set();
+        const driver = createChromeDriver({
+          providers: require('../electron/providers'),
+          hasExt: () => extSockets.size > 0,
+          pushToForge: (p) => { for (const f of forgeSockets) { try { f.send(JSON.stringify(p)); } catch (e) { } } },
+          sendToExt: (m) => { for (const e of extSockets) { try { e.send(JSON.stringify(m)); } catch (e) { } } }
+        });
+        const wss = new WebSocketServer({ noServer: true });
+        app.server.on('upgrade', (req, socket, head) => {
+          let u; try { u = new URL(req.url, 'http://127.0.0.1'); } catch (e) { socket.destroy(); return; }
+          if (u.pathname !== '/agent-ws') { socket.destroy(); return; }
+          const isExt = (req.headers.origin || '').startsWith('chrome-extension://');
+          const token = u.searchParams.get('token') || '';
+          if (!isExt && token !== TOKEN) { socket.destroy(); return; }
+          wss.handleUpgrade(req, socket, head, (ws) => {
+            const pool = isExt ? extSockets : forgeSockets;
+            pool.add(ws);
+            ws.on('close', () => pool.delete(ws));
+            ws.on('message', (data) => {
+              let msg; try { msg = JSON.parse(data); } catch (e) { return; }
+              try {
+                if (isExt) driver.handleExt(msg);
+                else { const replies = driver.handleForge(msg) || []; for (const r of replies) ws.send(JSON.stringify(r)); }
+              } catch (e) { console.warn('[chrome-driver]', e.message); }
+            });
+            ws.send(JSON.stringify({ action: 'WS_HELLO', role: isExt ? 'ext' : 'forge' }));
+          });
+        });
+        console.log('[Prometheus Bridge] agent WebSocket hub on /agent-ws');
 
     } catch (err) {
         // Catch-all for both plugin failures and port/binding conflicts

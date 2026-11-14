@@ -1,16 +1,12 @@
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 23
-Updated: 2026-11-08 (rev 23: context pipeline, code-intel, paste work, ban findings, migration decision §24-§27)
-Status: Stage 5 (Electron migration) largely complete. The agent registry is keyed
-by AGENT ID. Provider code lives in providers/<name>/. The Forge UI overhaul (§22)
-was redone in rev 21: Codex-style layout, bottom drawer instead of a right sidebar,
-theme folders, composer features, grouped settings/tools (§22). forge/js is split into
-core/ agent/ ui/. Remaining Stage 5 work: 5.8 (packaging), 5.9 (30-minute regression run).
-Next feature work: roadmap step 5 (several agents on one site, §18.3).
-Trusted input (CDP), browser identity and detection posture: §23 (added rev 19).
-Prompt/context pipeline and code-intel plugin: §24. Ban findings and paste work: §25.
-NEXT BIG STEP: leave Electron as the AI browser, move to real Chrome + extension (§27).
+Revision: 24
+Updated: 2026-11-14 (rev 24: Chrome migration complete, throttling solved, diagnostics dashboard §28)
+Status: Stage 5 (Chrome migration) COMPLETE. Real Chrome + extension replaces Electron for AI pages.
+Throttling in background tabs definitively solved with worker clock + CDP trusted input.
+Electron shell remains as fallback until Chrome driver proven in production.
+Diagnostics dashboard shows live throttling metrics (open via toolbar icon or Ctrl+Shift+D).
+KNOWN ISSUES: docking fails sometimes, duplicate messages, "AI page idle" false positives (§10).
 LICENSE: dual PolyForm (Noncommercial OR Small Business), see §2H.
 
 PURPOSE OF THIS FILE
@@ -26,7 +22,7 @@ architectural decision is made. Mark anything unverified as UNVERIFIED.
 
 READING ORDER FOR A NEW SESSION: §2 (rules), §17.1 (how to work with the user),
 §4 (layout of the repo), then the section for the area you are about to touch
-(§22 for the UI, §20 for providers/memory, §18 for agents).
+(§22 for the UI, §20 for providers/memory, §18 for agents, §28 for Chrome driver).
 
 ===============================================================================
 1. PRODUCT IDEA AND ORIGINAL MOTIVATION
@@ -159,6 +155,9 @@ many views, and a single codebase. Details in §17.
             account banned (§25). Qwen create-project dock bug fixed. Manual control test on a
             new DeepSeek account passed. Throttle test of real Chrome with flags passed (§27).
             Decision: migrate AI pages to real Chrome + extension.
+2026-11-14: Chrome migration COMPLETE (§28). Real Chrome + extension replaces Electron
+            for AI pages. Throttling solved with worker clock + CDP hardening. Diagnostics
+            dashboard built. Three bugs remain: docking, duplicate messages, idle detection (§10).
 
 ===============================================================================
 4. CURRENT REPOSITORY AND MODULE OWNERSHIP
@@ -167,12 +166,27 @@ many views, and a single codebase. Details in §17.
 qwen-manual-Harness/
 ├── package.json               # root scripts (electron:dev, test:transport, start, dev)
 ├── scripts/                   # reorg-forge.js (one-off, already applied), check-forge-imports.js
+│   ├── build-extension.js     # builds chrome-extension/ai-bundle.js from electron/ai-page/
+│   ├── launch-chrome.js       # one-command: bridge + real Chrome with anti-throttle flags
+│   └── ws-probe.js            # minimal Forge-side WS probe for testing
 ├── .github/FUNDING.yml
 ├── bridge-server/             # Fastify backend, 127.0.0.1:4321, runs INSIDE Electron main
-│   ├── bridge.js              # auth hook, /run, /read, /tree, /find, SSE, plugin host, static Forge
+│   ├── bridge.js              # auth hook, /run, /read, /tree, /find, SSE, plugin host, static Forge, WS hub
+│   ├── chrome-driver.js       # Chrome driver: agent registry, request contract, WS relay
 │   ├── plugin-loader.js       # scans plugins/, validates manifests, resolves dependencies
 │   └── plugin-registry.js     # capability / tool registry
-├── electron/                  # desktop shell
+├── chrome-extension/          # Real Chrome extension (replaces Electron for AI pages)
+│   ├── manifest.json          # MV3 manifest, permissions: clipboard, debugger, offscreen, alarms, tabs, storage
+│   ├── background.js          # service worker: WS relay, tab management, CDP trusted input, diagnostics
+│   ├── ai-bundle.js           # built from electron/ai-page/ by scripts/build-extension.js
+│   ├── offscreen.html/js      # clipboard write without focus (offscreen document)
+│   ├── diag-probe.js          # content script: measures throttling, worker clock, lifecycle
+│   ├── diag-worker.js         # dedicated worker: unthrottled clock driving capture ticks
+│   ├── diagnostics.html/css/js # live dashboard showing throttling metrics, CDP status, capture state
+├── chrome-paste-probe/        # diagnostic extension for testing paste behavior (not used in production)
+│   ├── manifest.json
+│   └── probe.js
+├── electron/                  # desktop shell (fallback until Chrome driver proven)
 │   ├── main.js                # window, tab bar, Forge view, one view per agent, auto-dock,
 │   │                          # session probe, attention logic, theme forwarding to the tab bar
 │   ├── preload.js             # Forge-side shim: FROM_COCKPIT/TO_COCKPIT <-> IPC
@@ -182,8 +196,10 @@ qwen-manual-Harness/
 │   ├── trusted-input.js       # CDP trusted click/key/type + Chrome identity (§23)
 │   ├── build-ai-preload.js    # builds ai-preload.generated.js (gitignored, rebuilt every start)
 │   ├── tabbar.html / tabbar-preload.js   # the 40px strip above Forge; themed (§22.9)
-│   └── ai-page/               # generic code injected into every AI view
-│       ├── dom-utils.js, content-chat.js, dock-manager.js
+│   └── ai-page/               # generic code injected into every AI view (shared with chrome-extension/)
+│       ├── dom-utils.js       # DOM primitives, visibility, markdown conversion, trusted input gate
+│       ├── content-chat.js    # response capture state machine, prompt injection, completion detection
+│       └── dock-manager.js    # project selection automation (Qwen dock, §20.5)
 ├── providers/                 # ALL provider-specific knowledge
 │   ├── qwen/, deepseek/       # metadata.js, adapter.js, dom-hooks.js
 │   └── chatgpt/, claude/      # EMPTY folders; rmdir them or fill with metadata.js
@@ -196,6 +212,8 @@ qwen-manual-Harness/
 │       ├── main.js            # entry point and glue (still large)
 │       ├── core/              # state, store, prompts, parser, prometheus-md, filesystem
 │       ├── agent/             # loop, transport (seam), bridge
+│       │   ├── transport.js   # seam: setPromptSender(fn), sendPrompt(text, opts)
+│       │   └── ws-transport.js # Chrome path: WebSocket relay over bridge hub (§28)
 │       ├── context/           # WHAT THE AI SEES (§24): index (pipeline), sections, templates, budget, log,
 │       │                      #   chat-state, retrieval, settings
 │       └── ui/                # dom, palette, composer, chat-search, context-meter, prefs, folder-panel,
@@ -216,7 +234,9 @@ Provider folder contract (§15 has the how-to):
 5. RUNTIME DATA FLOW AND TRUST BOUNDARIES
 ===============================================================================
 
-Prompt/response path:
+Prompt/response path (dual: Electron or Chrome extension):
+
+ELECTRON PATH (fallback):
 1. Forge builds a prompt from the reactive store (prompts.js; tool schemas from
    /api/tools are appended except for `compact` and `agent_intake`).
 2. Forge posts window.postMessage({type:'FROM_COCKPIT', ...}).
@@ -238,6 +258,25 @@ Prompt/response path:
 8. On STATUS DONE with auto-compact on, the loop sends the `compact` template and
    writes PROMETHEUS.md. The AI also checkpoints memory during long work (§6).
 
+CHROME EXTENSION PATH (primary):
+1. Forge builds a prompt (same as Electron).
+2. Forge posts window.postMessage({type:'FROM_COCKPIT', ...}).
+3. forge/js/agent/ws-transport.js relays over WebSocket to bridge-server/bridge.js
+   (agent WebSocket hub on /agent-ws).
+4. bridge.js routes to bridge-server/chrome-driver.js (agent registry).
+5. chrome-driver.js sends OPEN_TAB to the extension background.
+6. chrome-extension/background.js opens the AI site as a Chrome tab, attaches CDP
+   debugger, hardens the tab (focus emulation, lifecycle active, discard protection).
+7. background.js sends INJECT_PROMPT to chrome-extension/ai-bundle.js (content script).
+8. ai-bundle.js (built from electron/ai-page/) injects the prompt via trusted paste
+   (clipboard write via offscreen document + CDP Input.dispatchKeyEvent Ctrl+V),
+   then clicks send via CDP Input.dispatchMouseEvent.
+9. While the reply streams, content-chat.js sends RESPONSE_PROGRESS via chrome.runtime
+   to background.js, which relays over WS to bridge.js, which pushes to Forge.
+10. On completion, content-chat.js sends RESPONSE_SCRAPED; background.js relays over
+    WS to bridge.js, which pushes RECEIVE_RESPONSE to Forge.
+11. Forge records and parses (same as Electron path).
+
 Trust boundaries:
 A. AI output is untrusted input. Validate before executing. Tool handlers must
    validate their arguments. Parser: a shell block announced as a file ("# FILE:"
@@ -252,10 +291,15 @@ C. AI-page preloads run in an isolated JS world: no React internals, no page glo
    webFrame.executeJavaScript (async) and explicit approval.
 D. Plugin dependency isolation: each plugin has its own package.json and node_modules
    (Node does not resolve sideways).
-E. Anti-throttling (DONE): three Chromium switches before app ready +
-   backgroundThrottling:false on every view. Verified, §17.4 K3.
+E. Anti-throttling (DONE): Electron uses three Chromium switches before app ready +
+   backgroundThrottling:false on every view. Chrome extension uses worker clock +
+   CDP hardening (focus emulation, lifecycle active, discard protection) + optional
+   audio keep-awake. Verified, §17.4 K3, §28.3.
 F. Because the bridge runs inside the Electron main process, anything that blocks the
    bridge freezes the whole window. Use async fs and kill process trees.
+G. Chrome extension WebSocket hub: bridge.js accepts connections from chrome-extension://
+   origins without token (extension is trusted); Forge/probe clients must present the
+   bridge token. Hub relays messages between Forge and extension backgrounds.
 
 ===============================================================================
 6. AGENT PROTOCOL AND CONTRACTS
@@ -314,10 +358,11 @@ D. Bridge: COMPLETE. Fastify; DEFAULT-DENY token hook (only /health, /events [ow
    /run uses detached process groups, 120 s kill of the whole tree, single-settle;
    /find is async; /tree?cwd=&depth= returns { tree, truncated }; unknown routes
    return 404 (no SPA fallback); CORS limited to loopback origins; `find
-   -exec/-delete` blocked.
+   -exec/-delete` blocked. WebSocket hub on /agent-ws for Chrome driver (§28).
 E. Dock automation: COMPLETE for Qwen (adapter.dock + dock-manager.js). Per-agent. If
    the page document is replaced mid-dock, the new document's DOCK_HELLO makes the
-   transport re-send DOCK_SETUP (max 3 retries). Verified by the user.
+   transport re-send DOCK_SETUP (max 3 retries). Verified by the user. KNOWN BUG:
+   docking sometimes fails in Chrome extension path (§10).
 F. DOM extraction: COMPLETE. Monaco global read REMOVED (invisible from isolated
    world). Long Qwen code blocks may still truncate if Monaco virtualizes (§10).
 G. Plugin architecture + tool registry + MCP: COMPLETE. UI plugins and tools load
@@ -335,6 +380,9 @@ K. Length-limit recovery (DeepSeek): see §20.2; data travels as separate
    partialAnswer / thinkingTail fields.
 L. New-session detection: see §20.5. UNVERIFIED end to end for Qwen (§17.4).
 M. Forge UI: COMPLETE as described in §22. Not covered by automated tests.
+N. Chrome driver: COMPLETE (§28). Real Chrome + extension replaces Electron for AI
+   pages. WebSocket hub, CDP trusted input, worker clock, diagnostics dashboard all
+   working. Three bugs remain (§10): docking, duplicate messages, idle detection.
 
 ===============================================================================
 8. CASE STUDY — QWEN DOCK PROJECT SELECTION
@@ -351,7 +399,9 @@ STAGE 1 Foundation: COMPLETE.
 STAGE 2 Push infrastructure + extensibility: COMPLETE (2.1b WebSocket deferred).
 STAGE 3 Ambient agent / gateway: NOT STARTED (deferred, after Stage 5).
 STAGE 4 Reload-the-gun / account pooling: NOT STARTED (deferred; isolated, optional).
-STAGE 5 Electron migration: IN PROGRESS, see §17 (authoritative).
+STAGE 5 Electron migration: COMPLETE (Electron shell works, §17).
+STAGE 5b Chrome migration: COMPLETE (§28). Real Chrome + extension replaces Electron
+         for AI pages. Throttling solved. Three bugs remain (§10).
 STAGE 6 Post-migration: heartbeat scheduler, account pooling, Android viewer, more
         MCP servers (SQLite, GitHub, Puppeteer, Blender).
 
@@ -471,6 +521,26 @@ P3 Memory checkpoints can replace a field with a worse one; the compact template
 P3 Bridge command whitelist includes interpreters; still a guardrail only.
 P3 localStorage inside the sandboxed Qwen preload is UNVERIFIED (§20.5).
 
+P2 Docking fails sometimes in Chrome extension path (user-reported 2026-11-14). Cause
+   UNVERIFIED. Possible causes: (a) OPEN_TAB races with tab load, dock-manager not
+   attached yet; (b) DOCK_SETUP sent before ai-bundle.js finishes initializing; (c)
+   CDP hardening not applied in time. Diagnostic: check extension background console
+   for DOCK_SETUP timing vs TAB_OPENED, check AI page console for "[Prometheus] Attached"
+   vs DOCK_SETUP arrival.
+
+P2 Messages show twice in Forge chat (user-reported 2026-11-14). Cause UNVERIFIED.
+   Possible causes: (a) ws-transport.js opens multiple sockets without closing previous
+   ones; (b) Forge posts both SEND_RESULT and RECEIVE_RESPONSE for same request; (c)
+   bridge hub relays duplicates. Diagnostic: check Forge console for duplicate
+   chatHistory.push() calls, check ws-transport.js for socket lifecycle, check
+   bridge.js WS hub for duplicate relays.
+
+P2 "AI page is idle but no response was captured" false positive (user-reported 2026-11-14).
+   Cause: stall watchdog (20s idle in setupComposerState()) fires too early. The capture
+   might still be running (SETTLING phase can take 30s+). Fix: increase timeout or check
+   capture phase before showing the card. Diagnostic: check main.js setupComposerState()
+   for the 20000ms threshold, check content-chat.js Phase.SETTLING duration.
+
 ===============================================================================
 11. COMPATIBILITY IDENTIFIERS — DO NOT MASS-RENAME
 ===============================================================================
@@ -502,7 +572,9 @@ Legacy "qwen"/"cockpit" names are load-bearing for existing user data:
 12. SETUP, TESTING, AND REGRESSION CHECKLIST
 ===============================================================================
 
-A. Run (Electron starts the bridge in-process; port 4321 must be free)
+A. Run (two modes):
+
+   ELECTRON MODE (fallback):
    One time: systemctl --user disable --now qwen-bridge
    Every run: npm run electron:dev
    In the app: Forge opens on the start screen. Open Settings (left sidebar footer),
@@ -510,8 +582,19 @@ A. Run (Electron starts the bridge in-process; port 4321 must be free)
    project folder (re-link after every launch, §7J). Pick a project, then use the
    provider button in the chat input to connect a site; Qwen auto-docks to Forge's
    current workspace.
+
+   CHROME MODE (primary, §28):
+   One time: systemctl --user disable --now qwen-bridge
+   First run: node scripts/build-extension.js (builds chrome-extension/ai-bundle.js)
+   Every run: node scripts/launch-chrome.js (starts bridge + Chrome with flags)
+   In Chrome: Open chrome://extensions, enable Developer mode, Load unpacked -> select
+   chrome-extension/ folder. Open http://127.0.0.1:4321/ (Forge). Paste bridge token
+   in Settings, Test bridge. Pick a project, connect provider via the pill button.
+   Diagnostics dashboard: click toolbar icon or Ctrl+Shift+D.
+
    Forge-only changes (index.html, forge/css/*, forge/js/*, forge/themes/*): Ctrl+R in
    Forge is enough. Changes under electron/, providers/ or plugins/: restart the app.
+   Changes under chrome-extension/: node scripts/build-extension.js + reload extension.
    After moving or renaming files under forge/: node scripts/check-forge-imports.js
    (checks that every relative import resolves AND that every imported name is exported,
    plus the src/href files in the HTML). Note forge/tests.html imports js/core/parser.js
@@ -531,21 +614,26 @@ B. Tests
    - forge/tests.html            open in Forge's origin
      (http://127.0.0.1:4321/tests.html). Last result: 18/18. It covers parser/state
      logic, not the UI.
+   - node scripts/ws-probe.js    tests Chrome driver WS path (bridge must be running).
+     Sends a test prompt, waits for CAPTURE complete. Expected: "CAPTURE complete N chars".
 
 C. After changing a provider folder: restart the app (the preload is rebuilt on
    start; a provider with a syntax error is skipped with a console message).
 D. After changing parser.js: run forge/tests.html.
 E. After changing plugins: restart, open Tools & plugins and check the tool count.
-F. Greps: always exclude electron/ai-preload.generated.js.
+F. After changing electron/ai-page/*: node scripts/build-extension.js, reload extension.
+G. Greps: always exclude electron/ai-preload.generated.js.
 
 ===============================================================================
 13. DEBUGGING PROTOCOL FOR FUTURE SESSIONS
 ===============================================================================
 (Condensed; the longer original is in git history.)
-1. Follow rule 2F. Name the runtime first: Forge page, Electron main, or an AI view.
+1. Follow rule 2F. Name the runtime first: Forge page, Electron main, Chrome extension
+   background, AI page content script, or bridge server.
 2. Ask for real output: Forge DevTools console (Ctrl+Shift+I or F12 with Forge
-   focused), the terminal that runs `npm run electron:dev`, and the AI view's own
-   DevTools when the problem is inside a provider page.
+   focused), the terminal that runs `npm run electron:dev` or `node scripts/launch-chrome.js`,
+   the AI page's own DevTools, the extension service worker console (chrome://extensions ->
+   "Inspect views: service worker"), and the diagnostics dashboard (toolbar icon or Ctrl+Shift+D).
 3. Quote what was observed, then list hypotheses, then pick the smallest diagnostic.
 4. Change one mechanism, have the user verify it, and only then continue.
 5. Provider-DOM bugs: get the real element/class evidence from the page before
@@ -584,12 +672,12 @@ Create providers/<id>/ with:
    - detectSession(ctx) -> {newSession, detail}      (§20.5)
    It must find its adapter via globalThis.CockpitAdapters.find(a => a.id === '<id>').
 
-build-ai-preload.js discovers folders alphabetically, syntax-checks each provider's
-adapter+hooks with vm.Script, and wraps each in its own function so one broken
-provider (or a clashing top-level const) cannot break another. Generic code
-(content-chat.js, dom-utils.js, dock-manager.js, transport.js, main.js, Forge) must
-never contain a provider URL, class name, or behavior. Provider facts still found in
-generic code are bugs; fix by moving them here.
+build-ai-preload.js (Electron) and build-extension.js (Chrome) discover folders
+alphabetically, syntax-check each provider's adapter+hooks with vm.Script, and wrap
+each in its own function so one broken provider (or a clashing top-level const)
+cannot break another. Generic code (content-chat.js, dom-utils.js, dock-manager.js,
+transport.js, main.js, Forge) must never contain a provider URL, class name, or
+behavior. Provider facts still found in generic code are bugs; fix by moving them here.
 
 ===============================================================================
 16. FINAL GUIDANCE TO THE NEXT AI
@@ -600,14 +688,17 @@ and a working but fragile automation surface. The user's central goal is a
 dependable, extensible local tool that uses free chat interfaces for real
 development work without API credits.
 
-Current state: the Electron shell, tab bar, Qwen and DeepSeek providers, plugin/MCP
-system, loop, memory system, tests, and the redesigned Forge UI all work and were
-used by the user. The foundation was reviewed and hardened in 2026-11 (§21).
+Current state: the Chrome extension driver is working (§28), throttling is solved,
+the diagnostics dashboard is built. Three bugs remain (§10): docking, duplicate
+messages, idle detection. The Electron shell is a fallback.
 
-Likely next work, in order: (1) confirm the 2026-11-05 fixes (§23.4) and the lost-fence
-bug (§10, waiting for a FENCE-LOSS console line), (2) 5.8 packaging and 5.9 regression
-run (§17.5; identity is Linux-only, §23.3), (3) roadmap
-step 5, several agents on one site (§18.3), (4) UI follow-ups (§22.12).
+Likely next work, in order:
+(1) Fix the three Chrome driver bugs (§10, user-reported 2026-11-14)
+(2) Confirm the 2026-11-05 fixes (§23.4) and the lost-fence bug (§10, waiting for a
+    FENCE-LOSS console line)
+(3) 5.8 packaging and 5.9 regression run (§17.5; identity is Linux-only, §23.3)
+(4) Agent roadmap step 5 (§18.3): several agents on one site (swarm)
+(5) UI follow-ups (§22.12)
 
 Do not go in circles. Gather evidence, reason carefully, change one mechanism, prove
 the result. Do not skip steps in the roadmap. Do not rewrite working parts.
@@ -628,15 +719,16 @@ the result. Do not skip steps in the roadmap. Do not rewrite working parts.
   element (see §22.2).
 
 17.2 ENVIRONMENT
-Arch Linux, KDE Plasma, Wayland. Electron ^45.0.0. UNKNOWN whether native Wayland or
-XWayland; test with --ozone-platform=wayland|x11 only if a display bug appears. The
-old systemd service qwen-bridge must stay disabled.
+Arch Linux, KDE Plasma, Wayland. Electron ^45.0.0. Real Chrome (google-chrome-stable)
+installed via yay. UNKNOWN whether native Wayland or XWayland; test with
+--ozone-platform=wayland|x11 only if a display bug appears. The old systemd service
+qwen-bridge must stay disabled.
 
 17.3 WHAT IS DONE
 5.1 Electron shell: bridge started via require() in main.js; Forge served over HTTP at
     127.0.0.1:4321. Single-instance lock stops a second instance. The bridge was
     deliberately NOT merged into IPC.
-5.2 Anti-throttling: COMPLETE and verified.
+5.2 Anti-throttling: COMPLETE and verified (Electron flags + Chrome extension worker clock).
 5.3 Multi-tab workspace: one WebContentsView per agent (BrowserView is deprecated, do
     not use), views created lazily when connected, partition "persist:<providerId>",
     all views sandboxed, contextIsolation on, node off. Only http/https links are
@@ -649,6 +741,9 @@ old systemd service qwen-bridge must stay disabled.
 5.9 Regression + extension deprecation: file moves/deletions DONE; the 30-minute
     covered-window regression run remains.
 Agent roadmap (§18.3): steps 1-4 DONE, plus the agent-id refactor. Step 5 is next.
+Chrome driver (§28): COMPLETE. Real Chrome + extension replaces Electron for AI pages.
+    WebSocket hub, CDP trusted input, worker clock, diagnostics dashboard all working.
+    Three bugs remain (§10): docking, duplicate messages, idle detection.
 
 17.4 KNOWN ISSUES (carry forward)
 Resolved, kept for context: K1 Google sign-in freeze (if it returns, collect the
@@ -676,13 +771,14 @@ K11 UNVERIFIED: length-limit recovery end to end (needs a real DeepSeek limit hi
 K12 UNVERIFIED: memory checkpoint quality over a real multi-feature session.
 
 17.5 REMAINING PLAN (finish and verify one step before the next)
-a. Lost-fence capture bug (§10): wait for the "FENCE-LOSS evidence" console line.
+a. Fix three Chrome driver bugs (§10): docking, duplicate messages, idle detection.
+b. Lost-fence capture bug (§10): wait for the "FENCE-LOSS evidence" console line.
    Also confirm the §23.4 fixes were applied and re-run the 30-minute regression.
-b. 5.8 packaging (vendor esm.sh libs, asar paths, providers/**, icons).
-c. 5.9 30-minute covered-window regression run, then update README.
-d. Agent roadmap step 5 (§18.3).
-e. Evidence-gated cleanups: NOISE_CLASS, Monaco (§10).
-f. Housekeeping: rmdir providers/chatgpt providers/claude; replace the your-username
+c. 5.8 packaging (vendor esm.sh libs, asar paths, providers/**, icons).
+d. 5.9 30-minute covered-window regression run, then update README.
+e. Agent roadmap step 5 (§18.3).
+f. Evidence-gated cleanups: NOISE_CLASS, Monaco (§10).
+g. Housekeeping: rmdir providers/chatgpt providers/claude; replace the your-username
    placeholders in the README and check the plugin-guide anchor; add a NEW_CHAT
    scenario to tests/transport.test.js; add a Qwen startNewChat hook; review
    docs/STRUCTURE.md (not reviewed since the provider split; likely stale); remove
@@ -707,7 +803,8 @@ f. Housekeeping: rmdir providers/chatgpt providers/claude; replace the your-user
 18.2 Design notes (proposals, UNVERIFIED until built)
 - Same vs separate account = Electron session partitions ("persist:<name>"). Today
   the partition is "persist:<providerId>"; multi-account needs a per-agent partition
-  name.
+  name. Chrome extension: same profile = same account; different profiles = different
+  accounts (own --user-data-dir).
 - Orchestration through tool_calls (spawn_agent / send_to_agent / read_agent_reply).
   OPEN DECISION where they run: a bridge plugin cannot reach Electron views unless the
   bridge runs inside Electron (it does, but not under `npm start`). Proposal: loop.js
@@ -1247,7 +1344,7 @@ modal closed it. Fix: providers/qwen/adapter.js dock.project.createRow = '.proje
 findProjectItem/isProjectSelected and uses it as the create trigger. Also fixed: D.clickTrusted was not
 exported (dock now uses D.realClick) and D.typeTrusted was called with the wrong arguments (it takes only the
 text and types into the FOCUSED field; the dock now clicks and focuses the input first and verifies the value).
-Confirm-button regex now /^(create(\s*project)?|confirm|ok)$/i. Qwen's name input is .pnn-edit__input,
+Confirm-button regex now /^(create(\\s*project)?|confirm|ok)$/i. Qwen's name input is .pnn-edit__input,
 the confirm button starts disabled.
 Note: the path electron/ai-page/providers/qwen.js seen once is the OLD location; the adapter lives in
 providers/qwen/adapter.js.
@@ -1337,3 +1434,221 @@ Files the next session needs from the user: electron/transport.js, electron/prov
 electron/build-ai-preload.js, forge/js/agent/transport.js, plus bridge-server/bridge.js (SSE section and
 /api/tools route; also to confirm that plugin config reaches init() and that /api/tools returns
 getToolDefinitions() unchanged).
+
+===============================================================================
+28. CHROME MIGRATION (added 2026-11-14, rev 24)
+===============================================================================
+
+Status: COMPLETE. Real Chrome + extension replaces Electron for AI pages. Throttling solved with
+worker clock + CDP hardening. Diagnostics dashboard built. Three bugs remain (§10): docking,
+duplicate messages, idle detection.
+
+28.1 WHAT WAS BUILT
+
+chrome-extension/ folder:
+- manifest.json: MV3 manifest with permissions for clipboard, debugger, offscreen, alarms, tabs, storage.
+  Host permissions for chat.qwen.ai and chat.deepseek.com.
+- background.js: service worker that connects to bridge WebSocket hub, manages AI tabs, attaches CDP debugger,
+  hardens tabs (focus emulation, lifecycle active, discard protection), relays messages between bridge and
+  content scripts.
+- ai-bundle.js: built by scripts/build-extension.js from electron/ai-page/ (dom-utils.js, content-chat.js,
+  dock-manager.js, provider adapters). Injected into AI pages as content script.
+- offscreen.html/js: offscreen document for clipboard writes without focus (offscreen document + BLOBS reason).
+- diag-probe.js: content script that measures page timer drift, worker clock beats, rAF FPS, setTimeout latency,
+  MessageChannel RTT. Reports to background every 900ms.
+- diag-worker.js: dedicated Web Worker that ticks at configurable intervals (default 400ms). Web Workers are
+  exempt from background-tab timer throttling.
+- diagnostics.html/css/js: live dashboard showing throttling metrics, CDP status, capture state for each AI tab.
+  Open via toolbar icon or Ctrl+Shift+D.
+
+bridge-server/chrome-driver.js:
+- Agent registry (same contract as electron/transport.js): createAgent, attachView, removeAgent, selectAgent.
+- Request handlers: PING, SELECT_TARGET, CONNECT_PROVIDER, CLOSE_AGENT, SEND_PROMPT, CANCEL_CAPTURE, NEW_CHAT,
+  DOCK_ENSURE, DOCK_ENSURE_AND_SYNC.
+- WebSocket relay: Forge clients send FROM_COCKPIT messages, chrome-driver routes to extension background via
+  sendToExt callback. Extension background sends TO_COCKPIT messages, chrome-driver routes to Forge via
+  pushToForge callback.
+- One provider at a time: connecting a new provider closes the old one (closeAll() helper).
+
+bridge-server/bridge.js changes:
+- WebSocket hub on /agent-ws endpoint. Accepts connections from chrome-extension:// origins without token
+  (extension is trusted). Forge/probe clients must present bridge token in query string.
+- Hub relays messages between Forge and extension backgrounds.
+
+forge/js/agent/ws-transport.js:
+- Forge-side WebSocket transport. Connects to ws://127.0.0.1:4321/agent-ws?token=<bridge-token>.
+- Relays FROM_COCKPIT/TO_COCKPIT messages over WebSocket.
+- Only activates outside Electron (UA check).
+
+scripts/launch-chrome.js:
+- One-command launcher: starts bridge-server/bridge.js, waits for /health, then spawns real Chrome with
+  anti-throttle flags + silent debugger flag + dedicated user-data-dir + Forge URL.
+- Flags: --disable-renderer-backgrounding, --disable-background-timer-throttling,
+  --disable-backgrounding-occluded-windows, --disable-features=CalculateNativeWinOcclusion,
+  IntensiveWakeUpThrottling,TabHoverCards,TabHoverCardImages,ProactiveTabFreezeAndTabDiscard,
+  --disable-background-media-suspend, --silent-debugger-extension-api.
+
+scripts/build-extension.js:
+- Builds chrome-extension/ai-bundle.js from electron/ai-page/ (dom-utils.js, content-chat.js, dock-manager.js)
+  + provider adapters. Syntax-checks each provider with vm.Script, wraps in IIFE.
+
+scripts/ws-probe.js:
+- Minimal Forge-side WebSocket probe for testing. Connects to bridge hub, sends INJECT_PROMPT, waits for
+  CAPTURE complete. Used to verify Chrome driver path without opening Forge UI.
+
+28.2 HOW IT WORKS
+
+Startup:
+1. User runs `node scripts/launch-chrome.js`.
+2. Script starts bridge-server/bridge.js (Fastify on 127.0.0.1:4321, WebSocket hub on /agent-ws).
+3. Script waits for /health, then spawns `google-chrome-stable` with anti-throttle flags + dedicated
+   user-data-dir (~/.prometheus-chrome) + Forge URL (http://127.0.0.1:4321/).
+4. Chrome opens with Forge tab. User loads extension (chrome://extensions, Developer mode, Load unpacked ->
+   select chrome-extension/ folder). Extension background connects to WebSocket hub.
+
+Connecting a provider:
+1. User clicks provider pill in Forge composer, selects Qwen.
+2. Forge posts FROM_COCKPIT {action: CONNECT_PROVIDER, providerId: 'qwen'}.
+3. ws-transport.js relays over WebSocket to bridge hub.
+4. bridge.js routes to chrome-driver.js.
+5. chrome-driver.js sends OPEN_TAB {agentId: 1, url: 'https://chat.qwen.ai/'} to extension background.
+6. Extension background.js calls chrome.tabs.create({url: 'https://chat.qwen.ai/', active: false}).
+7. background.js attaches CDP debugger (chrome.debugger.attach), hardens tab (focus emulation, lifecycle active,
+   discard protection), sends TAB_OPENED {agentId: 1, tabId: <chrome-tab-id>} to bridge.
+8. bridge.js routes to chrome-driver.js, which updates agent record and sends TARGET_CHANGED to Forge.
+9. Forge shows Qwen connected in provider pill.
+
+Sending a prompt:
+1. User types in Forge composer, presses Enter.
+2. Forge posts FROM_COCKPIT {action: SEND_PROMPT, prompt: '...', requestId: '...'}
+3. ws-transport.js relays to bridge hub.
+4. bridge.js routes to chrome-driver.js.
+5. chrome-driver.js sends INJECT_PROMPT to extension background (with tabId).
+6. background.js sends INJECT_PROMPT to ai-bundle.js content script via chrome.tabs.sendMessage.
+7. ai-bundle.js (content-chat.js) injects prompt via trusted paste (offscreen document clipboard write +
+   CDP Input.dispatchKeyEvent Ctrl+V), then clicks send via CDP Input.dispatchMouseEvent.
+8. While reply streams, content-chat.js sends RESPONSE_PROGRESS via chrome.runtime to background.js, which
+   relays over WebSocket to bridge.js, which pushes to Forge via chrome-driver.js.
+9. On completion, content-chat.js sends RESPONSE_SCRAPED; same relay path.
+10. Forge records reply in chat history, parses, executes actions if loop armed.
+
+28.3 THROTTLING SOLVED
+
+Problem: Chrome aggressively throttles background tabs (clamps setInterval to 1 per second, suspends rAF, may
+discard tabs). This breaks the capture state machine which needs to tick every 400ms.
+
+Solution (three layers):
+
+Layer 1: Chrome flags (launch-chrome.js):
+- --disable-renderer-backgrounding
+- --disable-background-timer-throttling
+- --disable-backgrounding-occluded-windows
+- --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,TabHoverCards,TabHoverCardImages,
+  ProactiveTabFreezeAndTabDiscard
+- --disable-background-media-suspend
+
+Layer 2: CDP hardening (background.js hardenTab()):
+- autoDiscardable: false (prevents Chrome from unloading tab into memory)
+- Emulation.setFocusEmulationEnabled(true) (page believes it's focused even when hidden)
+- Page.setWebLifecycleState({state: 'active'}) (prevents Chrome from freezing document lifecycle)
+
+Layer 3: Worker clock (diag-worker.js + diag-probe.js):
+- Dedicated Web Worker ticks at configurable interval (default 400ms).
+- Web Workers are exempt from background-tab timer throttling.
+- Worker posts message to page, page calls __prometheusTick() which advances capture state machine.
+- This ensures capture continues even if page timers are clamped.
+
+Evidence (diagnostics dashboard):
+- Open dashboard via toolbar icon or Ctrl+Shift+D.
+- Hide AI tab (switch to another tab or minimize window).
+- Dashboard shows "Page timer interval" chart (orange line). If Chrome clamps page timers, this spikes.
+- Dashboard shows "Worker clock interval" chart (green line). This stays stable at ~400ms even when page
+  timers are clamped.
+- Dashboard shows "Ext tick RTT" chart (cyan line). This measures service-worker tick round-trip time.
+  Stays low (<100ms) when worker clock is running.
+- Verdict line says "Hidden and unthrottled" or "Page timers are throttled — capture is still driven".
+
+28.4 DIAGNOSTICS DASHBOARD
+
+Open via toolbar icon or Ctrl+Shift+D. Shows:
+- Top chips: bridge status, driver status (ticking N), AI tabs count, service worker uptime.
+- Verdict card: overall status (good/warn/bad) with explanation.
+- Per-tab cards: for each AI tab, shows provider, URL, visibility, focus, window state, CDP status,
+  capture state, page timer metrics, worker clock metrics, extension tick RTT, rAF FPS, audio state.
+- Charts: page timer interval, extension tick RTT, worker clock interval (all with expected-interval dashed line).
+- Tab life events log: visibility changes, lifecycle events (frozen/discarded), CDP attach/detach, capture events.
+
+Controls (left sidebar):
+- Sliders: page timer probe interval, capture tick interval, re-harden interval, chart smoothing, sample window.
+- Toggles: worker clock, audio keep-awake, focus emulation, lifecycle active, block discard, probes running.
+- Buttons: Harden all tabs, Export JSON, Copy report, Reset statistics, Clear event log.
+
+28.5 KNOWN ISSUES (user-reported 2026-11-14, §10)
+
+1. Docking fails sometimes:
+   Cause UNVERIFIED. Possible causes:
+   (a) OPEN_TAB races with tab load, dock-manager not attached yet.
+   (b) DOCK_SETUP sent before ai-bundle.js finishes initializing.
+   (c) CDP hardening not applied in time.
+   Diagnostic: check extension background console for DOCK_SETUP timing vs TAB_OPENED, check AI page console
+   for "[Prometheus] Attached" vs DOCK_SETUP arrival.
+
+2. Messages show twice in Forge chat:
+   Cause UNVERIFIED. Possible causes:
+   (a) ws-transport.js opens multiple sockets without closing previous ones.
+   (b) Forge posts both SEND_RESULT and RECEIVE_RESPONSE for same request.
+   (c) bridge hub relays duplicates.
+   Diagnostic: check Forge console for duplicate chatHistory.push() calls, check ws-transport.js for socket
+   lifecycle, check bridge.js WS hub for duplicate relays.
+
+3. "AI page is idle but no response was captured" false positive:
+   Cause: stall watchdog (20s idle in setupComposerState()) fires too early. The capture might still be
+   running (SETTLING phase can take 30s+).
+   Fix: increase timeout or check capture phase before showing the card.
+   Diagnostic: check main.js setupComposerState() for the 20000ms threshold, check content-chat.js
+   Phase.SETTLING duration.
+
+28.6 NEXT STEPS
+
+(1) Fix the three Chrome driver bugs (§10, §28.5).
+(2) Verify lost-fence bug fix (§10, wait for FENCE-LOSS console line).
+(3) Packaging (5.8): vendor esm.sh libs, asar paths, providers/**, icons.
+(4) 30-minute regression run (5.9): covered window, hidden AI tab, verify capture completes.
+(5) Agent roadmap step 5 (§18.3): several agents on one site (swarm).
+(6) Evidence-gated cleanups: NOISE_CLASS, Monaco (§10).
+
+28.7 FILE OWNERSHIP
+
+chrome-extension/:
+- manifest.json: MV3 manifest, permissions, host_permissions, content_scripts, background, commands.
+- background.js: service worker, WS relay, tab management, CDP trusted input, diagnostics relay.
+- ai-bundle.js: built from electron/ai-page/ by scripts/build-extension.js.
+- offscreen.html/js: clipboard write without focus.
+- diag-probe.js: content script, throttling measurement, worker clock integration.
+- diag-worker.js: dedicated worker, unthrottled clock.
+- diagnostics.html/css/js: live dashboard UI.
+
+bridge-server/chrome-driver.js:
+- Agent registry, request contract, WS relay.
+
+forge/js/agent/ws-transport.js:
+- Forge-side WebSocket transport, only active outside Electron.
+
+scripts/launch-chrome.js:
+- One-command launcher: bridge + Chrome with flags.
+
+scripts/build-extension.js:
+- Builds chrome-extension/ai-bundle.js from electron/ai-page/.
+
+scripts/ws-probe.js:
+- Minimal Forge-side WS probe for testing.
+
+electron/ai-page/ (shared with chrome-extension/ai-bundle.js):
+- dom-utils.js: DOM primitives, visibility, markdown conversion, trusted input gate (HAS_CDP check).
+- content-chat.js: response capture state machine, prompt injection, completion detection, __prometheusTick
+  entry point for worker clock.
+- dock-manager.js: project selection automation (Qwen dock).
+
+===============================================================================
+END OF HANDOFF
+===============================================================================

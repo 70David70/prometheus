@@ -918,9 +918,23 @@
 
   // ---------- messaging ----------
 
+  // Single tick entry point. Three unthrottled drivers call it: the service
+  // worker's message, the in-page dedicated worker clock, and the page's own
+  // interval (which Chrome may clamp). Whichever fires first advances capture.
+  globalThis.__prometheusTick = () => {
+    if (!pending) return false;
+    try { tick(); } catch (e) { warn('tick error:', e); }
+    return !!pending;
+  };
+
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg) return;
 
+    if (msg.action === 'PROMETHEUS_TICK') {
+      globalThis.__prometheusTick();
+      sendResponse({ ok: true, pending: !!pending });
+      return;
+    }
 
     if (msg.action === 'INJECT_PROMPT') {
       injectPrompt(msg, sendResponse);

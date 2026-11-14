@@ -30,6 +30,7 @@ import {
     executeLoopActions, showApprovalGate
 } from './agent/loop.js';
 import { setPromptSender, sendPrompt } from './agent/transport.js';
+import { initWsTransport } from './agent/ws-transport.js';
 import { listThemes, applyTheme, currentThemeId } from '../themes/index.js';
 import { setupPalette } from './ui/palette.js';
 import { initContext, commitPrompt, resetChat, noteReply, forceFullNext } from './context/index.js';
@@ -1052,11 +1053,7 @@ function renderProviderPicker() {
         const item = document.createElement('button');
         item.className = 'context-menu-item' + (isSelected ? ' active' : '');
 
-        let suffix = '';
-        if (isSelected) suffix = ' ✓';
-        else if (connectedAgent) suffix = ' (connected)';
-
-        item.textContent = `${p.label || p.id}${p.note ? ' — ' + p.note : ''}${suffix}`;
+        item.textContent = `${p.label || p.id}${p.note ? ' — ' + p.note : ''}`;
 
         item.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -2518,7 +2515,7 @@ function setupComposerState() {
         if (box) box.classList.toggle('generating', generating);
         updateGenTimer(generating);
         if (!generating) stallShown = false;
-        else if (lastSessionState === 'ready' && Date.now() - lastSessionChange > 20000 && !stallShown) {
+        else if (lastSessionState === 'ready' && pendingSince && Date.now() - pendingSince > 20000 && !stallShown) {
             stallShown = true;
             toast('The AI page is idle but no reply was captured. Paste it by hand, or press Stop.');
             showPasteReplyCard('');
@@ -3442,15 +3439,17 @@ window.addEventListener('message', (event) => {
             // §22 Phase 3: Record user message.
             // `text` is what the user sees.
             // `fullPrompt` is the complete generated prompt, hidden behind an expander.
-            chatHistory.push({
-                role: 'user',
-                text: getUserDisplayText(),
-                fullPrompt: lastSentPrompt,
-                timestamp: Date.now(),
-                requestId: d.requestId
-            });
-            saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
-            renderChatHistory();
+            if (!d.requestId || !chatHistory.some(m => m.role === 'user' && m.requestId === d.requestId)) {
+                chatHistory.push({
+                    role: 'user',
+                    text: getUserDisplayText(),
+                    fullPrompt: lastSentPrompt,
+                    timestamp: Date.now(),
+                    requestId: d.requestId
+                });
+                saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
+                renderChatHistory();
+            }
 
             // The typed text has been recorded; clear the one-shot marker.
             lastUserDisplayText = '';
@@ -3491,6 +3490,7 @@ window.addEventListener('message', (event) => {
             return;
         }
         pendingRequestId = null;
+        pendingSince = 0;
         clearStreamingBubble(); // §22 Phase 3: final response replaces streaming bubble
         if (d.captureReason === 'Cancelled by user.') {
             lastCaptureStatus = 'unknown';
@@ -3501,15 +3501,18 @@ window.addEventListener('message', (event) => {
         // §22 Step 2: Record assistant message in chat history
         noteReply(typeof d.text === 'string' ? d.text : '');
         if (typeof d.text === 'string' && d.text.trim()) {
-            chatHistory.push({
-                role: 'assistant',
-                text: d.text,
-                timestamp: Date.now(),
-                requestId: d.requestId,
-                status: d.captureStatus
-            });
-            saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
-            renderChatHistory();
+            // Deduplicate: only add if we don't already have this requestId
+            if (!d.requestId || !chatHistory.some(m => m.role === 'assistant' && m.requestId === d.requestId)) {
+                chatHistory.push({
+                    role: 'assistant',
+                    text: d.text,
+                    timestamp: Date.now(),
+                    requestId: d.requestId,
+                    status: d.captureStatus
+                });
+                saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
+                renderChatHistory();
+            }
         }
 
         const allowedStatuses = ["complete", "partial", "failed", "length-limit"];
@@ -3647,6 +3650,7 @@ window.addEventListener('message', (event) => {
         if (previousSelectedTabId !== selectedTabId && pendingRequestId) {
             console.warn('[Prometheus] Target changed; dropping pending request', pendingRequestId);
             pendingRequestId = null;
+            pendingSince = 0;
             lastCaptureStatus = 'unknown';
         }
     }
@@ -3793,6 +3797,7 @@ async function finishLengthLimitReload() {
 // opts.remember: false for recovery prompts, so lastSentPrompt stays the original.
 let lastSentPrompt = '';
 let lastUserDisplayText = ''; // §22 Phase 3: exact text typed by the user; Phase 4 input will fill this
+let pendingSince = 0;          // when the current prompt was dispatched (stall watchdog base)
 
 async function sendPromptGuarded(promptText, opts = {}) {
     const deadline = Date.now() + (opts.waitMs || 0);
@@ -3822,6 +3827,7 @@ async function sendPromptGuarded(promptText, opts = {}) {
         outgoing = newChatNotice() + outgoing;
     }
     pendingRequestId = 'forge_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+    pendingSince = Date.now();
     lastCaptureStatus = "unknown";
 
     setTransport('Transport: sending…', '#facc15');
@@ -3908,5 +3914,6 @@ setTimeout(() => {
 setInterval(pingTransport, 15000);
 // If the first ping was missed, retry quickly until the provider list is known.
 [300, 1200, 3000, 6000].forEach((ms) => setTimeout(() => { if (!availableProviders.length) pingTransport(); }, ms));
+initWsTransport();
 init();
 window.loopState = loopState;
