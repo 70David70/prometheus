@@ -2,7 +2,7 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const WebSocket = require(path.join(__dirname, '..', 'bridge-server', 'node_modules', 'ws'));
+const WebSocket = require(path.join(__dirname, '..', 'server', 'node_modules', 'ws'));
 const token = fs.readFileSync(path.join(os.homedir(), '.config', 'qwen-cockpit', 'bridge-token'), 'utf8').trim();
 const ws = new WebSocket('ws://127.0.0.1:4321/agent-ws?token=' + token);
 const prompt = [

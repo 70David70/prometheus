@@ -610,7 +610,7 @@ async function initializePlugins() {
         const extSockets = new Set();
         const forgeSockets = new Set();
         const driver = createChromeDriver({
-          providers: require('../electron/providers'),
+          providers: require('./providers'),
           hasExt: () => extSockets.size > 0,
           pushToForge: (p) => { for (const f of forgeSockets) { try { f.send(JSON.stringify(p)); } catch (e) { } } },
           sendToExt: (m) => { for (const e of extSockets) { try { e.send(JSON.stringify(m)); } catch (e) { } } }

@@ -10,7 +10,7 @@ const root = path.join(__dirname, '..');
 //    Forgetting this used to leave the extension running stale code, which
 //    looks identical to "the fix did not work".
 try {
-  const { buildExtensionBundle } = require(path.join(root, 'electron', 'build-ai-preload.js'));
+  const { buildExtensionBundle } = require('./build-extension.js');
   const out = buildExtensionBundle();
   console.log('[launch] built ' + path.relative(root, out) + ' (' + fs.statSync(out).size + ' bytes)');
   console.log('[launch] If Chrome is already open: chrome://extensions -> Reload Prometheus.');
@@ -20,7 +20,7 @@ try {
 }
 
 // 2. Bridge (Fastify + agent WebSocket hub)
-const bridge = spawn(process.execPath, [path.join(root, 'bridge-server', 'bridge.js')], { stdio: 'inherit' });
+const bridge = spawn(process.execPath, [path.join(root, 'server', 'server.js')], { stdio: 'inherit' });
 let shuttingDown = false;
 function stop(code) {
   if (shuttingDown) return;
@@ -37,6 +37,7 @@ const chromeBin = process.platform === 'linux' ? 'google-chrome-stable'
   : 'chrome.exe';
 
 function start() {
+  const startedAt = Date.now();
   const ch = spawn(chromeBin, [
     '--user-data-dir=' + path.join(os.homedir(), '.prometheus-chrome'),
     '--disable-renderer-backgrounding',
@@ -49,7 +50,18 @@ function start() {
     'http://127.0.0.1:4321/'
   ], { stdio: 'inherit' });
   ch.on('error', (e) => { console.error('[launch] Could not start Chrome:', e.message); stop(1); });
-  ch.on('exit', () => stop(0));
+  ch.on('exit', () => {
+    if (Date.now() - startedAt < 4000) {
+      console.error('');
+      console.error('[launch] Chrome exited immediately. It was almost certainly ALREADY running');
+      console.error('[launch] with this profile, so it handed off to the existing window and the');
+      console.error('[launch] anti-throttle flags were NOT applied.');
+      console.error('[launch] Quit Chrome completely (every window), then run this again.');
+      console.error('[launch] Check with: pgrep -af prometheus-chrome');
+      console.error('');
+    }
+    stop(0);
+  });
 }
 
 (async () => {
