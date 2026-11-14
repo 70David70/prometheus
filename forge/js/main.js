@@ -1209,11 +1209,27 @@ function fillAssistantBubble(bubble, text, streaming) {
 }
 
 function clearStreamingBubble() {
-    if (streamingDiv) {
-        streamingDiv.remove();
-        streamingDiv = null;
-        streamingRequestId = null;
-    }
+if (streamingDiv) {
+streamingDiv.remove();
+streamingDiv = null;
+streamingRequestId = null;
+}
+}
+
+// A reply that can never arrive (the AI page was reloaded, the capture was
+// lost, or the page went idle without answering). Give up on the request so
+// the composer leaves the "generating" state. The loop stays ARMED on
+// purpose: pasting the reply by hand continues it.
+function abandonPendingRequest(reason) {
+if (!pendingRequestId) return;
+console.warn('[Prometheus] Abandoning pending request:', reason);
+pendingRequestId = null;
+pendingSince = 0;
+watchPendingAt = 0;
+watchLastProgress = 0;
+clearStreamingBubble();
+lastCaptureStatus = 'unknown';
+setTransport('Transport: ' + reason, '#facc15');
 }
 
 function renderStreamingProgress(text, requestId) {
@@ -1344,6 +1360,10 @@ function renderChatHistory() {
 // Capture completion is separate from transport connectivity and session readiness.
 // Manually pasted/edited response text is treated as user-provided input.
 let lastCaptureStatus = "unknown";
+// Stall watchdog: when the prompt went out, and when text last streamed in.
+// Independent of the page's session state, because SETTLING reports "busy".
+let watchPendingAt = 0;
+let watchLastProgress = 0;
 
 // Correlation: the requestId of the prompt we are currently waiting on.
 // Responses carrying any other requestId are ignored, so a stray capture from
@@ -1435,6 +1455,36 @@ const dockStates = new Map();
 // Agents whose chat is brand new: their next prompt gets the NEW CHAT notice (Step 2).
 const freshSessionTabs = new Set();
 let dockRequestedOnce = false;
+
+// Auto-dock on connect: remember which agent still owes a project sync.
+// Fired on that agent's first session-state report (content script alive).
+let autoDockAgentId = null;
+let autoDockTimer = null;
+
+function autoDockNow(agentId) {
+    const projectName = $("projectSelect") ? $("projectSelect").value : '';
+    if (!projectName) return;
+    window.postMessage({
+        type: 'FROM_COCKPIT',
+        action: 'DOCK_ENSURE_AND_SYNC',
+        tabId: agentId,
+        projectName: projectName,
+        force: true
+    }, '*');
+}
+
+function scheduleAutoDock(agentId) {
+    const tab = knownTabs.find(t => t.tabId === agentId);
+    const meta = tab ? (availableProviders || []).find(p => p.id === tab.provider) : null;
+    // Sites without a project sidebar (DeepSeek) have nothing to dock.
+    if (meta && meta.capabilities && meta.capabilities.projects === false) return;
+    autoDockAgentId = agentId;
+    clearTimeout(autoDockTimer);
+    // Safety net: if the page never reports a state, try once anyway.
+    autoDockTimer = setTimeout(() => {
+        if (autoDockAgentId === agentId) { autoDockAgentId = null; autoDockNow(agentId); }
+    }, 15000);
+}
 
 function selectedDock() {
     return selectedTabId != null ? (dockStates.get(selectedTabId) || null) : null;
@@ -2514,11 +2564,20 @@ function setupComposerState() {
         if (stop) stop.style.display = generating ? 'grid' : 'none';
         if (box) box.classList.toggle('generating', generating);
         updateGenTimer(generating);
-        if (!generating) stallShown = false;
-        else if (lastSessionState === 'ready' && pendingSince && Date.now() - pendingSince > 20000 && !stallShown) {
-            stallShown = true;
-            toast('The AI page is idle but no reply was captured. Paste it by hand, or press Stop.');
-            showPasteReplyCard('');
+        if (!generating) { stallShown = false; }
+        else if (!stallShown && watchPendingAt) {
+            const waited = Date.now() - watchPendingAt;
+            const quiet = Date.now() - (watchLastProgress || watchPendingAt);
+            // (a) the page says it is idle while we are still waiting, or
+            // (b) nothing has streamed for a long time, whatever the page claims.
+            const idleReady = lastSessionState === 'ready' && waited > 20000;
+            const silent = waited > 60000 && quiet > 45000;
+if (idleReady || silent) {
+stallShown = true;
+abandonPendingRequest(idleReady ? 'reply lost — the AI page is idle' : 'reply lost — no response is arriving');
+toast('No reply is arriving. Paste it by hand to continue.');
+showPasteReplyCard('');
+}
         }
         themeSetGenerating(generating);
     };
@@ -3257,6 +3316,19 @@ async function handleResponseReceived() {
     renderChecklist(parsed);
     applyInterviewMemory(parsed);
 
+    // The memory-compact turn is the LAST turn of the task: we asked for it
+    // ourselves after the AI reported DONE. End the loop here regardless of the
+    // status wording in the memory reply, and clear the pending request so the
+    // composer cannot stay stuck in "generating".
+    if (loopState.pendingCompact) {
+        loopState.pendingCompact = false;
+        workspaceStore.setKey('template', 'agent_start');
+        pendingRequestId = null;
+        clearStreamingBubble();
+        stopLoop('✅ Task complete. Project memory saved.');
+        return;
+    }
+
     const aiStatus = ((parsed.agentState && parsed.agentState.status) || parsed.status || "").toUpperCase();
 
     if (aiStatus.indexOf("DONE") !== -1) {
@@ -3362,7 +3434,10 @@ $("loopToggleBtn").addEventListener("click", () => {
     if (loopState.enabled) stopLoop("disabled");
     else startLoop();
 });
-$("loopStopBtn").addEventListener("click", () => stopLoop("emergency stop"));
+$("loopStopBtn").addEventListener("click", () => {
+stopLoop("emergency stop");
+abandonPendingRequest('loop stopped');
+});
 $("loopAutoParse").addEventListener("change", e => loopState.autoParse = e.target.checked);
 $("loopAutoExecute").addEventListener("change", e => loopState.autoExecute = e.target.checked);
 $("loopRequireApproval").addEventListener("change", e => loopState.requireApproval = e.target.checked);
@@ -3492,6 +3567,8 @@ window.addEventListener('message', (event) => {
         pendingRequestId = null;
         pendingSince = 0;
         clearStreamingBubble(); // §22 Phase 3: final response replaces streaming bubble
+        watchPendingAt = 0;
+        watchLastProgress = 0;
         if (d.captureReason === 'Cancelled by user.') {
             lastCaptureStatus = 'unknown';
             setTransport('Transport: stopped', '#94a3b8');
@@ -3602,6 +3679,7 @@ window.addEventListener('message', (event) => {
     // §22 Phase 3: Render streaming progress in the chat panel
     if (d.action === 'RESPONSE_PROGRESS') {
         if (d.tabId === selectedTabId) {
+            watchLastProgress = Date.now();
             renderStreamingProgress(d.text || '', d.requestId);
         }
         return;
@@ -3616,6 +3694,14 @@ window.addEventListener('message', (event) => {
         if (Array.isArray(knownTabs) && knownTabs.length) {
             const t = knownTabs.find(x => x.tabId === d.tabId);
             if (t) { t.state = d.state; t.reason = d.reason; renderTargetTabs(knownTabs, selectedTabId); }
+        }
+        // First state from a freshly connected agent = its content script is alive.
+        // That is the safe moment to dock it to the current project.
+        if (autoDockAgentId != null && d.tabId === autoDockAgentId) {
+            const agentId = autoDockAgentId;
+            autoDockAgentId = null;
+            clearTimeout(autoDockTimer);
+            autoDockNow(agentId);
         }
     }
 
@@ -3673,6 +3759,7 @@ window.addEventListener('message', (event) => {
         } else {
             setTransport('Transport: provider connected', '#4ade80');
             pingTransport();
+            if (d.agentId != null) scheduleAutoDock(d.agentId);
         }
     }
 
@@ -3829,7 +3916,8 @@ async function sendPromptGuarded(promptText, opts = {}) {
     pendingRequestId = 'forge_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
     pendingSince = Date.now();
     lastCaptureStatus = "unknown";
-
+    watchPendingAt = Date.now();
+    watchLastProgress = 0;
     setTransport('Transport: sending…', '#facc15');
     window.postMessage({
         type: 'FROM_COCKPIT',
@@ -3897,10 +3985,10 @@ async function ensureDockReady() {
 }
 
 $("cancelCaptureBtn").addEventListener("click", () => {
-    pendingRequestId = null;
-    window.postMessage({ type: 'FROM_COCKPIT', action: 'CANCEL_CAPTURE' }, '*');
-    setTransport('Transport: capture cancelled', '#94a3b8');
-    toast('Cancel requested for the in-flight capture');
+abandonPendingRequest('capture cancelled');
+window.postMessage({ type: 'FROM_COCKPIT', action: 'CANCEL_CAPTURE' }, '*');
+setTransport('Transport: capture cancelled', '#94a3b8');
+toast('Cancel requested for the in-flight capture');
 });
 
 
