@@ -5,6 +5,11 @@ const isAiUrl = (u) => { try { const h = new URL(u).hostname; return AI_HOSTS.so
 const hostOf = (u) => { try { return new URL(u).hostname; } catch (e) { return ''; } };
 const providerOf = (u) => { const h = hostOf(u); return h.includes('deepseek') ? 'DeepSeek' : h.includes('qwen') ? 'Qwen' : h || 'AI'; };
 const pendingTabAttach = new Map();  // tabId -> agentId, cleared when content script attaches
+// Capture-loss detection. Never uses the URL: an in-page navigation keeps the
+// content script alive and keeps answering ticks, so it cannot trigger this.
+const inflight = new Map();   // tabId -> { requestId, since }
+const suspect = new Map();    // tabId -> when the page first stopped confirming
+const LOST_GRACE_MS = 3000;
 
 const SW_START = Date.now();
 let ws = null;
@@ -59,6 +64,30 @@ function rttStat(a) {
 const capturing = new Set();
 let tickTimer = null, hardenTimer = null;
 
+function markSuspect(tabId) {
+    // Keep the FIRST timestamp: a reload that re-injects quickly must not
+    // reset the clock by switching from 'unreachable' to 'pending:false'.
+    if (!suspect.has(tabId)) suspect.set(tabId, Date.now());
+}
+function checkLost(tabId) {
+    const held = inflight.get(tabId);
+    if (!held) { suspect.delete(tabId); return; }
+    const since = suspect.get(tabId);
+    if (!since || Date.now() - since < LOST_GRACE_MS) return;
+    inflight.delete(tabId);
+    suspect.delete(tabId);
+    capturing.delete(tabId);
+    ensureDiag(tabId).capture.pending = false;
+    logEvent(tabId, 'capture', 'lost: the AI page stopped confirming the capture for ' + LOST_GRACE_MS + 'ms');
+    send({
+        action: 'RESPONSE_SCRAPED', tabId,
+        requestId: held.requestId,
+        text: '', source: '', captureStatus: 'failed',
+        captureReason: 'The AI page was reloaded or navigated away before the reply finished.',
+        captureHow: 'capture-lost'
+    });
+}
+
 function startTickLoop() {
     if (tickTimer) return;
     tickTimer = setInterval(() => {
@@ -67,14 +96,22 @@ function startTickLoop() {
             const t0 = Date.now();
             try {
                 chrome.tabs.sendMessage(tabId, { action: 'PROMETHEUS_TICK' }, (res) => {
+                    const held = inflight.get(tabId);
                     if (chrome.runtime.lastError) {
+                        if (held) markSuspect(tabId);
                         logEvent(tabId, 'tick', 'unreachable: ' + chrome.runtime.lastError.message);
+                        checkLost(tabId);
                         return;
                     }
                     pushRtt(tabId, Date.now() - t0);
                     const d = ensureDiag(tabId);
                     d.capture.pending = !!(res && res.pending);
-                    if (res && res.pending === false) capturing.delete(tabId);
+                    if (res && res.pending === true) suspect.delete(tabId);
+                    else if (held) markSuspect(tabId);
+                    // Keep ticking while we still hold the requestId, otherwise
+                    // the grace period could never elapse.
+                    if (res && res.pending === false && !held) capturing.delete(tabId);
+                    checkLost(tabId);
                 });
             } catch (e) { logEvent(tabId, 'tick', e.message); }
         }
@@ -312,7 +349,7 @@ function connect() {
             } catch (e) { send({ action: 'TAB_OPEN_FAILED', agentId: msg.agentId, error: e.message }); }
             return;
         }
-        if (msg.action === 'CLOSE_TAB') { capturing.delete(msg.tabId); try { await chrome.tabs.remove(msg.tabId); } catch (e) { } return; }
+        if (msg.action === 'CLOSE_TAB') { capturing.delete(msg.tabId); inflight.delete(msg.tabId); suspect.delete(msg.tabId); try { await chrome.tabs.remove(msg.tabId); } catch (e) { } return; }
 
         const cmd = ['INJECT_PROMPT', 'CANCEL_CAPTURE', 'NEW_CHAT', 'SESSION_PROBE', 'DOCK_SETUP'];
         if (cmd.includes(msg.action)) {
@@ -321,10 +358,17 @@ function connect() {
             await hardenTab(tabId, true);
             if (msg.action === 'INJECT_PROMPT') {
                 capturing.add(tabId); ensureDiag(tabId).capture.pending = true;
+                inflight.set(tabId, { requestId: msg.requestId || null, since: Date.now() });
+                suspect.delete(tabId);
                 startTickLoop(); startHardenLoop();
                 logEvent(tabId, 'capture', 'prompt dispatched');
             }
             chrome.tabs.sendMessage(tabId, msg, (res) => {
+                const failed = chrome.runtime.lastError || (res && res.ok === false);
+                if (failed && msg.action === 'INJECT_PROMPT') {
+                    // No capture was ever started, so stop watching for one.
+                    inflight.delete(tabId); suspect.delete(tabId); capturing.delete(tabId);
+                }
                 if (chrome.runtime.lastError) { send({ action: 'CMD_RESULT', ok: false, error: chrome.runtime.lastError.message, requestId: msg.requestId, tabId }); return; }
                 send(Object.assign({ action: 'CMD_RESULT', tabId, requestId: msg.requestId }, res || { ok: true }));
             });
@@ -353,6 +397,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.action === 'RESPONSE_PROGRESS') { d.capture.lastProgressAt = Date.now(); d.capture.lastTextLen = (msg.text || '').length; }
   if (msg.action === 'RESPONSE_SCRAPED') {
     capturing.delete(sender.tab.id);
+    inflight.delete(sender.tab.id);
+    suspect.delete(sender.tab.id);
     d.capture.pending = false;
     logEvent(sender.tab.id, 'capture', 'finished: ' + msg.captureStatus + ' (' + (msg.text || '').length + ' chars)');
   }
@@ -370,6 +416,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
     attached.delete(tabId); capturing.delete(tabId); diag.delete(tabId);
+    inflight.delete(tabId); suspect.delete(tabId);
     logEvent(tabId, 'tab', 'closed'); send({ action: 'TAB_CLOSED', tabId });
 });
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
