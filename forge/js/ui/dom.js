@@ -100,6 +100,7 @@ export function askUser(label, defaultValue = '') {
       else if (e.key === 'Escape') { e.preventDefault(); cancelBtn.click(); }
     };
 
+    dialog.oncancel = (e) => { e.preventDefault(); cancelBtn.click(); };
     dialog.showModal();
     input.focus();
     input.select();

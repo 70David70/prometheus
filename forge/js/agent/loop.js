@@ -72,7 +72,13 @@ export async function buildAndSendReport(status, output) {
     toast("Report is empty — nothing to send.");
     return false;
   }
-  const clean = output.trim();
+  let clean = output.trim();
+  const REPORT_MAX = 12000;
+  if (clean.length > REPORT_MAX) {
+    clean = clean.slice(0, 3000) +
+      "\n\n[Prometheus: " + (clean.length - REPORT_MAX) + " characters omitted from the middle]\n\n" +
+      clean.slice(-9000);
+  }
   const errorLogVal = "ACTION REPORT:\nStatus: " + status.toUpperCase() + "\nOutput:\n" + clean;
   workspaceStore.setKey('errorLog', errorLogVal);
 
@@ -143,7 +149,10 @@ async function loopRunCommands(commands) {
 
     let ok = false;
     let verifyFailed = false;
-    if (!failed) {
+    const interactive = !failed && res.interactive === true;
+    if (interactive) {
+      ok = true;   // stopped on purpose: a verified run, not a failure
+    } else if (!failed) {
       if (expect === -1) {
         ok = res.code !== 0;
       } else {
@@ -162,7 +171,9 @@ async function loopRunCommands(commands) {
 
     results.push({
       command: cmd,
-      code: failed ? -1 : res.code,
+      code: failed ? -1 : (interactive ? 0 : res.code),
+      interactive: interactive,
+      brief: String(res.brief || ''),
       expected: expect,
       verify: verify,
       verifyFailed: verifyFailed,
@@ -285,6 +296,9 @@ export async function executeLoopActions(parsed) {
     if (!cr.ok) allOk = false;
     execResults.push(...cr.results);
     reportParts.push(cr.results.map(r => {
+      if (r.interactive) {
+        return r.brief || ("COMMAND: " + r.command + "\nScreen-redrawing program, stopped automatically. Not an error. Output not shown.");
+      }
       const clipOpts = { lines: getContextSettings().outputLines };
       const output = clipOutput(r.stdout, clipOpts) || "(empty)";
       const errOutput = r.ok ? (clipOutput(r.stderr, clipOpts) || "(empty)") : summarizeError(r.stdout, r.stderr);

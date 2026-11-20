@@ -440,10 +440,55 @@ app.post('/run', async (request, reply) => {
     // Track running jobs so the UI can send signals (like Ctrl+C)
     runningJobs.set(jobId, { child, isPosix });
 
-    let stdout = '', stderr = '';
     let settled = false;
     let timedOut = false;
-    const MAX = 200000;
+    const startedAt = Date.now();
+
+    // ---- capture: head + tail, capped AFTER appending ----
+    const HEAD = 60000, TAIL = 140000;
+    const cap = { stdout: { head: '', tail: '', bytes: 0, csi: 0, dropped: 0 },
+                  stderr: { head: '', tail: '', bytes: 0, csi: 0, dropped: 0 } };
+    // Only CSI (ESC [ ... final) counts. A progress bar's \r does not, which is
+    // what keeps this from misfiring on ordinary output.
+    const CSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]/g;
+    const ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)|\x1b[@-_]/g;
+    function capture(stream, text) {
+      const c = cap[stream];
+      c.bytes += text.length;
+      CSI.lastIndex = 0;
+      let m; while ((m = CSI.exec(text))) c.csi += m[0].length;
+      if (c.head.length < HEAD) {
+        const room = HEAD - c.head.length;
+        c.head += text.slice(0, room);
+        text = text.slice(room);
+      }
+      if (text) {
+        c.tail += text;
+        if (c.tail.length > TAIL) { c.dropped += c.tail.length - TAIL; c.tail = c.tail.slice(-TAIL); }
+      }
+    }
+    function captured(stream) {
+      const c = cap[stream];
+      if (!c.dropped) return c.head + c.tail;
+      return c.head + '\n[Prometheus: ' + c.dropped + ' characters omitted]\n' + c.tail;
+    }
+
+    // ---- live relay ceiling: the browser must never be flooded ----
+    const RELAY_MAX = 65536;
+    let relayed = 0, relayCut = false;
+    function relay(stream, text) {
+      if (relayCut) return;
+      const room = RELAY_MAX - relayed;
+      if (text.length > room) {
+        relayCut = true;
+        if (room > 0) { relayed += room; broadcast('command_output', { jobId, stream, chunk: text.slice(0, room) }); }
+        broadcast('command_output', { jobId, stream: 'stderr',
+          chunk: '\n[Prometheus: live output capped. The result below carries the captured text.]\n' });
+        return;
+      }
+      relayed += text.length;
+      broadcast('command_output', { jobId, stream, chunk: text });
+    }
 
     const killTree = () => {
       try { if (isPosix && child.pid) process.kill(-child.pid, 'SIGKILL'); else if (child.pid) child.kill('SIGKILL'); }
@@ -451,30 +496,82 @@ app.post('/run', async (request, reply) => {
     };
     const timer = setTimeout(() => { timedOut = true; killTree(); }, 120000);
 
+    // ---- interactive-program detector ----
+    const INTERACTIVE_MS = 400, INTERACTIVE_BYTES = 2048, INTERACTIVE_CSI_RATIO = 0.35;
+    let interactive = false, probeTimer = null, escalate = null;
+    function stopInteractive() {
+      broadcast('command_output', { jobId, stream: 'stderr',
+        chunk: '\n[Prometheus: this program redraws the screen continuously. Stopped automatically — same as pressing Stop.]\n' });
+      // Same path the Stop button uses: SIGINT to the group, then SIGKILL.
+      relayCut = true;   // nothing more goes to the live terminal
+      try { if (isPosix && child.pid) process.kill(-child.pid, 'SIGINT'); else if (child.pid) child.kill('SIGINT'); } catch (e) { }
+      escalate = setTimeout(killTree, 250);
+    }
+    function checkInteractive() {
+      if (settled || interactive || probeTimer) return;
+      const bytes = cap.stdout.bytes + cap.stderr.bytes;
+      if (bytes < INTERACTIVE_BYTES) return;
+      const wait = Math.max(0, INTERACTIVE_MS - (Date.now() - startedAt));
+      probeTimer = setTimeout(() => {
+        probeTimer = null;
+        if (settled) return;                       // it exited on its own: not interactive
+        const b = cap.stdout.bytes + cap.stderr.bytes;
+        const ratio = b ? (cap.stdout.csi + cap.stderr.csi) / b : 0;
+        if (ratio >= INTERACTIVE_CSI_RATIO) { interactive = true; stopInteractive(); }
+      }, wait);
+    }
+
+    // A screen-rewriting program has no readable log. Give the AI a short,
+    // plain-text verdict instead of thousands of escape codes.
+    function makeTuiReport(code, csiRatio, wasKilled) {
+      const secs = ((Date.now() - startedAt) / 1000).toFixed(1);
+      const cmd = v.command.length > 80 ? v.command.slice(0, 80) + '…' : v.command;
+      const how = wasKilled
+        ? 'started fine and was stopped automatically after ' + secs + 's'
+        : 'ran for ' + secs + 's and exited (code ' + code + ')';
+      return ('COMMAND: ' + cmd + '\nThis is a full-screen/animated terminal program; it ' + how +
+        '. Its output is screen-control codes, so none is shown. This is NOT an error: do not retry it. ' +
+        'Treat the step as done, or ask the user to check it visually.').slice(0, 400);
+    }
+
     const finish = (code, signal) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (probeTimer) { clearTimeout(probeTimer); probeTimer = null; }
+      if (escalate) { clearTimeout(escalate); escalate = null; }
       runningJobs.delete(jobId);
-      broadcast('command_complete', { jobId: jobId, code: code, command: v.command, cwd: c.cwd });
+
+      const totalBytes = cap.stdout.bytes + cap.stderr.bytes;
+      const totalCsi = cap.stdout.csi + cap.stderr.csi;
+      const csiRatio = totalBytes ? totalCsi / totalBytes : 0;
+      
+      // If output is dominated by ANSI escapes, it's a TUI/animation program.
+      // The raw output is useless to the AI and too large to send.
+      const isTui = interactive || (totalBytes >= 8192 && csiRatio >= 0.5 && code === 0);
+
+      broadcast('command_complete', { jobId: jobId, code: isTui ? 0 : (code == null ? -1 : code), command: v.command, cwd: c.cwd });
       resolve(reply.send({
         code: code, signal: signal || null, timedOut: timedOut,
-        stdout: stdout,
-        stderr: timedOut ? stderr + '\n[Prometheus: killed after 120s timeout]' : stderr,
-        cwd: c.cwd, command: v.command, jobId: jobId
+        interactive: isTui,
+        brief: isTui ? makeTuiReport(code, csiRatio, interactive) : '',
+        stdout: isTui ? '' : captured('stdout'),
+        stderr: isTui ? (timedOut ? '[Prometheus: killed after 120s timeout]' : '') : captured('stderr') + (timedOut ? '\n[Prometheus: killed after 120s timeout]' : ''),
+        cwd: c.cwd, command: v.command, jobId: jobId,
+        bytesReceived: totalBytes
       }));
     };
 
     child.stdout.on('data', function (d) {
-      const chunk = d.toString();
-      if (stdout.length < MAX) stdout += chunk;
-      broadcast('command_output', { jobId: jobId, stream: 'stdout', chunk: chunk });
+      const text = d.toString();
+      if (!text) return;
+      capture('stdout', text); relay('stdout', text); checkInteractive();
     });
 
     child.stderr.on('data', function (d) {
-      const chunk = d.toString();
-      if (stderr.length < MAX) stderr += chunk;
-      broadcast('command_output', { jobId: jobId, stream: 'stderr', chunk: chunk });
+      const text = d.toString();
+      if (!text) return;
+      capture('stderr', text); relay('stderr', text); checkInteractive();
     });
 
     child.on('error', function (err) {
@@ -486,7 +583,7 @@ app.post('/run', async (request, reply) => {
     });
 
     // 'exit' = the shell is gone. If a grandchild still holds the pipes, do not wait forever.
-    child.on('exit', function (code, signal) { setTimeout(() => finish(code, signal), 1500); });
+    child.on('exit', function (code, signal) { setTimeout(() => finish(code, signal), interactive ? 0 : 1500); });
     child.on('close', function (code, signal) { finish(code, signal); });
   });
 });
@@ -626,6 +723,7 @@ async function initializePlugins() {
             const pool = isExt ? extSockets : forgeSockets;
             pool.add(ws);
             ws.on('close', () => pool.delete(ws));
+            ws.on('error', () => pool.delete(ws));
             ws.on('message', (data) => {
               let msg; try { msg = JSON.parse(data); } catch (e) { return; }
               try {

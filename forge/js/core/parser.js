@@ -207,6 +207,7 @@ export function parseAgentResponse(text) {
           }
           if (line.startsWith('#')) continue;
           result.commands.push({ text: line, expect: currentExpect, verify: currentVerify });
+          currentExpect = 0; currentVerify = null;   // metadata belongs to ONE command
         }
         continue;
       }

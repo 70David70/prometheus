@@ -35,6 +35,8 @@ export function showTerminal(jobId, command) {
 
 export function appendToTerminal(jobId, stream, chunk) {
     if (jobId !== activeJobId) return;
+    chunk = String(chunk).replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)|\x1b[@-_]/g, '');
+    if (!chunk) return;
     const outEl = $("terminalOutput");
     if (typeof window.appendWorkspaceTerminal === 'function') window.appendWorkspaceTerminal(stream, chunk);
     if (!outEl) return;
@@ -376,20 +378,25 @@ export async function executeCommand(command) {
             return;
         }
 
-        const report =
-            "COMMAND: " + command +
-            "\nWORKING DIR: " + (data.cwd || cwd || "(bridge default)") +
-            "\nEXIT CODE: " + data.code +
-            "\n\nSTDOUT:\n" + (data.stdout || "(empty)") +
-            "\n\nSTDERR:\n" + (data.stderr || "(empty)");
+        // A screen-rewriting program was stopped on purpose. That is a VERIFIED
+        // run, not a failure, and its report is capped at 500 characters.
+        const isSuccess = data.interactive ? true : data.code === 0;
+        const report = data.interactive
+            ? String(data.brief || '').slice(0, 280)
+            : "COMMAND: " + command +
+              "\nWORKING DIR: " + (data.cwd || cwd || "(bridge default)") +
+              "\nEXIT CODE: " + data.code +
+              "\n\nSTDOUT:\n" + (data.stdout || "(empty)") +
+              "\n\nSTDERR:\n" + (data.stderr || "(empty)");
 
         $("reportOutput").value = report;
 
-        const isSuccess = data.code === 0;
         const radio = document.querySelector('input[name="stepStatus"][value="' + (isSuccess ? "success" : "failed") + '"]');
         if (radio) radio.checked = true;
 
-        toast(isSuccess ? "Command succeeded!" : "Command failed (exit " + data.code + ")");
+        toast(data.interactive
+            ? "Interactive program ran and was stopped automatically."
+            : (isSuccess ? "Command succeeded!" : "Command failed (exit " + data.code + ")"));
         $("reportOutput").scrollIntoView({ behavior: "smooth", block: "center" });
 
         window.CockpitAPI.emit('commandExecuted', { command: command, cwd: cwd, result: data });

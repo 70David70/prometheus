@@ -1658,12 +1658,12 @@ window.CockpitAPI.on('patchApplied', (data) => {
 });
 window.CockpitAPI.on('commandExecuted', (data) => {
     if (!loopState.enabled) toast('Command finished. Press "Report results" to send the output to the AI.');
-    const status = data.result.code === 0 ? '✅' : '❌';
+    const status = (data.result.code === 0 || data.result.interactive) ? '✅' : '❌';
     addActivity('command', `Command ${status}`, `$ ${data.command}`);
     {
         const r = data.result || {};
-        const out = ((r.stdout || '') + (r.stderr ? '\n' + r.stderr : '')).trim();
-        pushChatEvent('command', data.command + '   (exit ' + r.code + ')', out.slice(-1500), r.code === 0);
+        const out = r.interactive ? String(r.brief || '') : ((r.stdout || '') + (r.stderr ? '\n' + r.stderr : '')).trim();
+        pushChatEvent('command', data.command + (r.interactive ? '   (stopped automatically)' : '   (exit ' + r.code + ')'), out.slice(-1500), r.interactive || r.code === 0);
     }
 });
 // -------------------------------------------------------------------
