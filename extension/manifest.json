@@ -11,13 +11,13 @@
   "content_scripts": [
     {
       "matches": ["https://chat.qwen.ai/*", "https://*.qwen.ai/*", "https://chat.deepseek.com/*"],
-      "js": ["ai-bundle.js", "diag-probe.js"],
+      "js": ["ai-bundle.js", "diagnostics/diag-probe.js"],
       "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
     {
-      "resources": ["diag-worker.js"],
+      "resources": ["diagnostics/diag-worker.js"],
       "matches": ["https://chat.qwen.ai/*", "https://*.qwen.ai/*", "https://chat.deepseek.com/*"]
     }
   ],

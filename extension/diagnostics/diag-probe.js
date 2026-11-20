@@ -89,7 +89,7 @@
   function startWorker() {
     stopWorker();
     if (!CFG.workerTicker) { workerErr = 'disabled'; return; }
-    const url = chrome.runtime.getURL('diag-worker.js');
+    const url = chrome.runtime.getURL('diagnostics/diag-worker.js');
     try {
       worker = new Worker(url);
     } catch (e) {

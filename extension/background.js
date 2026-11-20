@@ -139,7 +139,7 @@ async function hardenTab(tabId, quiet) {
 async function ensureOffscreen() {
     try {
         if (await chrome.offscreen.hasDocument()) return;
-        await chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['BLOBS'], justification: 'Write the prompt for a trusted paste.' });
+        await chrome.offscreen.createDocument({ url: 'offscreen/offscreen.html', reasons: ['BLOBS'], justification: 'Write the prompt for a trusted paste.' });
     } catch (e) { }
 }
 async function writeClipboard(text) {
@@ -383,7 +383,7 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
 
 // ---------------- entry points ----------------
 async function openDiagnostics() {
-    const url = chrome.runtime.getURL('diagnostics.html');
+    const url = chrome.runtime.getURL('diagnostics/diagnostics.html');
     const tabs = await chrome.tabs.query({});
     const found = tabs.find(t => t.url && t.url.startsWith(url));
     if (found) { await chrome.tabs.update(found.id, { active: true }); await chrome.windows.update(found.windowId, { focused: true }); return; }
