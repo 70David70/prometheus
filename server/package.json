@@ -1,5 +1,5 @@
 {
-  "name": "bridge-server",
+  "name": "prometheus-server",
   "version": "1.0.0",
   "description": "",
   "main": "bridge.js",
@@ -13,6 +13,6 @@
     "@fastify/static": "^10.1.7",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "fastify": "^5.12.7",
-    "node-pty": "^1.1.0"
+    "ws": "^8.23.0"
   }
 }

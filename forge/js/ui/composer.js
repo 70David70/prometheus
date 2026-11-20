@@ -83,7 +83,8 @@ export function setupComposer(commands) {
 
   async function trySlash(text) {
     const m = /^\/([a-z-]+)(?:\s+([\s\S]*))?$/.exec(String(text || '').trim());
-    if (!m || !commands[m[1]]) return false;      // unknown "/something" is sent as normal text
+    if (!m || !commands[m[1]]) return false;
+    if (m[2] && !commands[m[1]].args) return false;   // "/clear the cache" is a task, not the command      // unknown "/something" is sent as normal text
     input.value = '';
     autoGrow(input);
     saveDraft();

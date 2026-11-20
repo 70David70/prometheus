@@ -55,7 +55,7 @@ function extractAgentState(block) {
       parsed.read_files !== undefined || parsed.tool_calls !== undefined;
     if (hasStatus && hasAgentKey) return parsed;
   } catch (e) {
-    console.warn('[Parser] Agent state JSON parse failed:', e.message);
+    console.debug('[Parser] Agent state JSON parse failed:', e.message);
   }
   return null;
 }
@@ -207,6 +207,7 @@ export function parseAgentResponse(text) {
           }
           if (line.startsWith('#')) continue;
           result.commands.push({ text: line, expect: currentExpect, verify: currentVerify });
+          currentExpect = 0; currentVerify = null;   // metadata belongs to ONE command
         }
         continue;
       }
@@ -263,6 +264,21 @@ export function parseAgentResponse(text) {
         const st = extractAgentState({ lang: 'json', code: text.slice(open, close + 1) });
         if (st) { result.agentState = st; recovered = true; }
       }
+    }
+  }
+
+  // Command recovery: models sometimes omit the ```bash fences and put the
+  // commands only in the MACHINE BLOCK. The machine block is part of the same
+  // output contract, and every command still passes the bridge whitelist /
+  // blocklist / forbidden-character checks, so this does not weaken safety.
+  // Only used when NO fenced commands were found, so a normal reply can never
+  // run the same command twice.
+  if (result.commands.length === 0 && result.agentState && Array.isArray(result.agentState.commands)) {
+    for (const c of result.agentState.commands) {
+      const text = typeof c === 'string'
+        ? c
+        : (c && typeof c.text === 'string' ? c.text : (c && typeof c.command === 'string' ? c.command : ''));
+      if (text.trim()) result.commands.push({ text: text.trim(), expect: 0, verify: null });
     }
   }
 

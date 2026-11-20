@@ -112,7 +112,6 @@ export async function migrateAndLoadGlobal() {
   const projectNames = Object.keys(parsed.projects);
   if (!parsed.currentProject || !parsed.projects[parsed.currentProject]) {
       parsed.currentProject = projectNames[0] || "Default";
-      if (!parsed.projects["Default"]) parsed.projects["Default"] = { ...defaultProjectState };
       changed = true;
   }
 

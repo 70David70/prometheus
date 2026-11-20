@@ -1,4 +1,4 @@
-// electron/ai-page/dom-utils.js
+// agent-page/dom-utils.js
 // DOM primitives shared by the content script: visibility, ordered selector
 // resolution, Markdown conversion, and provider-agnostic code-block extraction.
 // No provider knowledge lives here; adapters supply the selector lists.
@@ -14,6 +14,15 @@
 
   const NOISE_CLASS =
     /(action|toolbar|feedback|copy-btn|operate|regenerate|like-btn|footer|thinking|thought|reasoning|status-card|tool-status|compare|response-choice|rating|drag|menu-trigger|dropdown|skeleton|code-header|header-wrapper|collapse)/i;
+
+  // The Electron bundle ships a shim whose runtime.id is this exact value.
+  // A real Chrome extension has a different id and NO CDP bridge, so it uses
+  // clipboard paste + synthetic input instead. Electron keeps the CDP path.
+  // Both Electron (shim->main CDP) and the Chrome extension (background CDP)
+  // provide a TRUSTED_INPUT backend, so always attempt trusted input and fall
+  // back to synthetic/clipboard if the backend is absent or fails.
+  const HAS_CDP = !!(globalThis.chrome && globalThis.chrome.runtime &&
+    globalThis.chrome.runtime.sendMessage);
 
   // ---------- visibility / query ----------
 
@@ -275,6 +284,7 @@
   }
 
   async function clickTrusted(el) {
+    if (!HAS_CDP) return false; // real extension: realClick falls back to synthetic
     if (!el || !el.getBoundingClientRect) return false;
     try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { }
     const r = el.getBoundingClientRect();
@@ -297,18 +307,43 @@
 
   // Trusted (isTrusted:true) text insertion into the focused field. Caller must verify.
   async function typeTrusted(text) {
+    if (!HAS_CDP) return false; // real extension: content-chat uses paste or synthetic typing
     const res = await trusted({ op: 'type', text: String(text), replace: true }, 4000);
     return !!(res && res.ok);
   }
 
   // Real paste (trusted "paste" event). The caller must have focused the composer. Sites may turn long
   // pastes into an attachment instead of text, so the caller checks the result per provider.
+  // Real-extension paste: put the text on the system clipboard, then execCommand('paste').
+  // Verified by the paste probe: this yields a TRUSTED paste event, and DeepSeek turns
+  // multi-line text into an attachment chip — the human-like behavior we want.
+  async function pasteViaClipboard(text) {
+    const active = document.activeElement;
+    let wrote = false;
+    try { await navigator.clipboard.writeText(String(text)); wrote = true; } catch (e) { }
+    if (!wrote) {
+      // No-gesture fallback: copy via a hidden textarea (clipboardWrite permission).
+      const ta = document.createElement('textarea');
+      ta.value = String(text);
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+      document.body.appendChild(ta);
+      ta.focus(); ta.select();
+      try { wrote = document.execCommand('copy'); } catch (e) { wrote = false; }
+      ta.remove();
+      if (active && active.focus) { active.focus(); if (active.select) active.select(); }
+    }
+    if (!wrote) return false;
+    try { return !!document.execCommand('paste'); } catch (e) { return false; }
+  }
+
   async function pasteTrusted(text) {
     const res = await trusted({ op: 'paste', text: String(text) }, 4000);
-    return !!(res && res.ok);
+    if (res && res.ok) return true;
+    return pasteViaClipboard(text); // no CDP backend: clipboard, then caller falls back
   }
 
   async function pressKeyTrusted(key) {
+    if (!HAS_CDP) return false; // real extension: pressEnter falls back to synthetic
     const res = await trusted({ op: 'key', key: key });
     return !!(res && res.ok);
   }

@@ -1,4 +1,4 @@
-// electron/ai-page/providers/qwen.js
+// providers/qwen.js
 (function() {
   globalThis.CockpitAdapters.push({
     id: 'qwen',

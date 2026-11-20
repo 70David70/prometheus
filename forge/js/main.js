@@ -18,10 +18,10 @@ import {
     loadRequestedFiles, loadProjectTree,
     clearRequestedFilesBlock,
     showTerminal, hideTerminal, interruptActiveCommand,
-    newJobId, postRun, fetchTools, executeTool, fetchFileContent
+    newJobId, postRun, fetchTools, executeTool, fetchFileContent, autoSetProjectPath
 } from './agent/bridge.js';
 import {
-    getProjectDirHandle, restoreDirectoryHandle, selectProjectDirectory,
+    getProjectDirHandle, hasProjectFiles, restoreDirectoryHandle, selectProjectDirectory, renameDirHandle,
     ensureProjectDir, writeFileByPath, applyPatch,
     writeAllFiles, applyAllPatches, readFileByPath
 } from './core/filesystem.js';
@@ -30,14 +30,15 @@ import {
     executeLoopActions, showApprovalGate
 } from './agent/loop.js';
 import { setPromptSender, sendPrompt } from './agent/transport.js';
-import { listThemes, applyTheme, currentThemeId } from '../themes/index.js';
+import { initWsTransport } from './agent/ws-transport.js';
+import { listThemes, applyTheme } from '../themes/index.js';
 import { setupPalette } from './ui/palette.js';
 import { initContext, commitPrompt, resetChat, noteReply, forceFullNext } from './context/index.js';
 import { setupFolderPanel } from './ui/folder-panel.js';
 import { setupChatSearch } from './ui/chat-search.js';
 import { setupComposer } from './ui/composer.js';
 import { setupContextMeter } from './ui/context-meter.js';
-import { getPrefs, setPref, applyPrefs, notify } from './ui/prefs.js';
+import { applyPrefs, notify } from './ui/prefs.js';
 
 import { openSettings } from './ui/settings.js';
 import { openTools } from './ui/tools-modal.js';
@@ -119,7 +120,7 @@ function settingsActions() {
     return {
         folderName: () => { const h = getProjectDirHandle(); return h ? h.name : ''; },
         testBridge: async () => {
-            const ok = await checkBridgeConnection(true);
+            const ok = await checkBridgeConnection(true, true);
             return { ok, msg: txt('bridgeStatus') || (ok ? 'Connected' : 'Could not connect') };
         },
         findPath: async () => {
@@ -138,7 +139,7 @@ function settingsActions() {
         linkFolder: async () => {
             await selectProjectDirectory();
             const h = getProjectDirHandle();
-            return h ? { ok: true, msg: 'Linked: ' + h.name } : { ok: false, msg: 'No folder linked (cancelled or permission refused)' };
+            return await autoPathForHandle(h);
         },
         loadMd: async () => {
             if (!await ensureProjectDir()) return { ok: false, msg: 'Folder permission not granted' };
@@ -168,162 +169,39 @@ function settingsActions() {
     };
 }
 
+// ---- project folder: one pick links the folder AND sets where commands run ----
+function refreshFolderButton() {
+    const b = $('btnOpenFolder');
+    if (!b) return;
+    const h = getProjectDirHandle();
+    const p = String(workspaceStore.get().projectPath || '').trim();
+    const nm = h ? h.name : (p ? p.split('/').filter(Boolean).pop() : '');
+    b.textContent = nm ? '📁 ' + nm : '📁 Open folder…';
+    b.title = h
+        ? 'Linked folder: ' + h.name + '. Click to pick a different one.'
+        : 'Pick your project folder. Prometheus links it and sets where commands run.';
+}
+
+async function autoPathForHandle(h) {
+    if (!h) return { ok: false, msg: 'No folder linked (cancelled or permission refused)' };
+    const r = await autoSetProjectPath(h.name);
+    refreshFolderButton();
+    return { ok: r.ok, msg: 'Linked: ' + h.name + '. ' + r.msg };
+}
+
+async function openFolderFromSidebar() {
+    const before = getProjectDirHandle();
+    await selectProjectDirectory();
+    const h = getProjectDirHandle();
+    if (!h || h === before) { refreshFolderButton(); return; }   // cancelled
+    const r = await autoPathForHandle(h);
+    toast(r.msg);
+}
+
 function openSettingsModal() {
     openSettings({ showModal, actions: settingsActions() });
 }
 
-// Old version, no longer used. Delete when you are happy with the new one.
-function openSettingsModalLegacy() {
-    showModal('Settings', `
-        <div class="settings-group">
-            <div class="section-label">Appearance</div>
-            <label class="field-caption" for="setTheme">Theme</label>
-            <select id="setTheme"></select>
-            <p class="hint">Changes colors, message style and the input box. More themes: see js/themes.js.</p>
-            <label class="field-caption" for="setFontSize">Text size</label>
-            <select id="setFontSize"><option value="13">Small</option><option value="14">Normal</option><option value="15">Large</option><option value="16">Extra large</option></select>
-            <label class="field-caption" for="setWidth">Chat width</label>
-            <select id="setWidth"><option value="680">Narrow</option><option value="800">Normal</option><option value="960">Wide</option><option value="1180">Extra wide</option></select>
-            <label class="settings-row"><input type="checkbox" id="setNotify"> Desktop notification when the AI needs me (only when this window is not focused)</label>
-            <label class="settings-row"><input type="checkbox" id="setSound"> Play a sound with it</label>
-        </div>
-        <div class="settings-group">
-            <div class="section-label">Bridge connection</div>
-            <label class="field-caption" for="setBridgeUrl">Bridge URL</label>
-            <input id="setBridgeUrl" type="text">
-            <label class="field-caption" for="setBridgeToken">Bridge token</label>
-            <input id="setBridgeToken" type="password" placeholder="Paste the contents of ~/.config/qwen-cockpit/bridge-token">
-            <div class="settings-row">
-                <button id="setTestBridge">Test bridge</button>
-                <span id="setBridgeStatus" class="hint"></span>
-            </div>
-        </div>
-        <div class="settings-group">
-            <div class="section-label">Project folder</div>
-            <p class="hint">Prometheus needs the folder twice: a path for running commands, and a linked folder for writing files. Both must be the same folder.</p>
-            <label class="field-caption" for="setProjectPath">Path for commands</label>
-            <input id="setProjectPath" type="text" placeholder="/home/you/projects/my-app">
-            <div class="settings-row">
-                <button id="setFindPath">Find by name</button>
-                <button id="setLoadTree">Load project tree</button>
-            </div>
-            <div class="settings-row">
-                <button id="setSelectDir">Link folder for writing files…</button>
-                <span id="setDirStatus" class="hint"></span>
-            </div>
-        </div>
-        <div class="settings-group">
-            <div class="section-label">Auto-loop options</div>
-            <label class="settings-row"><input type="checkbox" id="setLoopAutoParse"> Auto-parse replies</label>
-            <label class="settings-row"><input type="checkbox" id="setLoopAutoExecute"> Auto-execute actions</label>
-            <label class="settings-row"><input type="checkbox" id="setLoopRequireApproval"> Ask me before running</label>
-            <label class="settings-row"><input type="checkbox" id="setLoopAutoReport"> Send results back to the AI automatically</label>
-            <div class="settings-row"><span class="field-caption">Max retries</span><input id="setLoopMaxRetries" type="text" style="width:60px"></div>
-        </div>
-        <div class="settings-group">
-            <div class="section-label">Memory (PROMETHEUS.md)</div>
-            <div class="settings-row">
-                <button id="setLoadMd">Load from folder</button>
-                <button id="setSaveMd">Save to folder</button>
-                <button id="setReloadCtx">Reload context</button>
-            </div>
-        </div>
-        <div class="settings-group">
-            <div class="section-label">AI page and starter</div>
-            <div class="settings-row">
-                <button id="setDock">Dock &amp; sync project</button>
-                <button id="setStarter">Load starter</button>
-            </div>
-        </div>
-        <div class="settings-group">
-            <div class="section-label">Backup</div>
-            <div class="settings-row">
-                <button id="setExport">Export</button>
-                <button id="setImport">Import</button>
-                <button id="setClearAll">Clear all data</button>
-            </div>
-        </div>
-    `);
-
-    const legacy = (id) => $(id);
-    const mirrorInput = (modalId, legacyId) => {
-        const m = $(modalId), l = legacy(legacyId);
-        if (!m || !l) return;
-        m.value = l.value;
-        m.addEventListener('input', () => {
-            l.value = m.value;
-            l.dispatchEvent(new Event('input', { bubbles: true }));
-        });
-        m.addEventListener('change', () => {
-            l.value = m.value;
-            l.dispatchEvent(new Event('change', { bubbles: true }));
-        });
-    };
-    mirrorInput('setBridgeUrl', 'bridgeUrl');
-    mirrorInput('setBridgeToken', 'bridgeToken');
-    mirrorInput('setProjectPath', 'projectPath');
-
-    const proxy = (modalId, legacyId) => {
-        const m = $(modalId);
-        if (m) m.addEventListener('click', () => { const l = legacy(legacyId); if (l) l.click(); });
-    };
-    proxy('setTestBridge', 'testBridgeBtn');
-    proxy('setFindPath', 'findPathBtn');
-    proxy('setLoadTree', 'loadTreeBtn');
-    proxy('setSelectDir', 'selectDirBtn');
-    proxy('setLoadMd', 'loadMdBtn');
-    proxy('setSaveMd', 'saveMdBtn');
-    proxy('setReloadCtx', 'reloadContextBtn');
-    proxy('setDock', 'dockBtn');
-    proxy('setStarter', 'starterBtn');
-    proxy('setExport', 'exportBtn');
-    proxy('setClearAll', 'clearBtn');
-    const importBtn = $('setImport');
-    if (importBtn) importBtn.addEventListener('click', () => { const f = $('importFile'); if (f) f.click(); });
-
-    for (const [modalId, legacyId] of [
-        ['setLoopAutoParse', 'loopAutoParse'],
-        ['setLoopAutoExecute', 'loopAutoExecute'],
-        ['setLoopRequireApproval', 'loopRequireApproval'],
-        ['setLoopAutoReport', 'loopAutoReport']
-    ]) {
-        const m = $(modalId), l = legacy(legacyId);
-        if (!m || !l) continue;
-        m.checked = l.checked;
-        m.addEventListener('change', () => {
-            l.checked = m.checked;
-            l.dispatchEvent(new Event('change', { bubbles: true }));
-        });
-    }
-    mirrorInput('setLoopMaxRetries', 'loopMaxRetries');
-
-    const prefsNow = getPrefs();
-    const fsSel = $('setFontSize'), wdSel = $('setWidth'), ntBox = $('setNotify'), sdBox = $('setSound');
-    if (fsSel) { fsSel.value = String(prefsNow.fontSize); fsSel.addEventListener('change', () => setPref('fontSize', Number(fsSel.value))); }
-    if (wdSel) { wdSel.value = String(prefsNow.width); wdSel.addEventListener('change', () => setPref('width', Number(wdSel.value))); }
-    if (ntBox) { ntBox.checked = !!prefsNow.notify; ntBox.addEventListener('change', () => setPref('notify', ntBox.checked)); }
-    if (sdBox) { sdBox.checked = !!prefsNow.sound; sdBox.addEventListener('change', () => setPref('sound', sdBox.checked)); }
-
-    const themeSel = $('setTheme');
-    if (themeSel) {
-        for (const t of listThemes()) {
-            const o = document.createElement('option');
-            o.value = t.id;
-            o.textContent = t.label;
-            themeSel.appendChild(o);
-        }
-        themeSel.value = currentThemeId();
-        themeSel.addEventListener('change', () => applyTheme(themeSel.value));
-    }
-
-    // Keep the status texts live while the modal is open.
-    const mirror = setInterval(() => {
-        const bs = $('setBridgeStatus');
-        if (!bs) { clearInterval(mirror); return; }
-        bs.textContent = (legacy('bridgeStatus') || {}).textContent || '';
-        $('setDirStatus').textContent = (legacy('dirStatus') || {}).textContent || '';
-    }, 400);
-}
 
 // Tools & plugins: reads what loadPlugins() already rendered, and "Run"
 // presses the matching hidden button so the existing logic is reused.
@@ -333,70 +211,6 @@ function openToolsModal() {
         getCwd: () => String(workspaceStore.get().projectPath || '').trim(),
         onResult: (name, args, ok, text) => pushChatEvent('tool', name + ' ' + JSON.stringify(args).slice(0, 120), text, ok)
     });
-}
-
-// Old version, no longer used. Delete when you are happy with the new one.
-function openToolsModalLegacy() {
-    const cards = Array.from(document.querySelectorAll('#pluginList > div'));
-    showModal('Tools & plugins', '<div id="toolsModalBody"></div>');
-    const body = $('toolsModalBody');
-    if (!body) return;
-
-    if (!cards.length) {
-        const p = document.createElement('p');
-        p.className = 'placeholder-text';
-        p.textContent = 'No tools loaded yet. Open Settings and check that the bridge token is correct.';
-        body.appendChild(p);
-        return;
-    }
-
-    for (const card of cards) {
-        const name = ((card.querySelector('strong') || {}).textContent || 'Plugin').trim();
-        const desc = ((card.querySelector('p') || {}).textContent || (card.querySelector('.hint') || {}).textContent || '').trim();
-        const runBtn = card.querySelector('.run-tool-btn');
-
-        const row = document.createElement('div');
-        row.className = 'tool-card';
-
-        const info = document.createElement('div');
-        const title = document.createElement('div');
-        title.className = 'tool-card-title';
-        title.textContent = name;
-        info.appendChild(title);
-        if (desc) {
-            const d = document.createElement('div');
-            d.className = 'hint';
-            d.textContent = desc;
-            info.appendChild(d);
-        }
-        row.appendChild(info);
-
-        if (runBtn) {
-            const b = document.createElement('button');
-            b.textContent = 'Run';
-            b.addEventListener('click', () => runBtn.click());
-            row.appendChild(b);
-        }
-        body.appendChild(row);
-    }
-
-    const con = $('pluginConsole');
-    if (con) {
-        const label = document.createElement('div');
-        label.className = 'section-label';
-        label.style.padding = '12px 0 6px';
-        label.textContent = 'Plugin log';
-        const pre = document.createElement('pre');
-        pre.className = 'full-prompt-box';
-        pre.textContent = con.textContent;
-        body.appendChild(label);
-        body.appendChild(pre);
-    }
-}
-
-function hideModal() {
-    const modal = $('activeModal');
-    if (modal) modal.remove();
 }
 
 // --- Project List Rendering ---
@@ -549,6 +363,9 @@ async function renameProject(oldName) {
     saveGlobal(data);
     renderProjectList();
     renderProjectSelect(); // Update the legacy dropdown too
+    await renameDirHandle(oldName, trimmed);
+    await restoreDirectoryHandle();
+    refreshFolderButton();
     toast(`Renamed to "${trimmed}"`);
 }
 
@@ -758,6 +575,7 @@ function setupFileTree() {
         // Refresh when the project path changes (set in Settings or via "Find by name").
         workspaceStore.listen((value) => {
             if (String((value && value.projectPath) || '').trim() !== lastTreePath) scheduleTreeRefresh();
+            refreshFolderButton();
         });
     } catch (e) { /* no listen(): the refresh button still works */ }
 }
@@ -824,6 +642,11 @@ function setupLayoutResize() {
 
 // --- Wire up Phase 2 buttons ---
 function setupPhase2Buttons() {
+    // Sidebar: pick the project folder
+    const btnFolder = $('btnOpenFolder');
+    if (btnFolder) btnFolder.addEventListener('click', openFolderFromSidebar);
+    refreshFolderButton();
+
     // Sidebar: New Project
     const btnNew = $('btnNewProject');
     if (btnNew) btnNew.addEventListener('click', createProjectFromUI);
@@ -1052,11 +875,7 @@ function renderProviderPicker() {
         const item = document.createElement('button');
         item.className = 'context-menu-item' + (isSelected ? ' active' : '');
 
-        let suffix = '';
-        if (isSelected) suffix = ' ✓';
-        else if (connectedAgent) suffix = ' (connected)';
-
-        item.textContent = `${p.label || p.id}${p.note ? ' — ' + p.note : ''}${suffix}`;
+        item.textContent = `${p.label || p.id}${p.note ? ' — ' + p.note : ''}`;
 
         item.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -1212,11 +1031,27 @@ function fillAssistantBubble(bubble, text, streaming) {
 }
 
 function clearStreamingBubble() {
-    if (streamingDiv) {
-        streamingDiv.remove();
-        streamingDiv = null;
-        streamingRequestId = null;
-    }
+if (streamingDiv) {
+streamingDiv.remove();
+streamingDiv = null;
+streamingRequestId = null;
+}
+}
+
+// A reply that can never arrive (the AI page was reloaded, the capture was
+// lost, or the page went idle without answering). Give up on the request so
+// the composer leaves the "generating" state. The loop stays ARMED on
+// purpose: pasting the reply by hand continues it.
+function abandonPendingRequest(reason) {
+if (!pendingRequestId) return;
+console.warn('[Prometheus] Abandoning pending request:', reason);
+pendingRequestId = null;
+pendingSince = 0;
+watchPendingAt = 0;
+watchLastProgress = 0;
+clearStreamingBubble();
+lastCaptureStatus = 'unknown';
+setTransport('Transport: ' + reason, '#facc15');
 }
 
 function renderStreamingProgress(text, requestId) {
@@ -1347,6 +1182,11 @@ function renderChatHistory() {
 // Capture completion is separate from transport connectivity and session readiness.
 // Manually pasted/edited response text is treated as user-provided input.
 let lastCaptureStatus = "unknown";
+// Stall watchdog: when the prompt went out, and when text last streamed in.
+// Independent of the page's session state, because SETTLING reports "busy".
+let watchPendingAt = 0;
+let watchLastProgress = 0;
+let watchLastText = '';
 
 // Correlation: the requestId of the prompt we are currently waiting on.
 // Responses carrying any other requestId are ignored, so a stray capture from
@@ -1438,6 +1278,37 @@ const dockStates = new Map();
 // Agents whose chat is brand new: their next prompt gets the NEW CHAT notice (Step 2).
 const freshSessionTabs = new Set();
 let dockRequestedOnce = false;
+
+// Auto-dock on connect: remember which agent still owes a project sync.
+// Fired on that agent's first session-state report (content script alive).
+let autoDockAgentId = null;
+let autoDockTimer = null;
+
+function autoDockNow(agentId) {
+const projectName = $("projectSelect") ? $("projectSelect").value : '';
+if (!projectName) { console.warn('[Prometheus] Auto-dock skipped: no project selected'); return; }
+console.log('[Prometheus] Auto-dock: syncing agent', agentId, 'to project', projectName);
+    window.postMessage({
+        type: 'FROM_COCKPIT',
+        action: 'DOCK_ENSURE_AND_SYNC',
+        tabId: agentId,
+        projectName: projectName,
+        force: true
+    }, '*');
+}
+
+function scheduleAutoDock(agentId) {
+    const tab = knownTabs.find(t => t.tabId === agentId);
+    const meta = tab ? (availableProviders || []).find(p => p.id === tab.provider) : null;
+    // Sites without a project sidebar (DeepSeek) have nothing to dock.
+    if (meta && meta.capabilities && meta.capabilities.projects === false) return;
+    autoDockAgentId = agentId;
+    clearTimeout(autoDockTimer);
+    // Safety net: if the page never reports a state, try once anyway.
+    autoDockTimer = setTimeout(() => {
+        if (autoDockAgentId === agentId) { autoDockAgentId = null; autoDockNow(agentId); }
+    }, 15000);
+}
 
 function selectedDock() {
     return selectedTabId != null ? (dockStates.get(selectedTabId) || null) : null;
@@ -1623,6 +1494,10 @@ window.CockpitAPI = {
 
     runCommand: async function (cmd, opts = {}) {
         const cwd = opts.cwd || $("projectPath").value;
+        if (!String(cwd || '').trim()) {
+            toast('Pick the project folder first (sidebar: Open folder…).');
+            return { code: -1, blocked: true, error: 'No project folder is set, so the command was NOT run (it would have run inside Prometheus itself). Ask the user to pick the project folder.', stdout: '', stderr: '' };
+        }
         const jobId = newJobId();
 
         // Show terminal for all commands (loop or manual). 
@@ -1765,92 +1640,6 @@ function initWorkspacePanel() {
     }
 }
 
-// Right sidebar: three tabs (Reply / Activity / Terminal) so each gets the full height.
-function setupWorkspaceTabs() {
-    const panel = $('workspacePanel');
-    if (!panel || $('wsTabs')) return;
-
-    const prev = panel.previousElementSibling;
-    if (prev && prev.classList.contains('section-label')) prev.remove();
-
-    const defs = [
-        { id: 'reply', label: 'Reply', nodes: [$('checklist')] },
-        { id: 'activity', label: 'Activity', nodes: [$('workspaceFeed')] },
-    ];
-
-    const bar = document.createElement('div');
-    bar.className = 'ws-tabs';
-    bar.id = 'wsTabs';
-    panel.before(bar);
-
-    const tabs = {}, panes = {};
-    let active = 'reply';
-
-    function show(id) {
-        if (!panes[id]) return;
-        active = id;
-        for (const k of Object.keys(panes)) {
-            panes[k].classList.toggle('active', k === id);
-            tabs[k].classList.toggle('active', k === id);
-        }
-        tabs[id].classList.remove('has-new');
-    }
-    function flag(id) {
-        if (id !== active && tabs[id]) tabs[id].classList.add('has-new');
-    }
-
-    for (const d of defs) {
-        const pane = document.createElement('div');
-        pane.className = 'ws-pane';
-        d.nodes.forEach(n => { if (n) pane.appendChild(n); });
-        panel.appendChild(pane);
-        panes[d.id] = pane;
-
-        const tab = document.createElement('button');
-        tab.className = 'ws-tab';
-        tab.textContent = d.label;
-        tab.addEventListener('click', () => show(d.id));
-        bar.appendChild(tab);
-        tabs[d.id] = tab;
-    }
-    show('reply');
-    window.showWsTab = show;
-
-    // Terminal: docked at the bottom of the sidebar, visible on every tab.
-    const term = $('workspaceTerminal');
-    if (term) {
-        panel.after(term);
-        const maxBtn = $('wsTermMax');
-        const clearBtn = $('wsTermClear');
-        const setMax = (on) => {
-            term.classList.toggle('maximized', on);
-            if (maxBtn) maxBtn.textContent = on ? '⤡ Restore' : '⤢ Maximize';
-        };
-        if (maxBtn) maxBtn.addEventListener('click', () => setMax(!term.classList.contains('maximized')));
-        if (clearBtn) clearBtn.addEventListener('click', () => { const o = $('wsTerminalOut'); if (o) o.textContent = ''; });
-        document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && term.classList.contains('maximized')) setMax(false);
-        });
-    }
-
-    // Parsed a reply -> jump to it. Other events only light a dot on their tab.
-    window.CockpitAPI.on('responseParsed', (p) => {
-        show('reply');
-        const hasActions = p && ((p.files || []).length || (p.patches || []).length || (p.commands || []).length);
-        const rs = $('rightSidebar');
-        if (hasActions && rs) rs.classList.remove('collapsed');
-    });
-    for (const ev of ['fileWritten', 'patchApplied', 'commandExecuted']) {
-        window.CockpitAPI.on(ev, () => flag('activity'));
-    }
-    // A command starts -> show its live output.
-    const origShow = window.showWorkspaceTerminal;
-    window.showWorkspaceTerminal = function (command) {
-        if (origShow) origShow(command);
-        const rs = $('rightSidebar');
-        if (rs) rs.classList.remove('collapsed');
-    };
-}
 
 function addActivity(type, title, detail) {
     const feed = $('workspaceFeed');
@@ -1912,12 +1701,12 @@ window.CockpitAPI.on('patchApplied', (data) => {
 });
 window.CockpitAPI.on('commandExecuted', (data) => {
     if (!loopState.enabled) toast('Command finished. Press "Report results" to send the output to the AI.');
-    const status = data.result.code === 0 ? '✅' : '❌';
+    const status = (data.result.code === 0 || data.result.interactive) ? '✅' : '❌';
     addActivity('command', `Command ${status}`, `$ ${data.command}`);
     {
         const r = data.result || {};
-        const out = ((r.stdout || '') + (r.stderr ? '\n' + r.stderr : '')).trim();
-        pushChatEvent('command', data.command + '   (exit ' + r.code + ')', out.slice(-1500), r.code === 0);
+        const out = r.interactive ? String(r.brief || '') : ((r.stdout || '') + (r.stderr ? '\n' + r.stderr : '')).trim();
+        pushChatEvent('command', data.command + (r.interactive ? '   (stopped automatically)' : '   (exit ' + r.code + ')'), out.slice(-1500), r.interactive || r.code === 0);
     }
 });
 // -------------------------------------------------------------------
@@ -1930,7 +1719,7 @@ const PROMETHEUS_MD_PATH = 'PROMETHEUS.md';
 
 import { formatPrometheusMd, parsePrometheusMd } from './core/prometheus-md.js';
 async function savePrometheusMd() {
-    if (!getProjectDirHandle()) return false; // Don't prompt for folder permission in the background
+    if (!hasProjectFiles()) return false;
     const state = getCurrentState();
     const content = formatPrometheusMd(state);
     try {
@@ -1944,7 +1733,7 @@ async function savePrometheusMd() {
 }
 
 async function loadPrometheusMd() {
-    if (!getProjectDirHandle()) return false; // Don't prompt for folder permission in the background
+    if (!hasProjectFiles()) return false;
     try {
         const text = await readFileByPath(PROMETHEUS_MD_PATH);
         if (text) {
@@ -2517,11 +2306,20 @@ function setupComposerState() {
         if (stop) stop.style.display = generating ? 'grid' : 'none';
         if (box) box.classList.toggle('generating', generating);
         updateGenTimer(generating);
-        if (!generating) stallShown = false;
-        else if (lastSessionState === 'ready' && Date.now() - lastSessionChange > 20000 && !stallShown) {
-            stallShown = true;
-            toast('The AI page is idle but no reply was captured. Paste it by hand, or press Stop.');
-            showPasteReplyCard('');
+        if (!generating) { stallShown = false; }
+        else if (!stallShown && watchPendingAt) {
+            const waited = Date.now() - watchPendingAt;
+            const quiet = Date.now() - (watchLastProgress || watchPendingAt);
+            // (a) the page says it is idle while we are still waiting, or
+            // (b) nothing has streamed for a long time, whatever the page claims.
+            const idleReady = lastSessionState === 'ready' && waited > 20000;
+            const silent = waited > 60000 && quiet > 45000;
+if (idleReady || silent) {
+stallShown = true;
+abandonPendingRequest(idleReady ? 'reply lost — the AI page is idle' : 'reply lost — no response is arriving');
+toast('No reply is arriving. Paste it by hand to continue.');
+showPasteReplyCard(watchLastText);
+}
         }
         themeSetGenerating(generating);
     };
@@ -2841,6 +2639,7 @@ async function init() {
         resetChat('project switched');
         requestDock(false);
         await restoreDirectoryHandle(); // folder handle belongs to the workspace
+        refreshFolderButton();
         await loadPrometheusMd(); // PHASE 2: Load new project's memory
         const newProject = e.detail || getGlobalData().currentProject;
         chatHistory = await loadChatHistoryFromIDB(newProject);
@@ -2883,7 +2682,7 @@ async function init() {
     setupLayoutResize();
     setupFileTree();
     initContext({ getChatKey: () => selectedTabId });
-    setupFolderPanel({ actions: settingsActions() });
+    refreshFolderButton();
     setupBannerApproval();
     setupAppExtras();
     showWelcome();  // §22 Phase 6: Wire up the right sidebar workspace
@@ -3260,6 +3059,19 @@ async function handleResponseReceived() {
     renderChecklist(parsed);
     applyInterviewMemory(parsed);
 
+    // The memory-compact turn is the LAST turn of the task: we asked for it
+    // ourselves after the AI reported DONE. End the loop here regardless of the
+    // status wording in the memory reply, and clear the pending request so the
+    // composer cannot stay stuck in "generating".
+    if (loopState.pendingCompact) {
+        loopState.pendingCompact = false;
+        workspaceStore.setKey('template', 'agent_start');
+        pendingRequestId = null;
+        clearStreamingBubble();
+        stopLoop('✅ Task complete. Project memory saved.');
+        return;
+    }
+
     const aiStatus = ((parsed.agentState && parsed.agentState.status) || parsed.status || "").toUpperCase();
 
     if (aiStatus.indexOf("DONE") !== -1) {
@@ -3365,7 +3177,10 @@ $("loopToggleBtn").addEventListener("click", () => {
     if (loopState.enabled) stopLoop("disabled");
     else startLoop();
 });
-$("loopStopBtn").addEventListener("click", () => stopLoop("emergency stop"));
+$("loopStopBtn").addEventListener("click", () => {
+stopLoop("emergency stop");
+abandonPendingRequest('loop stopped');
+});
 $("loopAutoParse").addEventListener("change", e => loopState.autoParse = e.target.checked);
 $("loopAutoExecute").addEventListener("change", e => loopState.autoExecute = e.target.checked);
 $("loopRequireApproval").addEventListener("change", e => loopState.requireApproval = e.target.checked);
@@ -3442,15 +3257,17 @@ window.addEventListener('message', (event) => {
             // §22 Phase 3: Record user message.
             // `text` is what the user sees.
             // `fullPrompt` is the complete generated prompt, hidden behind an expander.
-            chatHistory.push({
-                role: 'user',
-                text: getUserDisplayText(),
-                fullPrompt: lastSentPrompt,
-                timestamp: Date.now(),
-                requestId: d.requestId
-            });
-            saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
-            renderChatHistory();
+            if (!d.requestId || !chatHistory.some(m => m.role === 'user' && m.requestId === d.requestId)) {
+                chatHistory.push({
+                    role: 'user',
+                    text: getUserDisplayText(),
+                    fullPrompt: lastSentPrompt,
+                    timestamp: Date.now(),
+                    requestId: d.requestId
+                });
+                saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
+                renderChatHistory();
+            }
 
             // The typed text has been recorded; clear the one-shot marker.
             lastUserDisplayText = '';
@@ -3491,7 +3308,10 @@ window.addEventListener('message', (event) => {
             return;
         }
         pendingRequestId = null;
+        pendingSince = 0;
         clearStreamingBubble(); // §22 Phase 3: final response replaces streaming bubble
+        watchPendingAt = 0;
+        watchLastProgress = 0;
         if (d.captureReason === 'Cancelled by user.') {
             lastCaptureStatus = 'unknown';
             setTransport('Transport: stopped', '#94a3b8');
@@ -3501,15 +3321,18 @@ window.addEventListener('message', (event) => {
         // §22 Step 2: Record assistant message in chat history
         noteReply(typeof d.text === 'string' ? d.text : '');
         if (typeof d.text === 'string' && d.text.trim()) {
-            chatHistory.push({
-                role: 'assistant',
-                text: d.text,
-                timestamp: Date.now(),
-                requestId: d.requestId,
-                status: d.captureStatus
-            });
-            saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
-            renderChatHistory();
+            // Deduplicate: only add if we don't already have this requestId
+            if (!d.requestId || !chatHistory.some(m => m.role === 'assistant' && m.requestId === d.requestId)) {
+                chatHistory.push({
+                    role: 'assistant',
+                    text: d.text,
+                    timestamp: Date.now(),
+                    requestId: d.requestId,
+                    status: d.captureStatus
+                });
+                saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
+                renderChatHistory();
+            }
         }
 
         const allowedStatuses = ["complete", "partial", "failed", "length-limit"];
@@ -3599,15 +3422,26 @@ window.addEventListener('message', (event) => {
     // §22 Phase 3: Render streaming progress in the chat panel
     if (d.action === 'RESPONSE_PROGRESS') {
         if (d.tabId === selectedTabId) {
+            watchLastProgress = Date.now();
+            watchLastText = d.text || '';
             renderStreamingProgress(d.text || '', d.requestId);
         }
         return;
     }
 
     if (d.action === 'SESSION_STATE_CHANGED') {
-        // Only the selected target may drive the session label; otherwise three open
-        // chat tabs fight over one indicator.
-        if (selectedTabId != null && d.tabId != null && d.tabId !== selectedTabId) return;
+    // Auto-dock is checked FIRST: it concerns the agent that just connected, not
+    // which tab owns the session label. The guard below must not swallow it.
+    if (autoDockAgentId != null && d.tabId === autoDockAgentId) {
+    const agentId = autoDockAgentId;
+    autoDockAgentId = null;
+    clearTimeout(autoDockTimer);
+    console.log('[Prometheus] Auto-dock: agent', agentId, 'reported', d.state);
+    autoDockNow(agentId);
+    }
+    // Only the selected target may drive the session label; otherwise three open
+    // chat tabs fight over one indicator.
+    if (selectedTabId != null && d.tabId != null && d.tabId !== selectedTabId) return;
         updateSessionStatus(d.state, d.reason, d.tabUrl, d.tabId);
         // Refresh the dropdown's per-tab [state] badges.
         if (Array.isArray(knownTabs) && knownTabs.length) {
@@ -3647,6 +3481,7 @@ window.addEventListener('message', (event) => {
         if (previousSelectedTabId !== selectedTabId && pendingRequestId) {
             console.warn('[Prometheus] Target changed; dropping pending request', pendingRequestId);
             pendingRequestId = null;
+            pendingSince = 0;
             lastCaptureStatus = 'unknown';
         }
     }
@@ -3669,6 +3504,7 @@ window.addEventListener('message', (event) => {
         } else {
             setTransport('Transport: provider connected', '#4ade80');
             pingTransport();
+            if (d.agentId != null) scheduleAutoDock(d.agentId);
         }
     }
 
@@ -3793,6 +3629,7 @@ async function finishLengthLimitReload() {
 // opts.remember: false for recovery prompts, so lastSentPrompt stays the original.
 let lastSentPrompt = '';
 let lastUserDisplayText = ''; // §22 Phase 3: exact text typed by the user; Phase 4 input will fill this
+let pendingSince = 0;          // when the current prompt was dispatched (stall watchdog base)
 
 async function sendPromptGuarded(promptText, opts = {}) {
     const deadline = Date.now() + (opts.waitMs || 0);
@@ -3822,8 +3659,11 @@ async function sendPromptGuarded(promptText, opts = {}) {
         outgoing = newChatNotice() + outgoing;
     }
     pendingRequestId = 'forge_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+    pendingSince = Date.now();
     lastCaptureStatus = "unknown";
-
+    watchPendingAt = Date.now();
+    watchLastText = '';
+    watchLastProgress = 0;
     setTransport('Transport: sending…', '#facc15');
     window.postMessage({
         type: 'FROM_COCKPIT',
@@ -3891,10 +3731,10 @@ async function ensureDockReady() {
 }
 
 $("cancelCaptureBtn").addEventListener("click", () => {
-    pendingRequestId = null;
-    window.postMessage({ type: 'FROM_COCKPIT', action: 'CANCEL_CAPTURE' }, '*');
-    setTransport('Transport: capture cancelled', '#94a3b8');
-    toast('Cancel requested for the in-flight capture');
+abandonPendingRequest('capture cancelled');
+window.postMessage({ type: 'FROM_COCKPIT', action: 'CANCEL_CAPTURE' }, '*');
+setTransport('Transport: capture cancelled', '#94a3b8');
+toast('Cancel requested for the in-flight capture');
 });
 
 
@@ -3908,5 +3748,6 @@ setTimeout(() => {
 setInterval(pingTransport, 15000);
 // If the first ping was missed, retry quickly until the provider list is known.
 [300, 1200, 3000, 6000].forEach((ms) => setTimeout(() => { if (!availableProviders.length) pingTransport(); }, ms));
+initWsTransport();
 init();
 window.loopState = loopState;

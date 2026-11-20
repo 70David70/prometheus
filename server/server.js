@@ -1,4 +1,4 @@
-// bridge-server/bridge.js
+// server/server.js
 // Prometheus Bridge v4 — Fastify-based local server.
 // Serves Forge UI, executes validated commands, reads project files,
 // and pushes real-time events via SSE.
@@ -38,6 +38,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { loadPlugins } = require('./plugin-loader');
 const { CapabilityRegistry } = require('./plugin-registry');
+const { WebSocketServer } = require('ws');
 
 const PORT = process.env.QWEN_BRIDGE_PORT ? Number(process.env.QWEN_BRIDGE_PORT) : 4321;
 const registry = new CapabilityRegistry();
@@ -420,6 +421,9 @@ app.get('/info', async () => {
 app.get('/find', async (request, reply) => {
   const name = String(request.query.name || '').trim();
   if (!name) return reply.code(400).send({ error: 'Missing ?name=' });
+  if (path.isAbsolute(name)) {
+  try { if (fs.statSync(name).isDirectory()) return { matches: [name], timedOut: false, searchedRoot: path.dirname(name) }; } catch (e) { }
+  }
   return findDirs(name, {});
 });
 
@@ -439,6 +443,40 @@ app.post('/read', async (request, reply) => {
   if (!r.ok) return reply.code(403).send({ error: r.reason });
   return r;
 });
+
+// ---------- safe file write (Forge writes through the bridge: no browser folder permission needed) ----------
+function safeWrite(requested, content, cwd) {
+  const parts = String(requested || '').trim().replace(/\\/g, '/').split('/').filter(Boolean);
+  if (!parts.length) return { ok: false, reason: 'Missing file path.' };
+  if (parts.some(p => p === '..' || p.toLowerCase() === '.git')) return { ok: false, reason: 'Unsafe path (.. or .git).' };
+  if (typeof content !== 'string') return { ok: false, reason: 'Missing content.' };
+  if (content.length > 800000) return { ok: false, reason: 'File too large to write through the bridge (>800 KB).' };
+  let realRoot;
+  try { realRoot = fs.realpathSync(cwd); } catch (e) { return { ok: false, reason: 'Project folder not found.' }; }
+  const abs = path.join(realRoot, ...parts);
+  try {
+    let probe = path.dirname(abs);
+    while (!fs.existsSync(probe)) probe = path.dirname(probe);
+    const rel = path.relative(realRoot, fs.realpathSync(probe));
+    if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return { ok: false, reason: 'Path escapes the project folder.' };
+    if (fs.existsSync(abs) && fs.lstatSync(abs).isSymbolicLink()) return { ok: false, reason: 'Refusing to write through a symlink.' };
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content, 'utf8');
+    return { ok: true, path: parts.join('/') };
+  } catch (e) { return { ok: false, reason: 'Write failed: ' + e.message }; }
+}
+
+app.post('/write', async (request, reply) => {
+  const payload = request.body || {};
+  const c = validateCwd(payload.cwd);
+  if (!c.ok) return reply.code(400).send({ error: c.reason });
+  if (!c.explicit) return reply.code(400).send({ error: 'Set a project path first.' });
+  const r = safeWrite(payload.path, payload.content, c.cwd);
+  if (!r.ok) return reply.code(403).send({ error: r.reason });
+  return r;
+});
+
+app.get('/favicon.ico', async (request, reply) => reply.code(204).send());
 
 app.post('/run', async (request, reply) => {
   const payload = request.body || {};
@@ -476,12 +514,60 @@ app.post('/run', async (request, reply) => {
     }
 
     // Track running jobs so the UI can send signals (like Ctrl+C)
-    runningJobs.set(jobId, { child, isPosix, pty: usePty });
+    runningJobs.set(jobId, { child, isPosix });
+    // Nothing is ever typed into a command, so give it end-of-input now.
+    // Otherwise `cat`, `python`, `node` etc. wait for stdin until the 120 s kill.
+    try { child.stdin.on('error', () => { }); child.stdin.end(); } catch (e) { }
 
-    let stdout = '', stderr = '';
     let settled = false;
     let timedOut = false;
-    const MAX = 200000;
+    const startedAt = Date.now();
+
+    // ---- capture: head + tail, capped AFTER appending ----
+    const HEAD = 60000, TAIL = 140000;
+    const cap = { stdout: { head: '', tail: '', bytes: 0, csi: 0, dropped: 0 },
+                  stderr: { head: '', tail: '', bytes: 0, csi: 0, dropped: 0 } };
+    // Only CSI (ESC [ ... final) counts. A progress bar's \r does not, which is
+    // what keeps this from misfiring on ordinary output.
+    const CSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]/g;
+    const ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)|\x1b[@-_]/g;
+    function capture(stream, text) {
+      const c = cap[stream];
+      c.bytes += text.length;
+      CSI.lastIndex = 0;
+      let m; while ((m = CSI.exec(text))) c.csi += m[0].length;
+      if (c.head.length < HEAD) {
+        const room = HEAD - c.head.length;
+        c.head += text.slice(0, room);
+        text = text.slice(room);
+      }
+      if (text) {
+        c.tail += text;
+        if (c.tail.length > TAIL) { c.dropped += c.tail.length - TAIL; c.tail = c.tail.slice(-TAIL); }
+      }
+    }
+    function captured(stream) {
+      const c = cap[stream];
+      if (!c.dropped) return c.head + c.tail;
+      return c.head + '\n[Prometheus: ' + c.dropped + ' characters omitted]\n' + c.tail;
+    }
+
+    // ---- live relay ceiling: the browser must never be flooded ----
+    const RELAY_MAX = 65536;
+    let relayed = 0, relayCut = false;
+    function relay(stream, text) {
+      if (relayCut) return;
+      const room = RELAY_MAX - relayed;
+      if (text.length > room) {
+        relayCut = true;
+        if (room > 0) { relayed += room; broadcast('command_output', { jobId, stream, chunk: text.slice(0, room) }); }
+        broadcast('command_output', { jobId, stream: 'stderr',
+          chunk: '\n[Prometheus: live output capped. The result below carries the captured text.]\n' });
+        return;
+      }
+      relayed += text.length;
+      broadcast('command_output', { jobId, stream, chunk: text });
+    }
 
     const killTree = () => {
       try { if (isPosix && child.pid) process.kill(-child.pid, 'SIGKILL'); else if (child.pid) child.kill('SIGKILL'); }
@@ -489,46 +575,83 @@ app.post('/run', async (request, reply) => {
     };
     const timer = setTimeout(() => { timedOut = true; killTree(); }, 120000);
 
+    // ---- interactive-program detector ----
+    const INTERACTIVE_MS = 400, INTERACTIVE_BYTES = 2048, INTERACTIVE_CSI_RATIO = 0.35;
+    let interactive = false, probeTimer = null, escalate = null;
+    function stopInteractive() {
+      broadcast('command_output', { jobId, stream: 'stderr',
+        chunk: '\n[Prometheus: this program redraws the screen continuously. Stopped automatically — same as pressing Stop.]\n' });
+      // Same path the Stop button uses: SIGINT to the group, then SIGKILL.
+      relayCut = true;   // nothing more goes to the live terminal
+      try { if (isPosix && child.pid) process.kill(-child.pid, 'SIGINT'); else if (child.pid) child.kill('SIGINT'); } catch (e) { }
+      escalate = setTimeout(killTree, 250);
+    }
+    function checkInteractive() {
+      if (settled || interactive || probeTimer) return;
+      const bytes = cap.stdout.bytes + cap.stderr.bytes;
+      if (bytes < INTERACTIVE_BYTES) return;
+      const wait = Math.max(0, INTERACTIVE_MS - (Date.now() - startedAt));
+      probeTimer = setTimeout(() => {
+        probeTimer = null;
+        if (settled) return;                       // it exited on its own: not interactive
+        const b = cap.stdout.bytes + cap.stderr.bytes;
+        const ratio = b ? (cap.stdout.csi + cap.stderr.csi) / b : 0;
+        if (ratio >= INTERACTIVE_CSI_RATIO) { interactive = true; stopInteractive(); }
+      }, wait);
+    }
+
+    // A screen-rewriting program has no readable log. Give the AI a short,
+    // plain-text verdict instead of thousands of escape codes.
+    function makeTuiReport(code, csiRatio, wasKilled) {
+      const secs = ((Date.now() - startedAt) / 1000).toFixed(1);
+      const cmd = v.command.length > 80 ? v.command.slice(0, 80) + '…' : v.command;
+      const how = wasKilled
+        ? 'started fine and was stopped automatically after ' + secs + 's'
+        : 'ran for ' + secs + 's and exited (code ' + code + ')';
+      return ('COMMAND: ' + cmd + '\nThis is a full-screen/animated terminal program; it ' + how +
+        '. Its output is screen-control codes, so none is shown. This is NOT an error: do not retry it. ' +
+        'Treat the step as done, or ask the user to check it visually.').slice(0, 400);
+    }
+
     const finish = (code, signal) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (probeTimer) { clearTimeout(probeTimer); probeTimer = null; }
+      if (escalate) { clearTimeout(escalate); escalate = null; }
       runningJobs.delete(jobId);
-      broadcast('command_complete', { jobId: jobId, code: code, command: v.command, cwd: c.cwd });
+
+      const totalBytes = cap.stdout.bytes + cap.stderr.bytes;
+      const totalCsi = cap.stdout.csi + cap.stderr.csi;
+      const csiRatio = totalBytes ? totalCsi / totalBytes : 0;
+      
+      // If output is dominated by ANSI escapes, it's a TUI/animation program.
+      // The raw output is useless to the AI and too large to send.
+      const isTui = interactive || (totalBytes >= 8192 && csiRatio >= 0.5 && code === 0);
+
+      broadcast('command_complete', { jobId: jobId, code: isTui ? 0 : (code == null ? -1 : code), command: v.command, cwd: c.cwd });
       resolve(reply.send({
         code: code, signal: signal || null, timedOut: timedOut,
-        stdout: stdout,
-        stderr: timedOut ? stderr + '\n[Prometheus: killed after 120s timeout]' : stderr,
-        cwd: c.cwd, command: v.command, jobId: jobId
+        interactive: isTui,
+        brief: isTui ? makeTuiReport(code, csiRatio, interactive) : '',
+        stdout: isTui ? '' : captured('stdout'),
+        stderr: isTui ? (timedOut ? '[Prometheus: killed after 120s timeout]' : '') : captured('stderr') + (timedOut ? '\n[Prometheus: killed after 120s timeout]' : ''),
+        cwd: c.cwd, command: v.command, jobId: jobId,
+        bytesReceived: totalBytes
       }));
     };
 
-    if (usePty) {
-      // A PTY has ONE combined stream (no separate stderr). Everything is
-      // reported as stdout; control codes are stripped for readability.
-      child.onData(function (data) {
-        const chunk = stripAnsi(data);
-        if (!chunk) return;
-        if (stdout.length < MAX) stdout += chunk;
-        broadcast('command_output', { jobId: jobId, stream: 'stdout', chunk: chunk });
-      });
-      child.onExit(function (ev) {
-        // A timeout-kill must never look like success (explicit failure rule).
-        const code = (timedOut && (ev.exitCode === 0 || ev.exitCode == null)) ? 1 : ev.exitCode;
-        finish(code, ev.signal);
-      });
-    } else {
-      child.stdout.on('data', function (d) {
-        const chunk = d.toString();
-        if (stdout.length < MAX) stdout += chunk;
-        broadcast('command_output', { jobId: jobId, stream: 'stdout', chunk: chunk });
-      });
+    child.stdout.on('data', function (d) {
+      const text = d.toString();
+      if (!text) return;
+      capture('stdout', text); relay('stdout', text); checkInteractive();
+    });
 
-      child.stderr.on('data', function (d) {
-        const chunk = d.toString();
-        if (stderr.length < MAX) stderr += chunk;
-        broadcast('command_output', { jobId: jobId, stream: 'stderr', chunk: chunk });
-      });
+    child.stderr.on('data', function (d) {
+      const text = d.toString();
+      if (!text) return;
+      capture('stderr', text); relay('stderr', text); checkInteractive();
+    });
 
       child.on('error', function (err) {
         if (settled) return;
@@ -538,10 +661,9 @@ app.post('/run', async (request, reply) => {
         resolve(reply.code(500).send({ error: err.message, jobId: jobId }));
       });
 
-      // 'exit' = the shell is gone. If a grandchild still holds the pipes, do not wait forever.
-      child.on('exit', function (code, signal) { setTimeout(() => finish(code, signal), 1500); });
-      child.on('close', function (code, signal) { finish(code, signal); });
-    }
+    // 'exit' = the shell is gone. If a grandchild still holds the pipes, do not wait forever.
+    child.on('exit', function (code, signal) { setTimeout(() => finish(code, signal), interactive ? 0 : 1500); });
+    child.on('close', function (code, signal) { finish(code, signal); });
   });
 });
 
@@ -661,6 +783,40 @@ async function initializePlugins() {
         console.log('  token       : ' + (TOKEN || '(none)'));
         console.log('');
         console.log('Paste that token into Forge, then set a Project Path per workspace.');
+
+        // ---------- AGENT WEBSOCKET HUB (Chrome driver) ----------
+        const createChromeDriver = require('./chrome-driver');
+        const extSockets = new Set();
+        const forgeSockets = new Set();
+        const driver = createChromeDriver({
+          providers: require('./providers'),
+          hasExt: () => extSockets.size > 0,
+          pushToForge: (p) => { for (const f of forgeSockets) { try { f.send(JSON.stringify(p)); } catch (e) { } } },
+          sendToExt: (m) => { for (const e of extSockets) { try { e.send(JSON.stringify(m)); } catch (e) { } } }
+        });
+        const wss = new WebSocketServer({ noServer: true });
+        app.server.on('upgrade', (req, socket, head) => {
+          let u; try { u = new URL(req.url, 'http://127.0.0.1'); } catch (e) { socket.destroy(); return; }
+          if (u.pathname !== '/agent-ws') { socket.destroy(); return; }
+          const isExt = (req.headers.origin || '').startsWith('chrome-extension://');
+          const token = u.searchParams.get('token') || '';
+          if (!isExt && token !== TOKEN) { socket.destroy(); return; }
+          wss.handleUpgrade(req, socket, head, (ws) => {
+            const pool = isExt ? extSockets : forgeSockets;
+            pool.add(ws);
+            ws.on('close', () => pool.delete(ws));
+            ws.on('error', () => pool.delete(ws));
+            ws.on('message', (data) => {
+              let msg; try { msg = JSON.parse(data); } catch (e) { return; }
+              try {
+                if (isExt) driver.handleExt(msg);
+                else { const replies = driver.handleForge(msg) || []; for (const r of replies) ws.send(JSON.stringify(r)); }
+              } catch (e) { console.warn('[chrome-driver]', e.message); }
+            });
+            ws.send(JSON.stringify({ action: 'WS_HELLO', role: isExt ? 'ext' : 'forge' }));
+          });
+        });
+        console.log('[Prometheus Bridge] agent WebSocket hub on /agent-ws');
 
     } catch (err) {
         // Catch-all for both plugin failures and port/binding conflicts

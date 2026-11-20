@@ -6,14 +6,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Prometheus</title>
 
-  <!-- ESM Import Map for bundler-free production libraries -->
+  <!-- Vendored locally in forge/vendor/ so the app starts without internet. -->
   <script type="importmap">
     {
         "imports": {
-            "nanostores": "https://esm.sh/nanostores@0.10.3",
-            "idb-keyval": "https://esm.sh/idb-keyval@6.2.1",
-            "marked": "https://esm.sh/marked@12.0.2",
-            "dompurify": "https://esm.sh/dompurify@3.1.6"
+            "nanostores": "/vendor/nanostores.js",
+            "idb-keyval": "/vendor/idb-keyval.js",
+            "marked": "/vendor/marked.js",
+            "dompurify": "/vendor/dompurify.js"
         }
     }
     </script>
@@ -38,6 +38,7 @@
       </div>
       <div class="sidebar-section">
         <button id="btnNewProject" class="btn-primary btn-block">+ New project</button>
+        <button id="btnOpenFolder" class="btn-ghost btn-block" style="margin-top: 6px;">📁 Open folder…</button>
       </div>
       <div class="sidebar-content" id="projectListPanel"></div>
       <div class="files-header">

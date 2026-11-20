@@ -1,51 +1,7 @@
-// electron/ai-preload-shim.js
-// Bridge between the AI page's isolated preload world and Electron main.
-// No fingerprint spoofing here on purpose: identity comes from trusted-input.js.
-const { ipcRenderer } = require('electron');
-
-const __messageListeners = [];
-
-globalThis.chrome = {
-  runtime: {
-    id: 'prometheus-electron',
-    sendMessage: (msg, callback) => {
-      // Trusted input (click / type / key) runs in the main process and answers.
-      if (msg && msg.action === 'TRUSTED_INPUT') {
-        const p = ipcRenderer.invoke('transport:input', msg)
-          .catch((e) => ({ ok: false, error: e.message }));
-        if (typeof callback === 'function') p.then(callback);
-        return p;
-      }
-
-      ipcRenderer.send('transport:from-view', msg);
-      if (typeof callback === 'function') callback({ ok: true });
-      return Promise.resolve({ ok: true });
-    },
-    onMessage: { addListener: (fn) => { __messageListeners.push(fn); } }
-  }
-};
-
-ipcRenderer.on('transport:to-view', (_event, payload) => {
-  const { msg, replyId } = payload;
-  let replied = false;
-  let willReplyLater = false;
-  const sendResponse = (res) => {
-    if (replied) return;
-    replied = true;
-    ipcRenderer.send('transport:view-reply', { replyId, res });
-  };
-  for (const listener of __messageListeners) {
-    try { if (listener(msg, {}, sendResponse) === true) willReplyLater = true; }
-    catch (e) { console.warn('[Prometheus Electron] listener error:', e.message); }
-  }
-  if (!replied && !willReplyLater) {
-    sendResponse({ ok: false, error: 'This page has no handler for ' + msg.action + ' (unsupported site?).' });
-  }
-});
 function __prometheusRunContent() {
-globalThis.CockpitAdapters = []; // Initialize array for provider auto-discovery
+globalThis.CockpitAdapters = [];
 (function () {
-// electron/ai-page/providers/deepseek.js
+// providers/deepseek.js
 (function() {
   globalThis.CockpitAdapters.push({
     id: 'deepseek',
@@ -354,7 +310,7 @@ globalThis.CockpitAdapters = []; // Initialize array for provider auto-discovery
 
 })();
 (function () {
-// electron/ai-page/providers/qwen.js
+// providers/qwen.js
 (function() {
   globalThis.CockpitAdapters.push({
     id: 'qwen',
@@ -518,7 +474,7 @@ globalThis.CockpitAdapters = []; // Initialize array for provider auto-discovery
 
 })();
 
-// electron/ai-page/dom-utils.js
+// agent-page/dom-utils.js
 // DOM primitives shared by the content script: visibility, ordered selector
 // resolution, Markdown conversion, and provider-agnostic code-block extraction.
 // No provider knowledge lives here; adapters supply the selector lists.
@@ -534,6 +490,15 @@ globalThis.CockpitAdapters = []; // Initialize array for provider auto-discovery
 
   const NOISE_CLASS =
     /(action|toolbar|feedback|copy-btn|operate|regenerate|like-btn|footer|thinking|thought|reasoning|status-card|tool-status|compare|response-choice|rating|drag|menu-trigger|dropdown|skeleton|code-header|header-wrapper|collapse)/i;
+
+  // The Electron bundle ships a shim whose runtime.id is this exact value.
+  // A real Chrome extension has a different id and NO CDP bridge, so it uses
+  // clipboard paste + synthetic input instead. Electron keeps the CDP path.
+  // Both Electron (shim->main CDP) and the Chrome extension (background CDP)
+  // provide a TRUSTED_INPUT backend, so always attempt trusted input and fall
+  // back to synthetic/clipboard if the backend is absent or fails.
+  const HAS_CDP = !!(globalThis.chrome && globalThis.chrome.runtime &&
+    globalThis.chrome.runtime.sendMessage);
 
   // ---------- visibility / query ----------
 
@@ -795,6 +760,7 @@ globalThis.CockpitAdapters = []; // Initialize array for provider auto-discovery
   }
 
   async function clickTrusted(el) {
+    if (!HAS_CDP) return false; // real extension: realClick falls back to synthetic
     if (!el || !el.getBoundingClientRect) return false;
     try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { }
     const r = el.getBoundingClientRect();
@@ -817,18 +783,43 @@ globalThis.CockpitAdapters = []; // Initialize array for provider auto-discovery
 
   // Trusted (isTrusted:true) text insertion into the focused field. Caller must verify.
   async function typeTrusted(text) {
+    if (!HAS_CDP) return false; // real extension: content-chat uses paste or synthetic typing
     const res = await trusted({ op: 'type', text: String(text), replace: true }, 4000);
     return !!(res && res.ok);
   }
 
   // Real paste (trusted "paste" event). The caller must have focused the composer. Sites may turn long
   // pastes into an attachment instead of text, so the caller checks the result per provider.
+  // Real-extension paste: put the text on the system clipboard, then execCommand('paste').
+  // Verified by the paste probe: this yields a TRUSTED paste event, and DeepSeek turns
+  // multi-line text into an attachment chip — the human-like behavior we want.
+  async function pasteViaClipboard(text) {
+    const active = document.activeElement;
+    let wrote = false;
+    try { await navigator.clipboard.writeText(String(text)); wrote = true; } catch (e) { }
+    if (!wrote) {
+      // No-gesture fallback: copy via a hidden textarea (clipboardWrite permission).
+      const ta = document.createElement('textarea');
+      ta.value = String(text);
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+      document.body.appendChild(ta);
+      ta.focus(); ta.select();
+      try { wrote = document.execCommand('copy'); } catch (e) { wrote = false; }
+      ta.remove();
+      if (active && active.focus) { active.focus(); if (active.select) active.select(); }
+    }
+    if (!wrote) return false;
+    try { return !!document.execCommand('paste'); } catch (e) { return false; }
+  }
+
   async function pasteTrusted(text) {
     const res = await trusted({ op: 'paste', text: String(text) }, 4000);
-    return !!(res && res.ok);
+    if (res && res.ok) return true;
+    return pasteViaClipboard(text); // no CDP backend: clipboard, then caller falls back
   }
 
   async function pressKeyTrusted(key) {
+    if (!HAS_CDP) return false; // real extension: pressEnter falls back to synthetic
     const res = await trusted({ op: 'key', key: key });
     return !!(res && res.ok);
   }
@@ -931,7 +922,7 @@ globalThis.CockpitAdapters = []; // Initialize array for provider auto-discovery
     describeTree
   };
 })();
-// electron/ai-page/content-chat.js
+// agent-page/content-chat.js
 // Runs on AI provider tabs. Owns the response-capture state machine.
 //
 // Design rules:
@@ -1207,6 +1198,15 @@ globalThis.CockpitAdapters = []; // Initialize array for provider auto-discovery
     return true;
   }
 
+  // A reply that stopped without its closing fence: if the open block's braces balance, close it.
+  function repairFences(text) {
+    const t = String(text || '');
+    if (((t.match(/```/g) || []).length % 2) === 0) return t;
+    const body = t.slice(t.lastIndexOf('```') + 3);
+    const o = (body.match(/[{[]/g) || []).length, c = (body.match(/[}\]]/g) || []).length;
+    return (o > 0 && o === c) ? t.replace(/\s+$/, '') + '\n```' : t;
+  }
+
   function stopWatcher() {
     if (watcher) { clearInterval(watcher); watcher = null; }
   }
@@ -1354,7 +1354,8 @@ globalThis.CockpitAdapters = []; // Initialize array for provider auto-discovery
     const haveNewContent = !!text && text !== pending.baselineText;
     const pastMinimum = elapsed > MIN_TURN_MS;
 
-    const structurallyComplete = isStructurallyComplete(text);
+    const structurallyComplete = isStructurallyComplete(
+      (!sig.any && stableFor >= SETTLE_MS * 2) ? repairFences(text) : text);
 
     // Complete: nothing generating, text settled, structurally sound.
     // A completion marker only changes what is logged.
@@ -1459,6 +1460,7 @@ globalThis.CockpitAdapters = []; // Initialize array for provider auto-discovery
       text = String(rawText || '').trim();
     }
 
+    if (captureStatus === 'complete') text = repairFences(text);
     // 'length-limit' is a first-class status: we want Forge to see it even
     // if no text was scraped (in which case the reload proceeds without a
     // thinking tail).
@@ -1851,9 +1853,23 @@ globalThis.CockpitAdapters = []; // Initialize array for provider auto-discovery
 
   // ---------- messaging ----------
 
+  // Single tick entry point. Three unthrottled drivers call it: the service
+  // worker's message, the in-page dedicated worker clock, and the page's own
+  // interval (which Chrome may clamp). Whichever fires first advances capture.
+  globalThis.__prometheusTick = () => {
+    if (!pending) return false;
+    try { tick(); } catch (e) { warn('tick error:', e); }
+    return !!pending;
+  };
+
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg) return;
 
+    if (msg.action === 'PROMETHEUS_TICK') {
+      globalThis.__prometheusTick();
+      sendResponse({ ok: true, pending: !!pending });
+      return;
+    }
 
     if (msg.action === 'INJECT_PROMPT') {
       injectPrompt(msg, sendResponse);
@@ -1919,7 +1935,7 @@ globalThis.CockpitAdapters = []; // Initialize array for provider auto-discovery
   startIdlePolling();
   log('Ready. Phase:', session.phase);
 })();
-// electron/ai-page/dock-manager.js
+// agent-page/dock-manager.js
 (() => {
   if (window.top !== window) return;   // run only in the main page, not in iframes
   if (globalThis.__cockpitDockManagerLoaded) return;
