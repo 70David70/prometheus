@@ -90,6 +90,7 @@ export function askUser(label, defaultValue = '') {
     const okBtn = $('askDialogOkBtn');
     const cancelBtn = $('askDialogCancelBtn');
 
+    if (dialog.open) dialog.close();
     labelEl.textContent = label;
     input.value = defaultValue;
 

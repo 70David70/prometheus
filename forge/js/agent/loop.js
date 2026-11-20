@@ -112,7 +112,7 @@ export async function buildAndSendReport(status, output) {
 }
 
 async function loopWriteFiles(files) {
-  if (!await ensureProjectDir()) return { ok: false, results: files.map(f => ({ path: f.filename, ok: false, error: 'No folder permission' })) };
+  if (!await ensureProjectDir()) return { ok: false, results: files.map(f => ({ path: f.filename, ok: false, error: 'No project folder is set. Ask the user to pick the project folder (sidebar: Open folder…).' })) };
   const results = [];
   for (const f of files) {
     if (f.isFallback) {
@@ -126,7 +126,7 @@ async function loopWriteFiles(files) {
 }
 
 async function loopApplyPatches(patches) {
-  if (!await ensureProjectDir()) return { ok: false, results: patches.map(p => ({ path: p.path, ok: false, error: 'No folder permission' })) };
+  if (!await ensureProjectDir()) return { ok: false, results: patches.map(p => ({ path: p.path, ok: false, error: 'No project folder is set. Ask the user to pick the project folder (sidebar: Open folder…).' })) };
   const results = [];
   for (const p of patches) {
     try { await applyPatch(p); results.push({ path: p.path, ok: true }); }

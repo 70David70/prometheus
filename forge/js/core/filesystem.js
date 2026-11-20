@@ -5,6 +5,7 @@
 // and must NOT be renamed without a migration plan.
 
 import { $, toast, downloadText } from '../ui/dom.js';
+import { bridgeSettings, bridgeHeaders } from '../agent/bridge.js';
 
 let projectDirHandle = null;
 
@@ -85,6 +86,14 @@ export async function restoreDirectoryHandle() {
   await updateDirStatus();
 }
 
+// Keep the linked folder when a project is renamed (handles are saved under the project name).
+export async function renameDirHandle(oldName, newName) {
+  try {
+    const h = await idbGet("projectDir:" + oldName);
+    if (h) await idbSet("projectDir:" + newName, h);
+  } catch (e) {}
+}
+
 export async function selectProjectDirectory() {
   if (!("showDirectoryPicker" in window)) {
     toast("File System Access API not supported.");
@@ -105,7 +114,50 @@ export async function selectProjectDirectory() {
   }
 }
 
+// Files go through the bridge whenever a command path and token exist. No browser permission is involved.
+function bridgeCwd() {
+  const cwd = ($("projectPath") ? $("projectPath").value : "").trim();
+  return (cwd && bridgeSettings.token) ? cwd : "";
+}
+export function hasProjectFiles() { return !!bridgeCwd() || !!projectDirHandle; }
+
+async function bridgeWrite(path, content) {
+  const cwd = bridgeCwd();
+  if (!cwd) return null;
+  const rel = splitSafePath(path).join("/");
+  let res;
+  try {
+    res = await fetch(bridgeSettings.url + "/write", {
+      method: "POST", headers: bridgeHeaders(),
+      body: JSON.stringify({ cwd: cwd, path: rel, content: String(content == null ? "" : content) })
+    });
+  } catch (e) { return null; }   // bridge unreachable: fall back to the folder handle
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) throw new Error(data.error || ("Bridge write failed (HTTP " + res.status + ")"));
+  window.CockpitAPI.emit('fileWritten', { path: rel, content: content });
+  return rel;
+}
+
+async function bridgeRead(path) {
+  const cwd = bridgeCwd();
+  if (!cwd) return null;
+  const rel = splitSafePath(path).join("/");
+  let res;
+  try {
+    res = await fetch(bridgeSettings.url + "/read", {
+      method: "POST", headers: bridgeHeaders(),
+      body: JSON.stringify({ cwd: cwd, path: rel })
+    });
+  } catch (e) { return null; }
+  const data = await res.json().catch(() => ({}));
+  if (res.ok && typeof data.content === "string") return data.content;
+  const msg = data.error || ("Bridge read failed (HTTP " + res.status + ")");
+  if (projectDirHandle && /hidden|dot file/i.test(msg)) return null;   // dot files: try the folder handle
+  throw new Error(msg);
+}
+
 export async function ensureProjectDir() {
+  if (bridgeCwd()) return true;   // writes go through the bridge, no permission prompt needed
   if (!("showDirectoryPicker" in window)) return false;
 
   if (!projectDirHandle) {
@@ -156,6 +208,12 @@ function splitSafePath(p) {
 }
 
 export async function writeFileByPath(path, content) {
+  const viaBridge = await bridgeWrite(path, content);
+  if (viaBridge) return viaBridge;
+  return writeFileByHandle(path, content);
+}
+
+async function writeFileByHandle(path, content) {
   if (!projectDirHandle) throw new Error("No project folder linked.");
 
   const parts = splitSafePath(path);
@@ -176,6 +234,12 @@ export async function writeFileByPath(path, content) {
 }
 
 export async function readFileByPath(path) {
+  const t = await bridgeRead(path);
+  if (t !== null) return t;
+  return readFileByHandle(path);
+}
+
+async function readFileByHandle(path) {
   if (!projectDirHandle) throw new Error("No project folder linked.");
 
   const parts = splitSafePath(path);
@@ -198,6 +262,7 @@ function assertUniqueFind(text, find) {
 }
 
 export async function applyPatch(patch) {
+  if (!patch.find || !patch.find.trim()) throw new Error("FIND text is empty. A patch needs the exact existing code to replace.");
   const original = await readFileByPath(patch.path);
   let updated = null;
 
@@ -244,7 +309,7 @@ export async function writeAllFiles(parsed) {
     return;
   }
 
-  if (!confirm(`Write ${parsed.files.length} file(s) into "${projectDirHandle.name}"? Existing files will be overwritten.`)) {
+  if (!confirm(`Write ${parsed.files.length} file(s) into "${projectDirHandle ? projectDirHandle.name : ($("projectPath").value || "the project folder")}"? Existing files will be overwritten.`)) {
     return;
   }
 

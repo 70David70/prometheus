@@ -396,6 +396,9 @@ app.get('/info', async () => {
 app.get('/find', async (request, reply) => {
   const name = String(request.query.name || '').trim();
   if (!name) return reply.code(400).send({ error: 'Missing ?name=' });
+  if (path.isAbsolute(name)) {
+  try { if (fs.statSync(name).isDirectory()) return { matches: [name], timedOut: false, searchedRoot: path.dirname(name) }; } catch (e) { }
+  }
   return findDirs(name, {});
 });
 
@@ -415,6 +418,40 @@ app.post('/read', async (request, reply) => {
   if (!r.ok) return reply.code(403).send({ error: r.reason });
   return r;
 });
+
+// ---------- safe file write (Forge writes through the bridge: no browser folder permission needed) ----------
+function safeWrite(requested, content, cwd) {
+  const parts = String(requested || '').trim().replace(/\\/g, '/').split('/').filter(Boolean);
+  if (!parts.length) return { ok: false, reason: 'Missing file path.' };
+  if (parts.some(p => p === '..' || p.toLowerCase() === '.git')) return { ok: false, reason: 'Unsafe path (.. or .git).' };
+  if (typeof content !== 'string') return { ok: false, reason: 'Missing content.' };
+  if (content.length > 800000) return { ok: false, reason: 'File too large to write through the bridge (>800 KB).' };
+  let realRoot;
+  try { realRoot = fs.realpathSync(cwd); } catch (e) { return { ok: false, reason: 'Project folder not found.' }; }
+  const abs = path.join(realRoot, ...parts);
+  try {
+    let probe = path.dirname(abs);
+    while (!fs.existsSync(probe)) probe = path.dirname(probe);
+    const rel = path.relative(realRoot, fs.realpathSync(probe));
+    if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return { ok: false, reason: 'Path escapes the project folder.' };
+    if (fs.existsSync(abs) && fs.lstatSync(abs).isSymbolicLink()) return { ok: false, reason: 'Refusing to write through a symlink.' };
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content, 'utf8');
+    return { ok: true, path: parts.join('/') };
+  } catch (e) { return { ok: false, reason: 'Write failed: ' + e.message }; }
+}
+
+app.post('/write', async (request, reply) => {
+  const payload = request.body || {};
+  const c = validateCwd(payload.cwd);
+  if (!c.ok) return reply.code(400).send({ error: c.reason });
+  if (!c.explicit) return reply.code(400).send({ error: 'Set a project path first.' });
+  const r = safeWrite(payload.path, payload.content, c.cwd);
+  if (!r.ok) return reply.code(403).send({ error: r.reason });
+  return r;
+});
+
+app.get('/favicon.ico', async (request, reply) => reply.code(204).send());
 
 app.post('/run', async (request, reply) => {
   const payload = request.body || {};
@@ -439,6 +476,9 @@ app.post('/run', async (request, reply) => {
 
     // Track running jobs so the UI can send signals (like Ctrl+C)
     runningJobs.set(jobId, { child, isPosix });
+    // Nothing is ever typed into a command, so give it end-of-input now.
+    // Otherwise `cat`, `python`, `node` etc. wait for stdin until the 120 s kill.
+    try { child.stdin.on('error', () => { }); child.stdin.end(); } catch (e) { }
 
     let settled = false;
     let timedOut = false;

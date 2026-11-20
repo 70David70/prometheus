@@ -274,6 +274,15 @@
     return true;
   }
 
+  // A reply that stopped without its closing fence: if the open block's braces balance, close it.
+  function repairFences(text) {
+    const t = String(text || '');
+    if (((t.match(/```/g) || []).length % 2) === 0) return t;
+    const body = t.slice(t.lastIndexOf('```') + 3);
+    const o = (body.match(/[{[]/g) || []).length, c = (body.match(/[}\]]/g) || []).length;
+    return (o > 0 && o === c) ? t.replace(/\s+$/, '') + '\n```' : t;
+  }
+
   function stopWatcher() {
     if (watcher) { clearInterval(watcher); watcher = null; }
   }
@@ -421,7 +430,8 @@
     const haveNewContent = !!text && text !== pending.baselineText;
     const pastMinimum = elapsed > MIN_TURN_MS;
 
-    const structurallyComplete = isStructurallyComplete(text);
+    const structurallyComplete = isStructurallyComplete(
+      (!sig.any && stableFor >= SETTLE_MS * 2) ? repairFences(text) : text);
 
     // Complete: nothing generating, text settled, structurally sound.
     // A completion marker only changes what is logged.
@@ -526,6 +536,7 @@
       text = String(rawText || '').trim();
     }
 
+    if (captureStatus === 'complete') text = repairFences(text);
     // 'length-limit' is a first-class status: we want Forge to see it even
     // if no text was scraped (in which case the reload proceeds without a
     // thinking tail).

@@ -1,7 +1,7 @@
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 25
-Updated: 2026-11-15 (rev 25: Electron REMOVED, repository restructured, Chrome driver bugs fixed)
+Revision: 26
+Updated: 2026-11-20 (rev 26: file access through the bridge [AI file writes user-verified], TUI-program handling, folder flow, vendored libraries confirmed, bug sweep: §30)
 Status: Chrome-only. Real Chrome + MV3 extension drives the AI pages; a local Node server
 serves Forge and executes tools. Electron has been deleted from the repository — there is
 no fallback shell any more. Throttling of hidden AI tabs is solved (§28.3).
@@ -23,7 +23,7 @@ architectural decision is made. Mark anything unverified as UNVERIFIED.
 READING ORDER FOR A NEW SESSION: §2 (rules), §17.1 (how to work with the user),
 §4 (layout of the repo), then the section for the area you are about to touch
 (§22 for the UI, §20 for providers/memory, §18 for agents, §28 for the Chrome driver,
-§29 for where files moved).
+§29 for where files moved, §30 for what changed in rev 26).
 
 ===============================================================================
 1. PRODUCT IDEA AND ORIGINAL MOTIVATION
@@ -150,6 +150,11 @@ Forge was maximized; Electron gave control over throttling and a single window.
             SEND_RESULT, command timeouts, session probe, stall watchdog).
             ELECTRON DELETED. Repository restructured (§29): server/, extension/,
             agent-page/ at top level; extension internals grouped.
+2026-11-20: Screen-redrawing (TUI) programs are stopped early and the AI gets a
+            short verdict (§30.1). Bug sweep (§30.2). Sidebar "Open folder…" sets
+            the command path automatically (§30.3). Forge writes and reads project
+            files THROUGH THE BRIDGE (/write, /read) because Chrome forgets the
+            folder permission on every launch (§30.4). Truncated-fence repair (§30.5).
 
 ===============================================================================
 4. CURRENT REPOSITORY AND MODULE OWNERSHIP
@@ -160,7 +165,7 @@ qwen-manual-Harness/
 ├── README.md, LICENSE, ideas.txt
 ├── .github/FUNDING.yml
 ├── server/                    # local Node backend, 127.0.0.1:4321
-│   ├── server.js              # Fastify: auth hook, /run, /read, /tree, /find, SSE,
+│   ├── server.js              # Fastify: auth hook, /run, /read, /write, /tree, /find, SSE,
 │   │                          #   static Forge, plugin host, /agent-ws WebSocket hub
 │   ├── chrome-driver.js       # agent registry + request contract + command timeouts
 │   ├── providers.js           # loads providers/*/metadata.js (Node side)
@@ -191,6 +196,7 @@ qwen-manual-Harness/
 ├── forge/                     # web UI served by the server
 │   ├── index.html, tests.html
 │   ├── css/                   # style.css (base) < codex.css (layout) < panels.css (modals/drawer)
+│   ├── vendor/                # local copies of nanostores, idb-keyval, marked, dompurify (import map in index.html)
 │   ├── themes/                # one FOLDER per theme (§22.8): index.js, _kit.js, _template/,
 │   │                          #   midnight/ light/ terminal/ aurora/ ember/ nord/ sakura/
 │   └── js/
@@ -204,7 +210,7 @@ qwen-manual-Harness/
 │       ├── context/           # WHAT THE AI SEES (§24): index, sections, templates,
 │       │                      #   budget, log, chat-state, retrieval, settings
 │       └── ui/                # dom, palette, composer, chat-search, context-meter, prefs,
-│                              #   folder-panel, settings, tools-modal, drawer,
+│                              #   folder-panel (UNUSED since rev 26), settings, tools-modal, drawer,
 │                              #   registries/ (panels, tabs, components: NOT wired)
 ├── plugins/                   # example-tool, git-auto-commit, mcp-filesystem, code-intel
 │   └── code-intel/lib/        #   languages.js (add a language here), walk, symbols,
@@ -286,6 +292,11 @@ F. WebSocket hub auth: server.js accepts /agent-ws upgrades from chrome-extensio
 G. The extension holds the `debugger` permission. Chrome shows no infobar because the
    launcher passes --silent-debugger-extension-api. Only Input.*, Emulation.* and
    Page.enable/Page.setWebLifecycleState are used (§23.1).
+H. FILE WRITES (rev 26): Forge writes and reads project files through the bridge
+   (POST /write, POST /read) rooted at the project path. server.js safeWrite resolves
+   real paths and refuses "..", ".git", symlink targets and anything that escapes the
+   root; content is capped at 800 KB. /read still refuses dot files. The browser
+   folder handle is only a fallback (§7J).
 
 ===============================================================================
 6. AGENT PROTOCOL AND CONTRACTS
@@ -300,6 +311,8 @@ or a known header followed by "(", "/", "-", a digit, or " TO " (so prose like
 Command metadata: (expect <code>), (expect failure), (expect success),
 (verify "substring"). Each command runs in a fresh stateless shell; no cd
 persistence; chaining/redirection characters are blocked.
+(rev 26) The (expect ...) / (verify ...) metadata on a "# COMMAND:" line applies to
+the NEXT command only (it used to leak onto every later command in the block).
 
 MACHINE BLOCK keys: status, next_action, files, commands, questions,
 expected_verification, read_files, tool_calls, memory.
@@ -343,7 +356,10 @@ D. Server: COMPLETE. Fastify; DEFAULT-DENY token hook (only /health, /events [ow
    /run uses detached process groups, 120 s kill of the whole tree, single-settle;
    /find is async; /tree?cwd=&depth= returns { tree, truncated }; unknown routes
    return 404; CORS limited to loopback; `find -exec/-delete` blocked.
-   WebSocket hub on /agent-ws.
+   WebSocket hub on /agent-ws (a socket 'error' no longer crashes the server).
+   POST /write (§5H). /run closes stdin at once, so commands never wait for input.
+   /run stops screen-redrawing programs after 2 KB / 400 ms (§30.1). /find also
+   accepts a full absolute path. GET /favicon.ico answers 204.
 E. Dock automation: WORKING for Qwen (adapter.dock + dock-manager.js), per-agent.
    Auto-dock on connect is implemented in Forge (§28.5). The FIRST attempt can lose a
    race with page load and report "Could not open sidebar"; the retry succeeds
@@ -353,13 +369,16 @@ F. DOM extraction: COMPLETE. Monaco global read removed (invisible from the isol
 G. Plugin architecture + tool registry + MCP: COMPLETE. UI plugins and tools load
    after Forge dispatches `bridge-authenticated` (they need the token).
 H. Structural completion contract: COMPLETE (balanced fences, no trailing structural
-   header, MACHINE BLOCK or VERIFICATION present).
+   header, MACHINE BLOCK or VERIFICATION present). A single unclosed final block whose
+   braces balance is closed by repairFences (§30.5).
 I. Provider error auto-retry: COMPLETE, capped at 3 retries, 5 s apart, then fail.
 J. Memory: auto-compact on DONE, checkpoints during work (§6), PROMETHEUS.md per
    project folder. Folder handle is stored PER WORKSPACE ("projectDir:<name>" in the
-   cockpit-fs IndexedDB). Whether Chrome remembers the permission across launches is
-   UNVERIFIED; if it does not, re-link via the left sidebar once per launch. If the
-   folder is not linked, the save is skipped and Forge toasts a warning.
+   cockpit-fs IndexedDB). OBSERVED rev 26: Chrome does NOT keep the write permission
+   across launches (NotAllowedError on every save and patch). Since rev 26 PROMETHEUS.md
+   and all AI file writes/reads go through the bridge (/write, /read) whenever a command
+   path and token exist; the handle is only a fallback. The save is skipped (Forge
+   toasts a warning) only when there is neither a command path nor a linked folder.
 K. Length-limit recovery (DeepSeek): see §20.2; end-to-end still UNVERIFIED.
 L. New-session detection: implemented in chrome-driver (SESSION_PROBE -> SESSION_INFO).
    End-to-end UNVERIFIED for both providers (§10).
@@ -384,7 +403,7 @@ STAGE 3 Ambient agent / gateway: NOT STARTED.
 STAGE 4 Reload-the-gun / account pooling: NOT STARTED (isolated, optional).
 STAGE 5 Electron migration: SUPERSEDED — Electron deleted in rev 25.
 STAGE 5b Chrome migration: COMPLETE (§28). Restructure COMPLETE (§29).
-STAGE 6 Next: offline startup (vendor CDN libs), 30-minute regression, swarm (§18.3),
+STAGE 6 Next: 30-minute regression, swarm (§18.3),
         more MCP servers (SQLite, GitHub, Puppeteer, Blender), Android remote viewer.
 
 ===============================================================================
@@ -460,6 +479,20 @@ RESOLVED (kept so nobody re-proposes the old theory):
   via chrome.tabs.onUpdated. Also offscreen reason 'CLIPBOARD' is invalid; 'BLOBS'
   is used.
 - DeepSeek ban theory "volume and cadence": WRONG for that account (§25.1).
+- Offline startup (rev 26): forge/index.html loads nanostores, idb-keyval, marked and
+  dompurify from /vendor/ through its import map. No esm.sh dependency remains.
+- Dead Forge code (rev 26): openSettingsModalLegacy, openToolsModalLegacy,
+  setupWorkspaceTabs and hideModal are gone from main.js, and no unused prefs/theme
+  imports remain.
+- cmatrix-style programs ran for minutes and flooded the AI report: FIXED (§30.1).
+- "No folder permission" on every write after a Chrome restart: FIXED by bridge
+  writes (§30.4). AI file writes user-verified after a fresh Chrome launch; the
+  PROMETHEUS.md save uses the same path but is not yet confirmed.
+- A reply that ended without its closing ``` hung the capture in SETTLING: mitigated
+  by repairFences (§30.5).
+- Commands waiting on stdin (cat, python REPL) hung until the 120 s kill: FIXED.
+- A WebSocket 'error' event with no listener could crash the server: FIXED.
+- Clicking a provider twice quickly left an orphan AI tab: FIXED (§28.1).
 
 OPEN:
 P2 Captured replies may lose their ``` fences (seen once: a NEED_INFO reply whose
@@ -496,6 +529,19 @@ P2 DeepSeek end-to-end UNVERIFIED on the Chrome driver (paste chip, length-limit
 P2 A chat reply once showed "Tool read_code does not exists." Not our wording.
    Hypothesis (UNVERIFIED): Qwen's own UI saw the tool_calls JSON and tried a native
    function call. The tools section now tells the AI not to use built-in calling.
+P2 A reply ended without its closing ``` (rev 26, memory-compact reply on Qwen).
+   repairFences only closes the block when its braces balance. UNVERIFIED whether the
+   page lacked the fence or the capture dropped it. If it recurs, get the
+   "FENCE-LOSS evidence" console line.
+P3 renderChatHistory rebuilds the whole chat on every message; it will slow down
+   near the 300-message cap. A windowed renderer is the fix.
+P3 forge/js/ui/folder-panel.js is unused, but main.js still imports setupFolderPanel.
+   Remove both together, then run scripts/check-forge-imports.js.
+P3 The context builder asks /api/tools before the token is loaded: one harmless 401
+   at startup.
+P3 A TUI program that prints under 2 KB, or mostly plain text, is not detected and
+   runs until the 120 s timeout.
+P3 Files over 800 KB cannot be written (the bridge refuses with a clear error).
 P3 Dock first attempt can fail with "Could not open sidebar" while the page is still
    settling; the retry succeeds (observed 2026-11-15). Cosmetic but noisy. A proper
    fix would wait for a sidebar-ready signal instead of retrying blindly.
@@ -509,10 +555,8 @@ P3 "Load project tree" still runs before every send and writes a tree into the
    manifest field. It is stripped from prompts and PROMETHEUS.md but is wasted work
    when repo_map exists.
 P3 Repo map shows non-code files as "0 lines" (cosmetic).
-P3 forge/js/main.js dead code: openSettingsModalLegacy, openToolsModalLegacy,
-   setupWorkspaceTabs, hideModal. Deletions were prepared; applied status UNVERIFIED.
-   After removing them, the imports getPrefs, setPref and currentThemeId become
-   unused. `pendingSince` is also redundant now that watchPendingAt exists.
+P3 forge/js/main.js: the dead functions are deleted (verified rev 26). Only the
+   redundant `pendingSince` remains (watchPendingAt replaced it).
 P3 MCP child process may still be orphaned on a hard kill.
 P3 DeepSeek class-hash fragility: bd74640a (send), _52c986b (stop), db183363 (action
    row). First place to look if the DeepSeek adapter breaks.
@@ -524,8 +568,7 @@ P3 Server command whitelist includes interpreters; still a guardrail only.
 P3 Extension click path is a direct press/release at the target centre — no curved
    mouse path or jitter (the Electron version had one). Trusted, but less human-like.
    Do not add stealth without evidence of an actual block (§2F).
-P3 forge/index.html still imports nanostores, idb-keyval, marked and dompurify from
-   esm.sh, so Forge cannot start offline. Vendor them locally (§17.5).
+P3 (CLOSED rev 26) Forge libraries are vendored in forge/vendor/.
 
 ===============================================================================
 11. COMPATIBILITY IDENTIFIERS — DO NOT MASS-RENAME
@@ -694,7 +737,7 @@ has been restructured and Electron deleted. DeepSeek is not yet verified on this
 driver.
 
 Likely next work, in order:
-(1) Vendor the four esm.sh libraries so Forge starts offline (§10 P3, §17.5).
+(1) DONE in rev 26 (libraries vendored). Verify the rev 26 changes end to end (§30.6).
 (2) Instant reload detection: extension notices a tab reloading mid-capture and the
     driver pushes a failed RECEIVE_RESPONSE, instead of waiting for the watchdog.
 (3) 30-minute regression: covered window, hidden AI tab, long reply, memory turn.
@@ -740,19 +783,21 @@ scripts. The old systemd service qwen-bridge must stay disabled. Electron is gon
 - Repository restructured; Electron and its artifacts deleted (§29).
 - Packaging: NOT STARTED (and no longer Electron packaging — decide the shape:
   a plain Node app + unpacked extension, or a store-listed extension).
+- Offline Forge start (vendored libraries), bridge file writes, TUI handling, folder
+  button (rev 26). 30.1-30.3 user-verified; 30.4 file writes user-verified (memory
+  save not yet); 30.5 not yet.
 - 30-minute covered-window regression: NOT RUN.
 
 17.4 KNOWN ISSUES (carry forward)
 K3 Hidden-tab capture VERIFIED OK for Qwen on KDE Wayland. DeepSeek hidden streaming
    UNVERIFIED. Other OSes untested.
-K4 Forge imports nanostores, idb-keyval, marked, dompurify from esm.sh: needs internet
-   at startup. Vendor locally (§10 P3).
+K4 RESOLVED rev 26: the libraries are vendored in forge/vendor/.
 K7 SSE/WS token in query string: acceptable on loopback.
 K10 UNVERIFIED: new-session detection end to end (Qwen landing-URL hook, DeepSeek base
    URL hook). Read the "[chrome-driver] session probe" line in the launcher terminal.
 K11 UNVERIFIED: length-limit recovery end to end (needs a real DeepSeek limit hit).
 K12 UNVERIFIED: memory checkpoint quality over a real multi-feature session.
-K13 UNVERIFIED: whether Chrome persists the project-folder permission across launches.
+K13 ANSWERED rev 26: it does not. File access no longer depends on it (§30.4).
 K14 The extension needs `debugger`. Chrome shows no infobar only because the launcher
    passes --silent-debugger-extension-api. Launching Chrome by hand loses that.
 Resolved, kept for context: port 4321 held by the old systemd service; first prompt
@@ -760,7 +805,7 @@ after docking (Qwen replaces the composer element; content-chat re-finds the liv
 composer); dock stuck at "loading" (DOCK_HELLO re-sends the request, max 3).
 
 17.5 REMAINING PLAN (finish and verify one step before the next)
-a. Vendor the four CDN libraries into forge/vendor/ and rewrite the import map.
+a. DONE (rev 26): libraries vendored, import map rewritten.
 b. Instant reload detection (extension -> driver -> failed RECEIVE_RESPONSE).
 c. 30-minute regression run, then update README.
 d. Verify DeepSeek on the Chrome driver (throwaway account).
@@ -768,7 +813,7 @@ e. tests/chrome-driver.test.js; consider a NEW_CHAT scenario.
 f. Add a Qwen startNewChat hook (needed by swarm and length-limit recovery).
 g. Swarm (§18.3 step 5).
 h. Evidence-gated cleanups: NOISE_CLASS, Monaco (§10).
-i. Housekeeping: delete the dead Forge functions and then-unused imports (§10 P3);
+i. Housekeeping: (dead Forge functions: DONE rev 26); remove folder-panel.js and its import;
    remove the reserved open-diagnostics command; rmdir providers/chatgpt and
    providers/claude if still present; move/remove the stray root Funding.yml if still
    present; refresh docs/STRUCTURE.md (a replacement was drafted, applied status
@@ -1002,6 +1047,8 @@ rename these ids without moving the logic first:
   #workspaceTerminal are MOVED into the drawer by ui/drawer.js (which first empties
   #rightSidebar, so those nodes must be fetched before; keep that order).
 - #providerStatusText and #chatActionHost must stay in the DOM.
+- #btnOpenFolder (left sidebar, rev 26) is the single folder button. #folderPanel is
+  no longer created.
 - window.prompt/alert replacements: askUser uses the #askDialog <dialog>.
 
 22.4 CHAT
@@ -1046,8 +1093,8 @@ Parse, Write files (disabled until the reply has files, shows a count), Apply pa
 Report results. A parse shows a count badge on Reply; a command switches to Terminal.
 
 22.6 LEFT SIDEBAR
-Project list, files tree (plain text from GET /tree, NOT clickable), project folder
-controls (ui/folder-panel.js: status dot, path, Find, Link/Re-link), footer: Command
+Project list, one "📁 Open folder…" button (#btnOpenFolder), files tree (plain text
+from GET /tree, NOT clickable), footer: Command
 palette, Settings, Tools & plugins. Width resizable (prometheus-ui-layout). It sits
 ABOVE the theme layer (z-index) so mascots/particles never cover it.
 
@@ -1057,8 +1104,12 @@ Settings (ui/settings.js, actions built in main.js settingsActions()): Appearanc
 token, Test), Auto-loop (toggles mirrored to the hidden checkboxes), AI context (§24
 limits), Memory & data (load/save PROMETHEUS.md, reload context, starter,
 export/import, Clear all in a danger zone). Every action shows a spinner then a green
-check or red cross with the reason and time. The "Project folder" section moved to the
-left sidebar.
+check or red cross with the reason and time. The "Project folder" section is back in
+Settings (rev 26; it existed but was missing from the nav). Its Link folder action also
+sets the command path. The sidebar button picks a folder, links it, then asks the server
+(/find) for its absolute path: one match sets the command path, several ask for a
+number, none tells you to type it. The button shows the folder name (from the handle or
+the command path).
 Tools & plugins (ui/tools-modal.js): grouped by plugin (§9.5), collapsed, search,
 read-only / may-change tags (a GUESS from the tool name, a label only), Run opens a
 typed form (enum, boolean, number, JSON for arrays/objects; cwd filled from the project
@@ -1089,7 +1140,7 @@ Still NOT imported by anything. Decide when the first viewer is built; do not de
 as in use.
 
 22.11 OPEN UI WORK
-- Remove the dead functions and then-unused imports (§10 P3).
+- (DONE rev 26) Dead functions removed.
 - Clickable file tree (needs a server route that returns JSON).
 - Tool calls from the loop do not create event rows.
 - Theme cleanup: remaining hardcoded colors in style.css.
@@ -1320,7 +1371,8 @@ Verified working unless marked UNVERIFIED. Forge-only (Ctrl+R).
 - "Build prompt" button removed from index.html. /build and the palette entry became
   /preview (previewPrompt() shows the prompt card). /fresh sends the full context next.
 - "Ask me before running" checkbox on the approval card and in the loop banner.
-- Project folder controls moved from Settings to the left sidebar (ui/folder-panel.js).
+- Project folder controls: rev 26 reversed this. One "Open folder…" sidebar button;
+  the full controls are in Settings → Project folder.
 - needsYouCard (session needs_input), dockCard (dock failed, Retry sync), stall watchdog
   (now abandons the request, §22.4).
 - parser.js FILE_HINT_RE accepts a leading "//" ("// FILE: x" before a fence), which had
@@ -1378,7 +1430,7 @@ pipeline, code-intel, MCP tools and memory all work unchanged.
 28.1 COMPONENTS
 
 server/server.js
-- Fastify on 127.0.0.1:4321. Serves forge/ statically, /run /read /tree /find /info,
+- Fastify on 127.0.0.1:4321. Serves forge/ statically, /run /read /write /tree /find /info,
   /plugins /plugin/*, /api/tools /api/tools/:name/execute, SSE /events, /health.
 - After listen, creates the /agent-ws WebSocket hub: two pools (extSockets,
   forgeSockets). Extension upgrades are accepted from chrome-extension:// origins;
@@ -1402,6 +1454,8 @@ server/chrome-driver.js
 - CONNECT_PROVIDER requires hasExt(); if no extension socket is connected it returns
   an explicit error instead of creating a phantom agent. It closes other agents
   (closeAll) so only one provider is connected — relax this for swarm (§18.3).
+  A second CONNECT_PROVIDER for the same provider within 15 s of creation reuses the
+  still-opening agent (createdAt), so a double click no longer leaves an orphan tab.
 - probeSession sends SESSION_PROBE and pushes SESSION_INFO. For dock providers it runs
   on dock ready BEFORE publishing ready; for others on the first SESSION_STATE_CHANGED.
 
@@ -1613,6 +1667,78 @@ scripts/ws-probe.js         end-to-end WS test
   worker clock beats increase; trusted paste logs "Prompt PASTED (trusted)"
   connect -> auto-dock ready -> send -> stream -> capture all work
   Settings, Tools & plugins, drawer, themes all work
+
+===============================================================================
+30. REV 26 CHANGELOG (2026-11-20)
+===============================================================================
+30.1-30.3 ran in the app and were confirmed by the user. 30.4: AI file writes
+through the bridge are confirmed (after a fresh Chrome launch, with no Open folder
+click). The memory save and 30.5 are applied but still UNVERIFIED (§30.6).
+
+30.1 SCREEN-REDRAWING (TUI) PROGRAMS (cmatrix, htop...)
+- server/server.js: INTERACTIVE_MS 400, INTERACTIVE_BYTES 2048, CSI ratio 0.35. On
+  detection the live relay is cut (relayCut), then SIGINT, then SIGKILL after 250 ms.
+  RELAY_MAX is 65536.
+- Output is discarded only when WE stopped the program, or when it exited cleanly
+  (code 0) with >= 8 KB of output and >= 50% escape codes. Before, any run at 20%
+  escape codes lost all output, which could hide a real failure.
+- The result carries interactive:true and a brief (<= 400 chars) written for the AI:
+  "COMMAND: x / This is a full-screen/animated terminal program; it started fine and
+  was stopped automatically after Ns. Its output is screen-control codes, so none is
+  shown. This is NOT an error: do not retry it. Treat the step as done, or ask the
+  user to check it visually."
+- command_complete broadcasts code 0 for those and -1 instead of null (the drawer's
+  terminal status needs a number).
+- loop.js counts an interactive result as ok and reports only the brief.
+  buildAndSendReport caps any report at 12000 chars (3000 head + 9000 tail). The chat
+  event row shows "stopped automatically". bridge.js appendToTerminal strips ANSI
+  codes, and the manual Run path keeps up to 400 chars of the brief.
+
+30.2 BUG SWEEP
+- parser.js: per-command (expect)/(verify) (§6); agent-state parse failures log at
+  debug level (half-streamed text is normal).
+- composer.js: a no-argument slash command matches only when nothing follows it.
+- dom.js askUser: Esc on a dialog button resolves null; a second call closes an open
+  dialog first.
+- state.js: no extra empty "Default" project when the saved current-project pointer
+  is invalid.
+- filesystem.js: applyPatch refuses an empty FIND; renameDirHandle keeps the linked
+  folder when a project is renamed (main.js calls it).
+- bridge.js: checkBridgeConnection(quiet, force) caches a success for 15 s ("Test
+  bridge" forces a real check). 'bridge-authenticated' fires only on the first success.
+- main.js CockpitAPI.runCommand refuses to run with no project path (the server would
+  fall back to its own folder).
+- server: socket 'error' listener, stdin closed on /run, /find accepts a full path.
+- chrome-driver.js: double-click provider fix (§28.1).
+
+30.3 FOLDER FLOW
+- See §22.6 and §22.7. #btnNewProject uses the same colour pair as the send button, so
+  it is visible in every theme (codex.css).
+
+30.4 FILE ACCESS THROUGH THE BRIDGE (file writes VERIFIED; PROMETHEUS.md save and
+     reads UNVERIFIED)
+- server POST /write (§5H). filesystem.js tries bridgeWrite/bridgeRead first when a
+  command path and a token exist; the folder handle is the fallback when the bridge is
+  unreachable. ensureProjectDir returns true when the bridge path is usable.
+  hasProjectFiles() replaces getProjectDirHandle() in savePrometheusMd and
+  loadPrometheusMd. loop.js failure text now says "No project folder is set. Ask the
+  user to pick the project folder".
+- A stored AI memory may still contain an old gotcha saying patches fail with "No
+  folder permission". Remove it at the next memory update.
+
+30.5 CAPTURE
+- agent-page/content-chat.js repairFences(): when the last open block's braces balance,
+  the closing fence is added. Used once the text has been stable for 2x SETTLE_MS with
+  nothing generating, and in finish().
+- main.js: the stall watchdog's paste card is pre-filled with the last streamed text
+  (watchLastText).
+
+30.6 TO VERIFY NEXT
+- Restart the launcher, rebuild and reload the extension, Ctrl+R in Forge.
+- DONE: AI file writes after a Chrome restart without clicking Open folder.
+- Still to check: a memory save (PROMETHEUS.md) after a Chrome restart; a patch
+  applied; a reply that ends without a closing fence; renaming a project keeps its
+  folder. (cmatrix through the loop was verified in §30.1.)
 
 ===============================================================================
 END OF HANDOFF

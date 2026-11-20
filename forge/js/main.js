@@ -18,10 +18,10 @@ import {
     loadRequestedFiles, loadProjectTree,
     clearRequestedFilesBlock,
     showTerminal, hideTerminal, interruptActiveCommand,
-    newJobId, postRun, fetchTools, executeTool, fetchFileContent
+    newJobId, postRun, fetchTools, executeTool, fetchFileContent, autoSetProjectPath
 } from './agent/bridge.js';
 import {
-    getProjectDirHandle, restoreDirectoryHandle, selectProjectDirectory,
+    getProjectDirHandle, hasProjectFiles, restoreDirectoryHandle, selectProjectDirectory, renameDirHandle,
     ensureProjectDir, writeFileByPath, applyPatch,
     writeAllFiles, applyAllPatches, readFileByPath
 } from './core/filesystem.js';
@@ -120,7 +120,7 @@ function settingsActions() {
     return {
         folderName: () => { const h = getProjectDirHandle(); return h ? h.name : ''; },
         testBridge: async () => {
-            const ok = await checkBridgeConnection(true);
+            const ok = await checkBridgeConnection(true, true);
             return { ok, msg: txt('bridgeStatus') || (ok ? 'Connected' : 'Could not connect') };
         },
         findPath: async () => {
@@ -139,7 +139,7 @@ function settingsActions() {
         linkFolder: async () => {
             await selectProjectDirectory();
             const h = getProjectDirHandle();
-            return h ? { ok: true, msg: 'Linked: ' + h.name } : { ok: false, msg: 'No folder linked (cancelled or permission refused)' };
+            return await autoPathForHandle(h);
         },
         loadMd: async () => {
             if (!await ensureProjectDir()) return { ok: false, msg: 'Folder permission not granted' };
@@ -167,6 +167,35 @@ function settingsActions() {
         importData: async () => { const f = $('importFile'); if (f) f.click(); return { ok: null, msg: 'Choose a backup file in the dialog' }; },
         clearAll: async () => { press('clearBtn'); return { ok: null, msg: 'Waiting for your confirmation…' }; }
     };
+}
+
+// ---- project folder: one pick links the folder AND sets where commands run ----
+function refreshFolderButton() {
+    const b = $('btnOpenFolder');
+    if (!b) return;
+    const h = getProjectDirHandle();
+    const p = String(workspaceStore.get().projectPath || '').trim();
+    const nm = h ? h.name : (p ? p.split('/').filter(Boolean).pop() : '');
+    b.textContent = nm ? '📁 ' + nm : '📁 Open folder…';
+    b.title = h
+        ? 'Linked folder: ' + h.name + '. Click to pick a different one.'
+        : 'Pick your project folder. Prometheus links it and sets where commands run.';
+}
+
+async function autoPathForHandle(h) {
+    if (!h) return { ok: false, msg: 'No folder linked (cancelled or permission refused)' };
+    const r = await autoSetProjectPath(h.name);
+    refreshFolderButton();
+    return { ok: r.ok, msg: 'Linked: ' + h.name + '. ' + r.msg };
+}
+
+async function openFolderFromSidebar() {
+    const before = getProjectDirHandle();
+    await selectProjectDirectory();
+    const h = getProjectDirHandle();
+    if (!h || h === before) { refreshFolderButton(); return; }   // cancelled
+    const r = await autoPathForHandle(h);
+    toast(r.msg);
 }
 
 function openSettingsModal() {
@@ -334,6 +363,9 @@ async function renameProject(oldName) {
     saveGlobal(data);
     renderProjectList();
     renderProjectSelect(); // Update the legacy dropdown too
+    await renameDirHandle(oldName, trimmed);
+    await restoreDirectoryHandle();
+    refreshFolderButton();
     toast(`Renamed to "${trimmed}"`);
 }
 
@@ -543,6 +575,7 @@ function setupFileTree() {
         // Refresh when the project path changes (set in Settings or via "Find by name").
         workspaceStore.listen((value) => {
             if (String((value && value.projectPath) || '').trim() !== lastTreePath) scheduleTreeRefresh();
+            refreshFolderButton();
         });
     } catch (e) { /* no listen(): the refresh button still works */ }
 }
@@ -609,6 +642,11 @@ function setupLayoutResize() {
 
 // --- Wire up Phase 2 buttons ---
 function setupPhase2Buttons() {
+    // Sidebar: pick the project folder
+    const btnFolder = $('btnOpenFolder');
+    if (btnFolder) btnFolder.addEventListener('click', openFolderFromSidebar);
+    refreshFolderButton();
+
     // Sidebar: New Project
     const btnNew = $('btnNewProject');
     if (btnNew) btnNew.addEventListener('click', createProjectFromUI);
@@ -1148,6 +1186,7 @@ let lastCaptureStatus = "unknown";
 // Independent of the page's session state, because SETTLING reports "busy".
 let watchPendingAt = 0;
 let watchLastProgress = 0;
+let watchLastText = '';
 
 // Correlation: the requestId of the prompt we are currently waiting on.
 // Responses carrying any other requestId are ignored, so a stray capture from
@@ -1455,6 +1494,10 @@ window.CockpitAPI = {
 
     runCommand: async function (cmd, opts = {}) {
         const cwd = opts.cwd || $("projectPath").value;
+        if (!String(cwd || '').trim()) {
+            toast('Pick the project folder first (sidebar: Open folder…).');
+            return { code: -1, blocked: true, error: 'No project folder is set, so the command was NOT run (it would have run inside Prometheus itself). Ask the user to pick the project folder.', stdout: '', stderr: '' };
+        }
         const jobId = newJobId();
 
         // Show terminal for all commands (loop or manual). 
@@ -1676,7 +1719,7 @@ const PROMETHEUS_MD_PATH = 'PROMETHEUS.md';
 
 import { formatPrometheusMd, parsePrometheusMd } from './core/prometheus-md.js';
 async function savePrometheusMd() {
-    if (!getProjectDirHandle()) return false; // Don't prompt for folder permission in the background
+    if (!hasProjectFiles()) return false;
     const state = getCurrentState();
     const content = formatPrometheusMd(state);
     try {
@@ -1690,7 +1733,7 @@ async function savePrometheusMd() {
 }
 
 async function loadPrometheusMd() {
-    if (!getProjectDirHandle()) return false; // Don't prompt for folder permission in the background
+    if (!hasProjectFiles()) return false;
     try {
         const text = await readFileByPath(PROMETHEUS_MD_PATH);
         if (text) {
@@ -2275,7 +2318,7 @@ if (idleReady || silent) {
 stallShown = true;
 abandonPendingRequest(idleReady ? 'reply lost — the AI page is idle' : 'reply lost — no response is arriving');
 toast('No reply is arriving. Paste it by hand to continue.');
-showPasteReplyCard('');
+showPasteReplyCard(watchLastText);
 }
         }
         themeSetGenerating(generating);
@@ -2596,6 +2639,7 @@ async function init() {
         resetChat('project switched');
         requestDock(false);
         await restoreDirectoryHandle(); // folder handle belongs to the workspace
+        refreshFolderButton();
         await loadPrometheusMd(); // PHASE 2: Load new project's memory
         const newProject = e.detail || getGlobalData().currentProject;
         chatHistory = await loadChatHistoryFromIDB(newProject);
@@ -2638,7 +2682,7 @@ async function init() {
     setupLayoutResize();
     setupFileTree();
     initContext({ getChatKey: () => selectedTabId });
-    setupFolderPanel({ actions: settingsActions() });
+    refreshFolderButton();
     setupBannerApproval();
     setupAppExtras();
     showWelcome();  // §22 Phase 6: Wire up the right sidebar workspace
@@ -3379,6 +3423,7 @@ window.addEventListener('message', (event) => {
     if (d.action === 'RESPONSE_PROGRESS') {
         if (d.tabId === selectedTabId) {
             watchLastProgress = Date.now();
+            watchLastText = d.text || '';
             renderStreamingProgress(d.text || '', d.requestId);
         }
         return;
@@ -3617,6 +3662,7 @@ async function sendPromptGuarded(promptText, opts = {}) {
     pendingSince = Date.now();
     lastCaptureStatus = "unknown";
     watchPendingAt = Date.now();
+    watchLastText = '';
     watchLastProgress = 0;
     setTransport('Transport: sending…', '#facc15');
     window.postMessage({

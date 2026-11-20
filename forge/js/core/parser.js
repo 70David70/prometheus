@@ -55,7 +55,7 @@ function extractAgentState(block) {
       parsed.read_files !== undefined || parsed.tool_calls !== undefined;
     if (hasStatus && hasAgentKey) return parsed;
   } catch (e) {
-    console.warn('[Parser] Agent state JSON parse failed:', e.message);
+    console.debug('[Parser] Agent state JSON parse failed:', e.message);
   }
   return null;
 }

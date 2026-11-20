@@ -113,11 +113,11 @@ module.exports = function createChromeDriver({ providers, pushToForge, sendToExt
         const p = prov(String(d.providerId || ''));
         if (!p) return [{ action: 'CONNECT_PROVIDER_RESULT', ok: false, error: 'Unknown provider' }];
         if (typeof hasExt === 'function' && !hasExt()) return [{ action: 'CONNECT_PROVIDER_RESULT', ok: false, error: 'The Chrome extension is not connected. Open chrome://extensions, press Reload on Prometheus, then try again.' }];
-        const ex = [...agents.values()].find(a => a.providerId === p.id && a.tabId != null);
+        const ex = [...agents.values()].find(a => a.providerId === p.id && (a.tabId != null || Date.now() - (a.createdAt || 0) < 15000));
         if (ex) { selected = ex.id; targetChanged(); return [{ action: 'CONNECT_PROVIDER_RESULT', ok: true, agentId: ex.id, reused: true }]; }
         closeAll();
         const id = nextId++;
-        agents.set(id, { id, providerId: p.id, label: p.label, url: p.url, tabId: null, session: null, dock: null, probed: false });
+        agents.set(id, { id, providerId: p.id, label: p.label, url: p.url, tabId: null, session: null, dock: null, probed: false, createdAt: Date.now() });
         selected = id;
         sendToExt({ action: 'OPEN_TAB', agentId: id, url: p.url });
         targetChanged();

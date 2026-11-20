@@ -140,6 +140,9 @@ export async function interruptCommand(jobId) {
 }
 
 let sseKey = '';
+let authedKey = '';
+let authedAt = 0;
+const authKey = () => bridgeSettings.url + '|' + bridgeSettings.token;
 
 export function connectBridgeEvents() {
     if (!bridgeSettings.url || !bridgeSettings.token) return;
@@ -232,11 +235,14 @@ export async function executeTool(name, args) {
     return await res.json();
 }
 
-export async function checkBridgeConnection(quiet) {
+export async function checkBridgeConnection(quiet, force) {
     const el = $("bridgeStatus");
 
     // Read the latest values from the Forge settings fields.
     saveSettings();
+
+    // Quiet callers (every send, every command) reuse a recent success.
+    if (quiet && !force && authedKey === authKey() && Date.now() - authedAt < 15000) return true;
 
     try {
         // Health confirms that a server is responding, but not that
@@ -287,7 +293,10 @@ export async function checkBridgeConnection(quiet) {
 
         // Establish the persistent SSE push channel
         connectBridgeEvents();
-        window.dispatchEvent(new Event('bridge-authenticated'));
+        const firstAuth = authedKey !== authKey();
+        authedKey = authKey();
+        authedAt = Date.now();
+        if (firstAuth) window.dispatchEvent(new Event('bridge-authenticated'));
 
         if (el) {
             el.textContent =
@@ -304,6 +313,8 @@ export async function checkBridgeConnection(quiet) {
             eventSource = null;
         }
 
+        authedKey = '';
+        authedAt = 0;
         const message = e?.message || "Unknown bridge error.";
 
         if (el) {
@@ -382,7 +393,7 @@ export async function executeCommand(command) {
         // run, not a failure, and its report is capped at 500 characters.
         const isSuccess = data.interactive ? true : data.code === 0;
         const report = data.interactive
-            ? String(data.brief || '').slice(0, 280)
+            ? String(data.brief || '').slice(0, 400)
             : "COMMAND: " + command +
               "\nWORKING DIR: " + (data.cwd || cwd || "(bridge default)") +
               "\nEXIT CODE: " + data.code +
@@ -467,6 +478,44 @@ export async function findProjectPath(dirNameGuess) {
         }
     } catch (err) {
         alert("Search failed: " + err.message);
+    }
+}
+
+// After the user picks a folder, work out its absolute path (the browser only gives us the name).
+export async function autoSetProjectPath(name) {
+    saveSettings();
+    if (!(await checkBridgeConnection(true))) {
+        return { ok: false, msg: 'Bridge offline, so the command path was not set. Set it in Settings → Project folder.' };
+    }
+    try {
+        const res = await fetch(
+            bridgeSettings.url + "/find?name=" + encodeURIComponent(name),
+            { headers: bridgeHeaders() }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) return { ok: false, msg: data.error || ('Folder search failed (HTTP ' + res.status + ').') };
+
+        const matches = Array.isArray(data.matches) ? data.matches : [];
+        const current = String(workspaceStore.get().projectPath || '').trim();
+        if (current && matches.includes(current)) return { ok: true, msg: 'Commands already run in ' + current };
+
+        let chosen = '';
+        if (matches.length === 1) {
+            chosen = matches[0];
+        } else if (matches.length > 1) {
+            const list = matches.map((m, i) => (i + 1) + ". " + m).join("\n");
+            const choice = await askUser('Several folders are named "' + name + '". Type the number of the one you picked:\n\n' + list, "1");
+            chosen = matches[parseInt(choice, 10) - 1] || '';
+            if (!chosen) return { ok: null, msg: 'Command path not set. Choose one in Settings → Project folder.' };
+        } else {
+            return { ok: false, msg: 'Could not find "' + name + '" under your home folder, so the command path was not set. Type the full path in Settings → Project folder.' };
+        }
+
+        workspaceStore.setKey('projectPath', chosen);
+        scheduleSave();
+        return { ok: true, msg: 'Commands will run in ' + chosen };
+    } catch (e) {
+        return { ok: false, msg: 'Path search failed: ' + e.message };
     }
 }
 

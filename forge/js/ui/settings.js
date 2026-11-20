@@ -173,7 +173,7 @@ function buildProject(pane, a) {
   const syncPath = () => { pathInput.value = ($('projectPath') || {}).value || ''; };
   actionRow(pane, { title: 'Find folder by name', desc: 'Searches your home folder for a directory with that name and fills the path above.', label: 'Find…', run: () => a.findPath(), after: syncPath });
   actionRow(pane, { title: 'Load project tree', desc: 'Puts the file list into the AI context (FILE MANIFEST).', label: 'Load tree', run: () => a.loadTree() });
-  actionRow(pane, { title: 'Link folder for writing files', desc: 'Pick the same folder as above.', label: 'Link folder…', run: () => a.linkFolder(), after: refresh });
+  actionRow(pane, { title: 'Link folder', desc: 'Pick your project folder. This also sets the command path above automatically.', label: 'Link folder…', run: () => a.linkFolder(), after: () => { refresh(); syncPath(); } });
 }
 
 function buildLoop(pane) {
@@ -238,7 +238,7 @@ export function openSettings({ showModal, actions }) {
   root.append(nav, pane);
 
   const sections = [
-    ['appearance', 'Appearance', buildAppearance], ['connection', 'Connection', buildConnection], ['context', 'AI context', buildContext], ['loop', 'Auto-loop', buildLoop], ['data', 'Memory & data', buildData]
+    ['appearance', 'Appearance', buildAppearance], ['connection', 'Connection', buildConnection], ['project', 'Project folder', buildProject], ['context', 'AI context', buildContext], ['loop', 'Auto-loop', buildLoop], ['data', 'Memory & data', buildData]
   ];
   const buttons = {};
   const show = (id) => {

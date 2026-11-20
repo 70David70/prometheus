@@ -153,14 +153,8 @@ html[data-input="glow"] .chat-input-box:focus-within {
 #chatSendBtn:hover { background: var(--accent-blue-light); border-color: var(--accent-blue-light); color: #fff; }
 #chatStopBtn { background: var(--accent-red); border-color: var(--accent-red); color: #fff; animation: stopRing 1.5s ease-out infinite; }
 @keyframes stopRing { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-red) 55%, transparent); } 100% { box-shadow: 0 0 0 12px transparent; } }
-#btnNewProject {
-    border: none;
-    background-color: transparent;
-}
-#btnNewProject:hover {
-    font-weight: 900;
-    color: antiquewhite;
-}
+#btnNewProject { background: var(--text-primary); border-color: var(--text-primary); color: var(--bg-primary); font-weight: 600; }
+#btnNewProject:hover { background: var(--accent-blue-light); border-color: var(--accent-blue-light); color: #fff; }
 #chatSendBtn, #chatStopBtn {
     display: flex;
     justify-content: center;
