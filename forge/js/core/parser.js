@@ -1,4 +1,4 @@
-// forge/js/parser.js
+// forge/js/core/parser.js
 // AST-Based Response Parser using `marked`.
 // Replaces fragile regex with structured token walking.
 
@@ -69,7 +69,9 @@ function inferFilename(code, lang, index) {
 
   const firstLine = lines[0] || "";
   const trimmed = firstLine.trim().replace(/^\u003C!--\s*/, "").replace(/\s*--\u003E$/, "");
-  const pathMatch = trimmed.match(/^[\s\/\*#;<>-]*([A-Za-z0-9_\-.\/\\]+\.[A-Za-z0-9]{1,10})[\s*\/]*$/);
+  // Strip markdown emphasis (bold/italic/code) before matching a path.
+  const stripped = trimmed.replace(/^[*_`]+|[*_`]+$/g, "").trim();
+  const pathMatch = stripped.match(/^[\s\/\*#;<>-]*([A-Za-z0-9_\-.\/\\]+\.[A-Za-z0-9]{1,10})[\s*\/]*$/);
   if (pathMatch && pathMatch[1]) return { filename: pathMatch[1].replace(/^[\/\\]+/, ""), isFallback: false };
 
   const fileInComment = joined.match(/(?:file|path|name)\s*[:=]\s*["']?([A-Za-z0-9_\-.]+\.[A-Za-z0-9]{1,10})["']?/i);

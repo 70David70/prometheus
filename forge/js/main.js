@@ -1429,10 +1429,11 @@ function isSendable(state) {
 window.CockpitAPI = {
     version: "2.0.0",
     _plugins: {},
-    _listeners: {
-        'promptBuilt': [], 'commandExecuted': [], 'responseParsed': [],
-        'fileWritten': [], 'patchApplied': [], 'pluginLoaded': [], 'projectSwitched': []
-    },
+  _listeners: {
+    'promptBuilt': [], 'commandExecuted': [], 'responseParsed': [],
+    'fileWritten': [], 'patchApplied': [], 'pluginLoaded': [], 'projectSwitched': [],
+    'toolExecuted': []
+  },
     _templates: {},
 
     on: function (event, cb) {
@@ -1702,15 +1703,29 @@ window.CockpitAPI.on('patchApplied', (data) => {
     addActivity('patch', 'Patch Applied', data.path);
     pushChatEvent('patch', 'patched ' + data.path, '', true);
 });
+window.CockpitAPI.on('toolExecuted', (data) => {
+  const name = data.name || 'tool';
+  const argsStr = JSON.stringify(data.args || {}).slice(0, 120);
+  const resultStr = typeof data.result === 'string' ? data.result : JSON.stringify(data.result || '').slice(0, 1500);
+  addActivity('tool', `Tool ${data.ok === false ? '❌' : '✅'}`, name);
+  pushChatEvent('tool', name + ' ' + argsStr, resultStr, data.ok !== false);
+});
 window.CockpitAPI.on('commandExecuted', (data) => {
-    if (!loopState.enabled) toast('Command finished. Press "Report results" to send the output to the AI.');
-    const status = (data.result.code === 0 || data.result.interactive) ? '✅' : '❌';
-    addActivity('command', `Command ${status}`, `$ ${data.command}`);
-    {
-        const r = data.result || {};
-        const out = r.interactive ? String(r.brief || '') : ((r.stdout || '') + (r.stderr ? '\n' + r.stderr : '')).trim();
-        pushChatEvent('command', data.command + (r.interactive ? '   (stopped automatically)' : '   (exit ' + r.code + ')'), out.slice(-1500), r.interactive || r.code === 0);
-    }
+  if (!loopState.enabled) toast('Command finished. Press "Report results" to send the output to the AI.');
+  const status = (data.result.code === 0 || data.result.interactive) ? '✅' : '❌';
+  addActivity('command', `Command ${status}`, `$ ${data.command}`);
+  {
+    const r = data.result || {};
+    const out = r.interactive ? String(r.brief || '') : ((r.stdout || '') + (r.stderr ? '\n' + r.stderr : '')).trim();
+    pushChatEvent('command', data.command + (r.interactive ? '   (stopped automatically)' : '   (exit ' + r.code + ')'), out.slice(-1500), r.interactive || r.code === 0);
+  }
+});
+window.CockpitAPI.on('toolExecuted', (data) => {
+  const name = data.name || 'tool';
+  const argsStr = JSON.stringify(data.args || {}).slice(0, 120);
+  const resultStr = JSON.stringify(data.result || '').slice(0, 1500);
+  addActivity('tool', `Tool ${data.ok === false ? '❌' : '✅'}`, name);
+  pushChatEvent('tool', name + ' ' + argsStr, resultStr, data.ok !== false);
 });
 // -------------------------------------------------------------------
 

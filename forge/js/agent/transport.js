@@ -1,4 +1,4 @@
-// forge/js/transport.js
+// forge/js/agent/transport.js
 // Tiny seam between the loop and the UI. main.js registers the real sender
 // (which owns requestId, session check and dock guard); loop.js only calls
 // sendPrompt(). No imports, so no circular dependency.

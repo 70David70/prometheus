@@ -1,3 +1,4 @@
+// forge/js/agent/ws-transport.js
 // Forge-side transport for real Chrome. Exactly ONE socket at a time.
 import { bridgeSettings } from './bridge.js';
 

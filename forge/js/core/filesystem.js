@@ -1,4 +1,4 @@
-// forge/js/filesystem.js
+// forge/js/core/filesystem.js
 // Browser filesystem: IndexedDB directory-handle persistence, File System Access API,
 // safe relative-path handling, file writes, and patch application.
 // NOTE: the IndexedDB database name "cockpit-fs" is a legacy identifier

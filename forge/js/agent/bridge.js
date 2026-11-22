@@ -1,4 +1,4 @@
-// forge/js/bridge.js
+// forge/js/agent/bridge.js
 // Bridge communication: settings persistence, health checks, command execution,
 // path discovery, project tree loading, and file read API calls.
 // NOTE: SETTINGS_KEY is a legacy identifier and must NOT be renamed.

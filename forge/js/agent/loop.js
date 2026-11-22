@@ -1,4 +1,4 @@
-// forge/js/loop.js
+// forge/js/agent/loop.js
 // Phase 8 loop runner: state machine, approval gate, action execution,
 // automatic reporting, retry logic, and circuit breaker.
 
@@ -197,12 +197,10 @@ async function loopExecuteTools(toolCalls) {
     updateLoopStatus("Executing tool: " + call.name);
     try {
       const data = await executeTool(call.name, await prepareToolArgs(call.name, call.arguments));   // cwd is forced to the project root
-      results.push({
-        name: call.name,
-        args: call.arguments,
-        ok: data.success === true,
-        result: clipToolResult(data.result !== undefined ? data.result : (data.error || "No result returned"), getContextSettings().toolResultTokens)
-      });
+      const ok = data.success === true;
+      const clipped = clipToolResult(data.result !== undefined ? data.result : (data.error || "No result returned"), getContextSettings().toolResultTokens);
+      results.push({ name: call.name, args: call.arguments, ok, result: clipped });
+      try { window.CockpitAPI.emit('toolExecuted', { name: call.name, args: call.arguments, ok, result: clipped }); } catch (e) {}
     } catch (e) {
       results.push({ name: call.name, args: call.arguments, ok: false, result: "Network error: " + e.message });
     }

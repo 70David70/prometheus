@@ -1,4 +1,4 @@
-// forge/js/prometheus-md.js
+// forge/js/core/prometheus-md.js
 // Pure string manipulation for PROMETHEUS.md file format.
 // No DOM dependencies, no store dependencies. Easily unit-testable.
 

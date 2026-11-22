@@ -1860,6 +1860,25 @@ everywhere; data dir APPDATA on win32 else ~/.config. Existing Windows blockers 
 - Regression: plugins/web-dev/test/run.js now 21 tests (real click error via cursor, type
   into #fld, press Tab focus, scroll, wait_for hit+timeout, viewport layout width). 21/21.
 - NEXT: real-loop smoke test, then phase 3 (debugger + core pause watchdog), then phase 4 viewer.
+
+31.8 PHASE 2 follow-ups (rev 27, VERIFIED)
+- Stuck-capture bug: when Qwen put a long JSON machine block in Monaco, the
+  code viewer virtualized to ~10 visible lines. extractCodeBlock read only the
+  rendered .view-line elements, truncating the captured text mid-JSON. Unclosed
+  fence + unbalanced braces made isStructurallyComplete false, so the capture
+  sat in SETTLING until the 15-minute timeout. Fixed in dom-utils.js: when
+  fullText.length > raw.length + 200, fall back to the <pre>'s innerText
+  (which holds the full model text). Regression: the stuck compact reply now
+  completes cleanly.
+- Tool rows missing from chat: loop.js executed tool_calls via executeTool but
+  never emitted an event. Added toolExecuted emit in loopExecuteTools + a
+  toolExecuted listener in main.js that calls addActivity + pushChatEvent.
+  Tool calls now render in the chat exactly like files/patches/commands.
+- Filename parser bug: inferFilename's last-resort regex matched "**style.css**"
+  (markdown emphasis) as "style.css *" because the trailing character class
+  couldn't consume both asterisks before the $ anchor. Fixed by stripping
+  bold/italic/code markers from the line ends before matching.
+- Test suite (plugins/web-dev/test/run.js) still 21/21 after hardening.
 ===============================================================================
 END OF HANDOFF
 ===============================================================================

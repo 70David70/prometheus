@@ -623,7 +623,13 @@ globalThis.CockpitAdapters = [];
         raw = lineEls.map(line => (line.textContent || '').replace(/\u00a0/g, ' ')).join('\n');
       }
     }
-    if (!raw) raw = source.innerText || source.textContent || '';
+    // Virtualization fallback: if the editor only renders visible lines, .view-lines
+    // is incomplete. textContent/innerText often holds the full model text.
+    const fullText = source.innerText || source.textContent || '';
+    if (!raw || fullText.length > raw.length + 200) {
+      const g = stripGutterNumbers(fullText);
+      raw = g.text;
+    }
 
     const g = stripGutterNumbers(raw);
     let text = g.text;
