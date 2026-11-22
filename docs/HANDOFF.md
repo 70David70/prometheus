@@ -1,7 +1,7 @@
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 26
-Updated: 2026-11-20 (rev 26: file access through the bridge [AI file writes user-verified], TUI-program handling, folder flow, vendored libraries confirmed, bug sweep: §30)
+Revision: 27
+Updated: 2026-11-21 (rev 27: generic browser-control plane + web-dev plugin phases 0-1, §31; rev 26: file access through the bridge [AI file writes user-verified], TUI-program handling, folder flow, vendored libraries confirmed, bug sweep: §30)
 Status: Chrome-only. Real Chrome + MV3 extension drives the AI pages; a local Node server
 serves Forge and executes tools. Electron has been deleted from the repository — there is
 no fallback shell any more. Throttling of hidden AI tabs is solved (§28.3).
@@ -170,7 +170,8 @@ qwen-manual-Harness/
 │   ├── chrome-driver.js       # agent registry + request contract + command timeouts
 │   ├── providers.js           # loads providers/*/metadata.js (Node side)
 │   ├── plugin-loader.js       # scans plugins/, validates manifests, resolves deps
-│   ├── plugin-registry.js     # capability / tool registry
+│   ├── plugin-registry.js     # capability / tool registry + service registry (registerService/getService)
+│   ├── browser-control.js     # GENERIC CDP surface plane for plugins (§31); knows no plugin
 │   └── package.json           # own node_modules (fastify, ws, @fastify/*)
 ├── extension/                 # the Chrome MV3 extension (the AI driver)
 │   ├── manifest.json          # permissions, host_permissions, content_scripts, commands
@@ -212,7 +213,7 @@ qwen-manual-Harness/
 │       └── ui/                # dom, palette, composer, chat-search, context-meter, prefs,
 │                              #   folder-panel (UNUSED since rev 26), settings, tools-modal, drawer,
 │                              #   registries/ (panels, tabs, components: NOT wired)
-├── plugins/                   # example-tool, git-auto-commit, mcp-filesystem, code-intel
+├── plugins/                   # example-tool, git-auto-commit, mcp-filesystem, code-intel, web-dev (§31)
 │   └── code-intel/lib/        #   languages.js (add a language here), walk, symbols,
 │                              #   project, checkers, tools
 ├── scripts/
@@ -282,7 +283,9 @@ B. The server is not a shell sandbox. Allowlist + dangerous-pattern blocklist ar
    command can still do harm. Token-protected, loopback-only, AUTH IS DEFAULT-DENY.
 C. Content scripts run in an isolated JS world: no React internals, no page globals
    (so `window.monaco` is NOT visible). Real page access would need CDP
-   Runtime.evaluate, which is deliberately NOT used (§23).
+   Runtime.evaluate, which is deliberately NOT used on AI tabs (§23). DEV SURFACES
+   are the exception: the browser-control plane (§31) uses full CDP on localhost
+   dev tabs under its own rails. AI tabs stay Input-only.
 D. Plugin dependency isolation: each plugin has its own package.json and node_modules.
 E. Anti-throttling: three layers — Chrome flags, CDP tab hardening, and an unthrottled
    worker clock. Verified, §28.3.
@@ -291,7 +294,8 @@ F. WebSocket hub auth: server.js accepts /agent-ws upgrades from chrome-extensio
    clients MUST present the bridge token in the query string.
 G. The extension holds the `debugger` permission. Chrome shows no infobar because the
    launcher passes --silent-debugger-extension-api. Only Input.*, Emulation.* and
-   Page.enable/Page.setWebLifecycleState are used (§23.1).
+   Page.enable/Page.setWebLifecycleState are used on AI tabs (§23.1). Dev surfaces
+   (§31) use a broader CDP set under the browser-control rails; never on AI tabs.
 H. FILE WRITES (rev 26): Forge writes and reads project files through the bridge
    (POST /write, POST /read) rooted at the project path. server.js safeWrite resolves
    real paths and refuses "..", ".git", symlink targets and anything that escapes the
@@ -418,6 +422,9 @@ plugin.json: { id, name, version, description, dependencies: [],
   capabilities: { provides: [...], requires: [...] } }
 
 Bridge env: server.js exports init(app, registry, config) (may be async).
+Core services: registry.registerService(name, api) / registry.getService(name). The
+browser-control plane (§31) is registered as 'browser-control' AFTER plugin init, so
+plugins resolve it lazily at tool-call time and degrade with a clear error if absent.
 registry.registerTool(pluginId, {name, description, parameters}, async (args)=>...).
 Validate args (AI output is untrusted). Routes added with app.get/post are PROTECTED
 by the token hook unless they look like static files (GET with a file extension). Do
@@ -599,7 +606,7 @@ Legacy "qwen"/"cockpit" names are load-bearing for existing user data:
 - Extension-internal actions: OPEN_TAB, CLOSE_TAB, TAB_OPENED, TAB_OPEN_FAILED,
   TAB_CLOSED, EXT_HELLO, CMD_RESULT, INJECT_PROMPT, DOCK_SETUP, DOCK_PROGRESS,
   DOCK_HELLO, TRUSTED_INPUT, PROMETHEUS_TICK, DIAG_REPORT, DIAG_CONFIG, DIAG_PING,
-  DIAG_RESET, DIAG_SNAPSHOT_REQ, WS_HELLO; diag port name 'prometheus-diag';
+  DIAG_RESET, DIAG_SNAPSHOT_REQ, WS_HELLO, CDP_TABS, CDP_OPEN, CDP_ATTACH, CDP_SEND, CDP_DETACH, CDP_CLOSE, CDP_PRESENT, CDP_RESULT, CDP_EVENT, CDP_HELLO, CDP_SURFACE_CLOSED (browser control, §31); diag port name 'prometheus-diag';
   alarm name 'prometheus-keepalive'; storage key 'diagCfg'.
 - Globals: CockpitAPI, CockpitDOM, CockpitAdapters, window.loopState,
   window.workspaceStore, globalThis.__prometheusTick, __cockpitChatLoaded,
@@ -651,6 +658,8 @@ C. Tests
                                  18/18; §24.5 added 4 more (expected 22, or 23 with
                                  the optional "// FILE:" test) — UNVERIFIED whether
                                  those were applied and run.
+   - node plugins/web-dev/test/run.js   web-dev regression; app + extension running.
+                                 14 tests. Last result 14/14.
    - node scripts/ws-probe.js    end-to-end over the WS hub: sends a test prompt and
                                  prints "CAPTURE complete N chars". Server must be up.
    - There is NO transport test any more (the Electron one was deleted). A
@@ -682,6 +691,8 @@ D. Greps: always exclude extension/ai-bundle.js (generated) and node_modules.
 ===============================================================================
 - Expected behavior and failure behavior are defined.
 - Relevant regression tests pass (§12C), and a new test exists when logic changed.
+- node plugins/web-dev/test/run.js   web-dev regression; app + extension running.
+                                 21 tests. Last result 21/21.
 - The user verified it in the running app.
 - This handoff is updated (status, risks, ids/contracts touched).
 - No unrelated changes.
@@ -1174,7 +1185,8 @@ as in use.
     Page.enable
     Page.setWebLifecycleState {state:'active'}
   Domains used: Input.*, Emulation.*, Page.enable + Page.setWebLifecycleState.
-  Runtime / Debugger / Console are NEVER enabled — sites can detect those.
+  Runtime / Debugger / Console are NEVER enabled on AI tabs — sites can detect those.
+  (Dev surfaces §31 do enable them, on localhost only, behind the browser-control rails.)
 - Path for input: agent-page/dom-utils trusted() ->
   chrome.runtime.sendMessage({action:'TRUSTED_INPUT', op, ...}) ->
   extension/background.js trustedInput(tabId, op) -> CDP. Ops:
@@ -1740,6 +1752,114 @@ click). The memory save and 30.5 are applied but still UNVERIFIED (§30.6).
   applied; a reply that ends without a closing fence; renaming a project keeps its
   folder. (cmatrix through the loop was verified in §30.1.)
 
+===============================================================================
+31. BROWSER CONTROL PLANE AND THE WEB-DEV PLUGIN (rev 27, 2026-11-21)
+===============================================================================
+Goal: let the AI open, inspect and test web apps on localhost (later: act, debug, and
+show them live inside Forge). Phase 0 and Phase 1 are built. The master plan (phases
+1.5 glow overlay, 2 act, 3 debugger, 4 in-Forge viewer) lives with the plan document.
+
+31.1 OWNERSHIP RULE (permanent)
+Anything outside plugins/web-dev/ must be generic and useful to ANY plugin. Core knows
+no plugin names. Test: this grep prints nothing:
+  grep -rniE "web-dev|web_dev|webdev|fixture" server extension forge scripts agent-page
+  providers --include=*.js --include=*.json --include=*.html --exclude=ai-bundle.js
+Deleting plugins/web-dev/ and restarting leaves the app unchanged (deletion test passed
+in phase 0).
+
+31.2 CORE PIECES
+- server/plugin-registry.js: registerService(name, api) / getService(name). Plugins
+  resolve services at tool-call time (initializePlugins runs before the driver exists).
+- server/browser-control.js (service name 'browser-control'): checkUrl, listTabs, open,
+  attach, send, detach, close, present, subscribe, onSurfaceClosed, listSurfaces,
+  handleExt. Own pending map with timeouts (default 10 s, max 30 s): a CDP reply can
+  never become a phantom SEND_RESULT. CDP_* messages go ONLY to it; server.js routes
+  them before driver.handleExt.
+- extension/background.js "generic browser control" section: devSurfaces / devOpened
+  sets, batched CDP_EVENT (200 ms / 50 events, drop-oldest with a counter), cleanup on
+  tab removal and debugger detach, cdpHello() on reconnect. Dev tabs never get AI
+  hardening. Reuses ensureAttached.
+- manifest.json needed no change.
+
+31.3 SAFETY RAILS (enforced in core, both sides)
+- Default-deny allowlist: http:// on localhost, 127.0.0.1, [::1] only. The bridge port
+  (4321) is refused, so Forge itself can never be a surface. AI provider hosts, https,
+  chrome://, file:// refused. listTabs hides everything else.
+- Navigation guard: Page.frameNavigated to a non-allowed origin detaches the surface.
+- CDP method allowlist (server DOMAINS + extension DEV_DENY): no cookie methods,
+  Storage, Target, Browser, Fetch, Security, IO. The profile holds AI-site session
+  cookies, so this matters.
+- The plugin fixture is served on its OWN port (4322), never by the bridge: a page on
+  the bridge origin would share localStorage (the bridge token) with Forge.
+- Screenshots are stored outside the repo (APPDATA or ~/.config, qwen-cockpit/web-dev/
+  shots, newest 30) and never served over GET (any GET with a file extension is public).
+- Only tabs opened by Prometheus can be closed.
+- Event flooding: extension batching, bounded plugin buffers (console 500, network 300).
+
+31.4 WEB-DEV PLUGIN (plugins/web-dev, id web-dev)
+- server.js: fixture server on 4322 (env WEBDEV_FIXTURE_PORT), tool web_cdp_probe
+  (permanent self-test; hide it via Settings -> AI context -> hiddenTools).
+- lib/state.js (buffers, cursors, event decoding), lib/layout.js (in-page outline
+  function sent as text), lib/shots.js, lib/tools.js.
+- Tools: web_tabs, web_open, web_console, web_network, web_layout, web_eval,
+  web_screenshot, web_present, web_close.
+- web_open reloads a NEWLY opened tab once so the network log is complete (console
+  history is replayed by Runtime.enable: verified, replayedLoadLog true). Tabs attached
+  by tabId are not reloaded, so their earlier network traffic is missing.
+- web_eval uses Runtime.evaluate timeout (default 5 s), then Runtime.terminateExecution
+  if the call itself hangs. replMode is on (top-level await, redeclaring let/const).
+- Tool arguments never use the names path, source or destination (prepareToolArgs
+  rewrites them, and its absolute-path check is wrong for Windows drive paths).
+- Screenshots are for the user; the AI chat cannot view images.
+
+31.5 PORTABILITY RULES
+Pure JS + CDP + WebSocket. No shell, spawn, signals or POSIX paths in new code; path.join
+everywhere; data dir APPDATA on win32 else ~/.config. Existing Windows blockers (launcher,
+/run process groups, bare npx, retrieval.js absolute-path check) are separate work.
+
+31.6 STATUS
+- PTY experiment REMOVED (rev 27 fix): an unrelated node-pty command engine had been
+  added to server.js /run (unrecorded). node-pty's IPty has onData/onExit, not
+  stdout/stderr streams, so it would have broken every /run if installed. Reverted to
+  the rev-26 pipe engine; stripAnsi and the dead signal-route pty branch removed.
+  Startup confirms no PTY line; commands work.
+- Phase 0: VERIFIED (probe attached/eval 2/log/error/replayedLoadLog/detached; patch
+  regression passed, closing that part of §30.4).
+- Phase 1: VERIFIED (every checklist item passed).
+- Phase 1.5: VERIFIED. Cursor glide+ripple to #boom; inserted node flashes green;
+  #rect stays 100x50 (no layout shift); overlay survives web_reload; off leaves no
+  residue (layer+api gone); highlight:false stops flashes while the cursor still glides.
+- Regression test: plugins/web-dev/test/run.js (Node 18+, app running). 14 tests:
+  probe, open, console, network, layout rect+overflow, eval click-error, eval
+  runaway-terminate+survive, present+screenshot, overlay test, overlay off-residue,
+  close, bridge-port refusal, https refusal. Last result 14/14.
+- Hardening (applied, regression-tested): server DENY = Page.setDownloadBehavior,
+  Page.close, Page.crash, DOM.setFileInputFiles (bogus Page.getCookies removed).
+  Extension DEV_DENY adds DOMStorage/IndexedDB/CacheStorage + DOM.setFileInputFiles +
+  Page.close/crash. layout.js walker capped at 5000 visited nodes / 250 ms, selector
+  validated. DEV_BRIDGE_PORT hardcode in the extension deferred to phase 4 (one shared
+  allowlist copy); the server gate already uses the real PORT.
+- UNVERIFIED: background-tab screenshots without web_present; Wayland window position.
+- NEXT: phase 2 (web_act/web_wait_for/web_viewport), then 3 (debugger tools + a core
+  pause watchdog), then 4 (in-Forge viewer: CockpitAPI.onServerEvent, surface row,
+  allowlist grant UI persisted and sent to the extension so there is one copy).
+
+  31.7 PHASE 2 (rev 27, VERIFIED)
+- Tools added: web_act (click/type/press/scroll/hover), web_wait_for (selector/text/ready,
+  bounded), web_viewport (device metrics + reset).
+- Core: browser-control DOMAINS allows Input.dispatchMouseEvent/dispatchKeyEvent/insertText
+  on dev surfaces only. No extension change. Generic for any future plugin.
+- web_act glides the overlay cursor to the target before the real trusted input. Tool
+  descriptions say "for testing, not building" so the AI stays on batched file writes +
+  batched checks, not mouse micromanagement.
+- Viewport lesson: setDeviceMetricsOverride applies (dpr/outer change), but mobile:true
+  without a viewport meta falls back to a 980px layout viewport; innerWidth/visualViewport
+  can differ. fixture.html now declares <meta name=viewport width=device-width,initial-scale=1>.
+  web_layout reports viewport(innerWidth), layout(clientWidth), visual(visualViewport+scale),
+  dpr, outer; horizontalOverflow uses layout width.
+- Regression: plugins/web-dev/test/run.js now 21 tests (real click error via cursor, type
+  into #fld, press Tab focus, scroll, wait_for hit+timeout, viewport layout width). 21/21.
+- NEXT: real-loop smoke test, then phase 3 (debugger + core pause watchdog), then phase 4 viewer.
 ===============================================================================
 END OF HANDOFF
 ===============================================================================

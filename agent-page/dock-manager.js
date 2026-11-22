@@ -30,7 +30,9 @@
     return null;
   }
 
+  let softFail = false, lastSoftFail = '';
   function report(stage, detail) {
+    if (stage === 'failed' && softFail) { lastSoftFail = detail || 'failed'; log('(will retry) ' + detail); return; }
     log(stage + (detail ? ' - ' + detail : ''));
     try {
       const p = chrome.runtime.sendMessage({ action: 'DOCK_PROGRESS', stage: stage, detail: detail || '' });
@@ -298,8 +300,17 @@
       while (want) {
         const w = want;
         want = null;
-        try { await setupOnce(w.project); }
-        catch (e) { report('failed', 'Dock error: ' + e.message); }
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          softFail = attempt < 3;
+          lastSoftFail = '';
+          try { await setupOnce(w.project); }
+          catch (e) { report('failed', 'Dock error: ' + e.message); }
+          if (!lastSoftFail) break;      // finished, or the final failure was reported
+          if (want) break;               // a newer request arrived: run that instead
+          report('loading', 'Page still settling, trying again (' + attempt + '/3)');
+          await sleep(3000 * attempt);
+        }
+        softFail = false;
       }
     } finally { running = false; }
   }

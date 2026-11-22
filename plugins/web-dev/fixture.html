@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prometheus Web Dev Fixture</title>
+<style>
+  body { font: 16px system-ui, sans-serif; margin: 24px; }
+  #rect { width: 100px; height: 50px; background: #6b93ff; }
+  #wide { width: 2000px; height: 20px; background: #3fcf8e; margin-top: 12px; }
+</style>
+</head>
+<body>
+<h1 id="title">Fixture</h1>
+<div id="rect"></div>
+<div id="wide"></div>
+<button id="boom">Boom</button>
+<input id="fld" placeholder="type here" style="display:block;margin-top:12px">
+<script>
+console.log('fixture-loaded');
+console.warn('fixture-warn');
+document.getElementById('boom').addEventListener('click', function () { throw new Error('fixture-click-error'); });
+fetch('/missing.json').catch(function () { });
+</script>
+</body>
+</html>

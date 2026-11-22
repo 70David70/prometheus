@@ -8,30 +8,6 @@ const fastifyStatic = require('@fastify/static');
 const fastifyCors = require('@fastify/cors');
 const { spawn } = require('child_process');
 
-// ---------- command engine: PTY when available, pipes otherwise ----------
-// node-pty gives commands a real terminal (isatty() === true, TERM set), so
-// interactive programs work. If the native module is missing or fails to load
-// (e.g. Windows without build tools), we log it and keep the old pipe engine.
-// Debug switch: PROMETHEUS_NO_PTY=1 forces the pipe engine for comparison.
-let pty = null;
-try {
-  pty = require('node-pty');
-  console.log('[Prometheus Bridge] Command engine: PTY (node-pty).');
-} catch (e) {
-  console.warn('[Prometheus Bridge] node-pty unavailable (' + e.message + '). Using pipe engine (no TTY).');
-}
-
-// A PTY emits terminal control codes (cursor moves, colors, screen clears).
-// Strip them so the AI report and the Forge terminal stay readable.
-function stripAnsi(s) {
-  return String(s)
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
-    .replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '')
-    .replace(/\x1b[@-Z\\-_]/g, '')
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
-}
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -490,24 +466,10 @@ app.post('/run', async (request, reply) => {
 
    return new Promise((resolve) => {
     const isPosix = process.platform !== 'win32';
-    const usePty = !!pty && !process.env.PROMETHEUS_NO_PTY;
     let child;
     try {
-      if (usePty) {
-        // A real pseudo-terminal: isatty() is true inside the command.
-        const shell = isPosix ? (process.env.SHELL || '/bin/sh') : (process.env.COMSPEC || 'cmd.exe');
-        const args = isPosix ? ['-c', v.command] : ['/d', '/s', '/c', v.command];
-        child = pty.spawn(shell, args, {
-          name: 'xterm-256color',
-          cols: 120,
-          rows: 30,
-          cwd: c.cwd,
-          env: Object.assign({}, process.env, { TERM: 'xterm-256color' })
-        });
-      } else {
-        // detached = own process group on POSIX, so the whole tree can be killed.
-        child = spawn(v.command, { shell: true, cwd: c.cwd, detached: isPosix });
-      }
+      // detached = own process group on POSIX, so the whole tree can be killed.
+      child = spawn(v.command, { shell: true, cwd: c.cwd, detached: isPosix });
     } catch (e) {
       resolve(reply.code(500).send({ error: 'Spawn failed: ' + e.message }));
       return;
@@ -677,12 +639,9 @@ app.post('/run/:jobId/signal', async (request, reply) => {
     return reply.code(404).send({ error: 'Job not found or already finished.' });
   }
   
-  const { child, isPosix, pty: isPtyJob } = job;
+  const { child, isPosix } = job;
   try {
-    if (isPtyJob && !isPosix && signal === 'SIGINT') {
-      // On a Windows PTY, Ctrl+C is a byte written into the terminal.
-      child.write('\x03');
-    } else if (isPosix && child.pid) {
+    if (isPosix && child.pid) {
       // Send signal to the process group to catch shell and children
       process.kill(-child.pid, signal);
     } else if (child.pid) {
@@ -794,6 +753,12 @@ async function initializePlugins() {
           pushToForge: (p) => { for (const f of forgeSockets) { try { f.send(JSON.stringify(p)); } catch (e) { } } },
           sendToExt: (m) => { for (const e of extSockets) { try { e.send(JSON.stringify(m)); } catch (e) { } } }
         });
+        const control = require('./browser-control')({
+          hasExt: () => extSockets.size > 0,
+          sendToExt: (m) => { for (const x of extSockets) { try { x.send(JSON.stringify(m)); } catch (e) { } } },
+          bridgePort: PORT
+        });
+        registry.registerService('browser-control', control);
         const wss = new WebSocketServer({ noServer: true });
         app.server.on('upgrade', (req, socket, head) => {
           let u; try { u = new URL(req.url, 'http://127.0.0.1'); } catch (e) { socket.destroy(); return; }
@@ -809,7 +774,7 @@ async function initializePlugins() {
             ws.on('message', (data) => {
               let msg; try { msg = JSON.parse(data); } catch (e) { return; }
               try {
-                if (isExt) driver.handleExt(msg);
+                if (isExt) { if (/^CDP_/.test(String(msg.action))) control.handleExt(msg); else driver.handleExt(msg); }
                 else { const replies = driver.handleForge(msg) || []; for (const r of replies) ws.send(JSON.stringify(r)); }
               } catch (e) { console.warn('[chrome-driver]', e.message); }
             });

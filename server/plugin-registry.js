@@ -6,7 +6,11 @@ class CapabilityRegistry {
         this.plugins = new Map();      // pluginId -> manifest
         this.tools = new Map();        // toolName -> { pluginId, schema, handler }
         this.capabilities = new Map(); // capabilityString -> pluginId
+        this.services = new Map();     // serviceName -> api object (core services plugins may use)
     }
+
+    registerService(name, api) { this.services.set(String(name), api); }
+    getService(name) { return this.services.get(String(name)) || null; }
 
     registerPlugin(manifest) {
         this.plugins.set(manifest.id, manifest);

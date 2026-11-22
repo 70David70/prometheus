@@ -148,7 +148,7 @@ module.exports = function createChromeDriver({ providers, pushToForge, sendToExt
         const a = agents.get(selected);
         if (!a || a.tabId == null) return [{ action: 'CANCEL_RESULT', ok: false, error: 'No AI tab open' }];
         const rid = trackCmd('CANCEL', a.id);
-        sendToExt({ action: 'CANCEL_CAPTURE', tabId: a.tabId, requestId: rid });
+        sendToExt({ action: 'CANCEL_CAPTURE', tabId: a.tabId, requestId: rid, noStop: d.noStop === true });
         return [];
       }
 
@@ -220,7 +220,21 @@ module.exports = function createChromeDriver({ providers, pushToForge, sendToExt
       if (entry.kind === 'NEWCHAT') { pushToForge({ action: 'NEW_CHAT_RESULT', ok: !!m.ok, error: m.error, tabId: entry.agentId }); return; }
       if (entry.kind === 'CANCEL') { pushToForge({ action: 'CANCEL_RESULT', ok: !!m.ok, error: m.error }); return; }
       if (entry.kind === 'DOCK') {
-        if (a && !m.ok) setDock(a, { stage: 'failed', detail: m.error || 'Dock setup could not be delivered' });
+        if (a && !m.ok) {
+          const w = a.dockWant;
+          if (w && (w.sendRetries || 0) < 6 && /receiving end|could not establish|no tab/i.test(String(m.error || ''))) {
+            // The page has not loaded its scripts yet (or is navigating): wait and send again.
+            w.sendRetries = (w.sendRetries || 0) + 1;
+            setDock(a, { stage: 'loading', detail: 'Waiting for the AI page to finish loading' });
+            setTimeout(() => {
+              if (!agents.has(a.id) || a.dockWant !== w || a.tabId == null) return;
+              const rid2 = trackCmd('DOCK', a.id);
+              sendToExt({ action: 'DOCK_SETUP', tabId: a.tabId, project: w.project, requestId: rid2 });
+            }, 2500);
+          } else {
+            setDock(a, { stage: 'failed', detail: m.error || 'Dock setup could not be delivered' });
+          }
+        }
         return;
       }
       if (entry.kind === 'PROBE') {

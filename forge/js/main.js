@@ -1042,7 +1042,9 @@ streamingRequestId = null;
 // lost, or the page went idle without answering). Give up on the request so
 // the composer leaves the "generating" state. The loop stays ARMED on
 // purpose: pasting the reply by hand continues it.
-function abandonPendingRequest(reason) {
+function abandonPendingRequest(reason, opts) {
+    // Release the AI page too, or it stays "busy" (settling) and every later send is refused.
+    if (pendingRequestId && !(opts && opts.skipCancel)) window.postMessage({ type: 'FROM_COCKPIT', action: 'CANCEL_CAPTURE', noStop: !!(opts && opts.noStop) }, '*');
 if (!pendingRequestId) return;
 console.warn('[Prometheus] Abandoning pending request:', reason);
 pendingRequestId = null;
@@ -1187,6 +1189,7 @@ let lastCaptureStatus = "unknown";
 let watchPendingAt = 0;
 let watchLastProgress = 0;
 let watchLastText = '';
+let watchLastAlive = 0;   // last time the page reported it is still busy (heartbeat every ~10 s)
 
 // Correlation: the requestId of the prompt we are currently waiting on.
 // Responses carrying any other requestId are ignored, so a stray capture from
@@ -1845,6 +1848,7 @@ function showPasteReplyCard(prefill) {
         pendingRequestId = null;
         clearStreamingBubble();
 
+        window.postMessage({ type: 'FROM_COCKPIT', action: 'CANCEL_CAPTURE', noStop: true }, '*');   // release the AI page so the next send is accepted
         // Replace a half-captured assistant message instead of adding a duplicate.
         const last = [...chatHistory].reverse().find(m => m.role !== 'event');
         if (last && last.role === 'assistant' && last.status !== 'complete' && last.status !== 'manual') {
@@ -2309,14 +2313,14 @@ function setupComposerState() {
         if (!generating) { stallShown = false; }
         else if (!stallShown && watchPendingAt) {
             const waited = Date.now() - watchPendingAt;
-            const quiet = Date.now() - (watchLastProgress || watchPendingAt);
+            const quiet = Date.now() - Math.max(watchLastProgress, watchLastAlive, watchPendingAt);
             // (a) the page says it is idle while we are still waiting, or
             // (b) nothing has streamed for a long time, whatever the page claims.
             const idleReady = lastSessionState === 'ready' && waited > 20000;
-            const silent = waited > 60000 && quiet > 45000;
+            const silent = waited > 60000 && quiet > 60000;
 if (idleReady || silent) {
 stallShown = true;
-abandonPendingRequest(idleReady ? 'reply lost — the AI page is idle' : 'reply lost — no response is arriving');
+abandonPendingRequest(idleReady ? 'reply lost — the AI page is idle' : 'reply lost — no response is arriving', { noStop: true });
 toast('No reply is arriving. Paste it by hand to continue.');
 showPasteReplyCard(watchLastText);
 }
@@ -3442,6 +3446,7 @@ window.addEventListener('message', (event) => {
     // Only the selected target may drive the session label; otherwise three open
     // chat tabs fight over one indicator.
     if (selectedTabId != null && d.tabId != null && d.tabId !== selectedTabId) return;
+        if (pendingRequestId && (d.state === 'busy' || d.state === 'needs_input')) watchLastAlive = Date.now();
         updateSessionStatus(d.state, d.reason, d.tabUrl, d.tabId);
         // Refresh the dropdown's per-tab [state] badges.
         if (Array.isArray(knownTabs) && knownTabs.length) {
@@ -3632,7 +3637,7 @@ let lastUserDisplayText = ''; // §22 Phase 3: exact text typed by the user; Pha
 let pendingSince = 0;          // when the current prompt was dispatched (stall watchdog base)
 
 async function sendPromptGuarded(promptText, opts = {}) {
-    const deadline = Date.now() + (opts.waitMs || 0);
+    const deadline = Date.now() + Math.max(opts.waitMs || 0, 6000);
     while (!isSendable(sessionStatus.state) && Date.now() < deadline) await sleep(500);
 
     if (!isSendable(sessionStatus.state)) {
@@ -3719,7 +3724,7 @@ async function ensureDockReady() {
         }, '*');
 
         // Wait up to 20 seconds for it to become ready AND match the project
-        for (let i = 0; i < 40; i++) {
+        for (let i = 0; i < 120; i++) {
             await sleep(500);
             const cur = dockStates.get(target);
             if (cur && cur.stage === 'ready' && cur.project === currentProject) return true;
@@ -3731,7 +3736,7 @@ async function ensureDockReady() {
 }
 
 $("cancelCaptureBtn").addEventListener("click", () => {
-abandonPendingRequest('capture cancelled');
+abandonPendingRequest('capture cancelled', { skipCancel: true });
 window.postMessage({ type: 'FROM_COCKPIT', action: 'CANCEL_CAPTURE' }, '*');
 setTransport('Transport: capture cancelled', '#94a3b8');
 toast('Cancel requested for the in-flight capture');

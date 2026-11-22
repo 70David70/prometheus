@@ -326,6 +326,7 @@ function connect() {
             const ai = tabs.filter(t => isAiUrl(t.url));
             for (const t of ai) { await hardenTab(t.id, true); }
             send({ action: 'EXT_HELLO', tabs: ai.map(t => ({ tabId: t.id, url: t.url })) });
+            await cdpHello();
             await pushConfigToProbes();
         } catch (e) { }
     };
@@ -334,6 +335,7 @@ function connect() {
     ws.onmessage = async (ev) => {
         let msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
         if (msg.action === 'WS_HELLO') return;
+        if (typeof msg.action === 'string' && msg.action.indexOf('CDP_') === 0) { handleCdp(msg); return; }
 
         if (msg.action === 'OPEN_TAB') {
             try {
@@ -427,6 +429,178 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
     if (typeof info.discarded === 'boolean') logEvent(tabId, 'lifecycle', 'discarded=' + info.discarded);
     if (typeof info.autoDiscardable === 'boolean') logEvent(tabId, 'lifecycle', 'autoDiscardable=' + info.autoDiscardable);
 });
+
+// ---------------- generic browser control (CDP_*) ----------------
+// A CDP proxy for the server's browser-control service. It knows nothing about any plugin.
+// Dev tabs NEVER get AI hardening (no focus emulation, no lifecycle forcing).
+// Safety here is a second layer: the server enforces the same rules first.
+const devSurfaces = new Set();   // tabs attached for plugins
+const devOpened = new Set();     // tabs we opened (the only ones CDP_CLOSE may close)
+const devQueues = new Map();     // tabId -> { events, dropped, timer }
+const DEV_LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+const DEV_BRIDGE_PORT = '4321';  // Forge itself must never become a surface
+const DEV_BATCH_MS = 200, DEV_BATCH_MAX = 50, DEV_QUEUE_MAX = 400, DEV_EVENT_MAX_CHARS = 100000;
+const DEV_DENY = /^(Storage|DOMStorage|IndexedDB|CacheStorage|Target|Browser|SystemInfo|IO|Fetch|Security)\.|^Network\.\w*Cookie|^DOM\.setFileInputFiles$|^Page\.(getCookies|setDownloadBehavior|close|crash)$/;
+
+function devUrlOk(raw) {
+    try {
+        const u = new URL(String(raw));
+        return u.protocol === 'http:' && DEV_LOOPBACK.has(u.hostname) &&
+            (u.port || '80') !== DEV_BRIDGE_PORT && !isAiUrl(u.href);
+    } catch (e) { return false; }
+}
+
+function devClear(tabId) {
+    const q = devQueues.get(tabId);
+    if (q && q.timer) clearTimeout(q.timer);
+    devQueues.delete(tabId);
+}
+
+function devFlush(tabId) {
+    const q = devQueues.get(tabId);
+    if (!q) return;
+    if (q.timer) { clearTimeout(q.timer); q.timer = null; }
+    if (!q.events.length && !q.dropped) return;
+    const batch = q.events.splice(0, DEV_BATCH_MAX);
+    if (q.dropped) { batch.unshift({ method: 'Prometheus.eventsDropped', params: { count: q.dropped } }); q.dropped = 0; }
+    send({ action: 'CDP_EVENT', tabId, events: batch });
+    if (q.events.length) q.timer = setTimeout(() => devFlush(tabId), DEV_BATCH_MS);
+}
+
+function devDropSurface(tabId, reason, detachDebugger) {
+    if (!devSurfaces.delete(tabId)) return;
+    devClear(tabId);
+    attached.delete(tabId);
+    if (detachDebugger) { chrome.debugger.detach({ tabId }).catch(() => { }); }
+    logEvent(tabId, 'devsurface', 'closed: ' + reason);
+    send({ action: 'CDP_SURFACE_CLOSED', tabId, reason });
+}
+
+chrome.debugger.onEvent.addListener((src, method, params) => {
+    const tabId = src.tabId;
+    if (!devSurfaces.has(tabId)) return;   // AI tabs and everything else: ignored
+
+    // Leaving the allowed origins ends the session at once (the server checks too).
+    if (method === 'Page.frameNavigated' && params && params.frame && !params.frame.parentId) {
+        const u = params.frame.url;
+        if (u && u !== 'about:blank' && !devUrlOk(u)) { devDropSurface(tabId, 'navigated outside the allowlist', true); return; }
+    }
+
+    let p = params;
+    if (method !== 'Page.screencastFrame') {
+        try {
+            const n = JSON.stringify(params || {}).length;
+            if (n > DEV_EVENT_MAX_CHARS) p = { truncated: true, chars: n };
+        } catch (e) { p = { truncated: true }; }
+    }
+    let q = devQueues.get(tabId);
+    if (!q) { q = { events: [], dropped: 0, timer: null }; devQueues.set(tabId, q); }
+    if (q.events.length >= DEV_QUEUE_MAX) { q.events.shift(); q.dropped++; }
+    q.events.push({ method, params: p });
+    if (q.events.length >= DEV_BATCH_MAX || method === 'Page.frameNavigated') devFlush(tabId);
+    else if (!q.timer) q.timer = setTimeout(() => devFlush(tabId), DEV_BATCH_MS);
+});
+
+chrome.debugger.onDetach.addListener((src, reason) => {
+    if (devSurfaces.has(src.tabId)) devDropSurface(src.tabId, 'debugger detached: ' + (reason || 'unknown'), false);
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+    if (devSurfaces.has(tabId)) devDropSurface(tabId, 'tab-removed', false);
+    devOpened.delete(tabId);
+});
+
+async function handleCdp(msg) {
+    const reply = (ok, data) => send({
+        action: 'CDP_RESULT', requestId: msg.requestId, ok,
+        result: ok ? data : undefined, error: ok ? undefined : String(data)
+    });
+    try {
+        const tabId = Number(msg.tabId);
+
+        if (msg.action === 'CDP_TABS') {
+            const tabs = await chrome.tabs.query({});
+            return reply(true, tabs.map((t) => {
+                const u = t.url || t.pendingUrl || '';
+                return { tabId: t.id, url: t.url || '', pendingUrl: t.pendingUrl || '', windowId: t.windowId, title: devUrlOk(u) ? (t.title || '') : '' };
+            }));
+        }
+
+        if (msg.action === 'CDP_OPEN') {
+            if (!devUrlOk(msg.url)) return reply(false, 'Refused: not an allowed dev page.');
+            const tab = await chrome.tabs.create({ url: String(msg.url), active: false });
+            try { await chrome.tabs.update(tab.id, { autoDiscardable: false }); } catch (e) { }
+            devOpened.add(tab.id);
+            logEvent(tab.id, 'devsurface', 'opened ' + msg.url);
+            return reply(true, { tabId: tab.id });
+        }
+
+        if (msg.action === 'CDP_ATTACH') {
+            const tab = await chrome.tabs.get(tabId);
+            const url = tab.url || tab.pendingUrl || '';
+            const fresh = devOpened.has(tabId) && (!url || url === 'about:blank');
+            if (!fresh && !devUrlOk(url)) return reply(false, 'Refused: this tab is not an allowed dev page.');
+            if (devSurfaces.has(tabId)) return reply(true, { already: true });
+            try { await chrome.tabs.update(tabId, { autoDiscardable: false }); } catch (e) { }
+            if (!(await ensureAttached(tabId))) {
+                return reply(false, 'Could not attach the debugger. Close DevTools on that tab and try again. (' + ensureDiag(tabId).cdp.lastError + ')');
+            }
+            devSurfaces.add(tabId);
+            logEvent(tabId, 'devsurface', 'attached');
+            return reply(true, { attached: true });
+        }
+
+        if (msg.action === 'CDP_SEND') {
+            if (!devSurfaces.has(tabId)) return reply(false, 'Tab ' + tabId + ' is not an attached dev surface.');
+            const method = String(msg.method || '');
+            if (!/^[A-Z][A-Za-z]+\.[A-Za-z]+$/.test(method) || DEV_DENY.test(method)) return reply(false, 'CDP method refused: ' + method);
+            if (method === 'Page.navigate' && !devUrlOk(msg.params && msg.params.url)) return reply(false, 'Refused: navigation target is not allowed.');
+            const r = await chrome.debugger.sendCommand({ tabId }, method, msg.params || {});
+            return reply(true, r === undefined ? {} : r);
+        }
+
+        if (msg.action === 'CDP_DETACH') {
+            devSurfaces.delete(tabId);
+            devClear(tabId);
+            attached.delete(tabId);
+            try { await chrome.debugger.detach({ tabId }); } catch (e) { }
+            return reply(true, { detached: true });
+        }
+
+        if (msg.action === 'CDP_CLOSE') {
+            if (!devOpened.has(tabId)) return reply(false, 'Only tabs opened by Prometheus can be closed.');
+            devOpened.delete(tabId);
+            try { await chrome.tabs.remove(tabId); } catch (e) { }
+            return reply(true, { closed: true });
+        }
+
+        if (msg.action === 'CDP_PRESENT') {
+            if (!devSurfaces.has(tabId)) return reply(false, 'Tab ' + tabId + ' is not an attached dev surface.');
+            const w = Math.min(Math.max(Number(msg.width) || 720, 320), 3000);
+            const h = Math.min(Math.max(Number(msg.height) || 900, 240), 3000);
+            const win = await chrome.windows.create({ tabId, type: 'normal', focused: false, width: w, height: h });
+            return reply(true, { windowId: win.id });
+        }
+
+        return reply(false, 'Unknown action ' + msg.action);
+    } catch (e) {
+        return reply(false, e && e.message ? e.message : 'CDP command failed');
+    }
+}
+
+// On (re)connect: clean up debugger sessions left behind by an earlier service worker life,
+// then tell the server which surfaces we still hold so both sides agree.
+async function cdpHello() {
+    try {
+        const targets = await chrome.debugger.getTargets();
+        for (const t of targets) {
+            if (t.type !== 'page' || !t.attached || t.tabId == null) continue;
+            if (devSurfaces.has(t.tabId) || attached.has(t.tabId) || isAiUrl(t.url)) continue;
+            try { await chrome.debugger.detach({ tabId: t.tabId }); } catch (e) { }   // fails harmlessly if it is not ours
+        }
+    } catch (e) { }
+    send({ action: 'CDP_HELLO', surfaces: [...devSurfaces] });
+}
 
 // ---------------- entry points ----------------
 async function openDiagnostics() {

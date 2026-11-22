@@ -1,0 +1,9 @@
+{
+  "id": "web-dev",
+  "name": "Web Dev",
+  "version": "0.1.0",
+  "description": "Lets the AI open, inspect and test web apps running on localhost.",
+  "dependencies": [],
+  "environments": { "bridge": { "entry": "server.js" } },
+  "capabilities": { "provides": ["web-dev"], "requires": [] }
+}

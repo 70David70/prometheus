@@ -974,7 +974,7 @@ globalThis.CockpitAdapters = [];
   // and attached to the adapter object (adapter.LL_SEP, adapter.LL_PARTIAL_MAX, etc.)
   const SETTLE_MS = 3000;       // stability needed when relying on signals alone
   const MIN_TURN_MS = 1500;     // never complete faster than this after send
-  const AWAIT_FIRST_MS = 60000; // give up waiting for the first token
+  const AWAIT_FIRST_MS = 180000; // give up waiting for the first token (queues and slow starts exist)
   // How long to wait before giving up and reporting 'partial'. Raised from
   // 5 min to 15 min after a real case where the AI's long code-interpreter
   // run took ~10 min and the 5-min timeout captured the mid-thinking status
@@ -1359,7 +1359,10 @@ globalThis.CockpitAdapters = [];
 
     // Complete: nothing generating, text settled, structurally sound.
     // A completion marker only changes what is logged.
-    if (!sig.any && haveNewContent && pastMinimum && stableFor >= SETTLE_MS && structurallyComplete) {
+    // Without a machine block the reply may only be paused (slow generation): wait longer before trusting it.
+    const hasMachineBlock = /MACHINE BLOCK:|"status"\s*:/i.test(text);
+    const settleNeeded = hasMachineBlock ? SETTLE_MS : SETTLE_MS * 4;
+    if (!sig.any && haveNewContent && pastMinimum && stableFor >= settleNeeded && structurallyComplete) {
       return finish('complete', '', text, marker ? 'marker:' + marker : 'stability:' + stableFor + 'ms');
     }
 
@@ -1881,13 +1884,14 @@ globalThis.CockpitAdapters = [];
       // If the AI is still generating, press its own stop button first.
       try {
         const stopHit = D.firstVisible(S.stopControl);
-        if (stopHit && !D.isDisabled(stopHit.el)) D.realClick(stopHit.el);
+        if (stopHit && !D.isDisabled(stopHit.el) && !msg.noStop) D.realClick(stopHit.el);
       } catch (e) { warn('Could not press the AI stop button:', e.message); }
       stopWatcher();
       const rid = pending ? pending.requestId : null;
       pending = null;
       setPhase(Phase.IDLE, '');
       try {
+        if (!rid) throw new Error('nothing was pending');   // no capture to report on
         chrome.runtime.sendMessage({
           action: 'RESPONSE_SCRAPED', text: '', source: adapter.id,
           captureStatus: 'failed', captureReason: 'Cancelled by user.',
@@ -1967,7 +1971,9 @@ globalThis.CockpitAdapters = [];
     return null;
   }
 
+  let softFail = false, lastSoftFail = '';
   function report(stage, detail) {
+    if (stage === 'failed' && softFail) { lastSoftFail = detail || 'failed'; log('(will retry) ' + detail); return; }
     log(stage + (detail ? ' - ' + detail : ''));
     try {
       const p = chrome.runtime.sendMessage({ action: 'DOCK_PROGRESS', stage: stage, detail: detail || '' });
@@ -2235,8 +2241,17 @@ globalThis.CockpitAdapters = [];
       while (want) {
         const w = want;
         want = null;
-        try { await setupOnce(w.project); }
-        catch (e) { report('failed', 'Dock error: ' + e.message); }
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          softFail = attempt < 3;
+          lastSoftFail = '';
+          try { await setupOnce(w.project); }
+          catch (e) { report('failed', 'Dock error: ' + e.message); }
+          if (!lastSoftFail) break;      // finished, or the final failure was reported
+          if (want) break;               // a newer request arrived: run that instead
+          report('loading', 'Page still settling, trying again (' + attempt + '/3)');
+          await sleep(3000 * attempt);
+        }
+        softFail = false;
       }
     } finally { running = false; }
   }
