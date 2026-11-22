@@ -9,6 +9,16 @@ const NON_ACTION_SECTIONS = new Set(['SUMMARY', 'ASSUMPTIONS', 'VERIFICATION', '
 // A line like "FILE: package.json" (optionally bold/backticked) before a code block.
 const FILE_HINT_RE = /^[*_`\s>#\/-]*FILE\s*:[*_\s]*[`"']?([^`"'\s*]+)[`"']?[*_`\s]*$/i;
 
+// A FILE hint written as a code comment on the first line of a block:
+// "<!-- FILE: index.html -->", "// FILE: a.js", "# FILE: a.py", "/* FILE: a.css */".
+const FILE_COMMENT_RE = /^\s*(?:<!--|\/\/|#|\/\*)\s*(?:FILE|PATH|FILENAME)\s*[:=]\s*["']?([^"'\r\n]+?)["']?\s*(?:-->|\*\/)?\s*$/i;
+function fileCommentHint(line) {
+  const m = String(line == null ? '' : line).match(FILE_COMMENT_RE);
+  if (!m) return null;
+  const name = m[1].replace(/\s*(?:-->|\*\/)\s*$/, '').trim();
+  return name || null;
+}
+
 function addUniquePatch(arr, patch) {
   const exists = arr.some(x => x.path === patch.path && x.find === patch.find && x.replace === patch.replace);
   if (!exists) arr.push(patch);
@@ -228,10 +238,16 @@ export function parseAgentResponse(text) {
         sectionContent[currentSection].push(token.raw || '');
         continue;
       }
-      const inferred = inferFilename(code, lang, result.files.length);
-      if (inferred.isFallback && fileHint) { inferred.filename = fileHint; inferred.isFallback = false; }
+      // A first-line comment FILE hint names the file AND is stripped from the
+      // written content, so "// FILE:" never lands inside a .py file as code.
+      let fileCode = code;
+      const commentHint = fileCommentHint(String(code).split(/\r?\n/)[0]);
+      if (commentHint) fileCode = String(code).split(/\r?\n/).slice(1).join('\n');
+      const inferred = inferFilename(fileCode, lang, result.files.length);
+      if (commentHint) { inferred.filename = commentHint; inferred.isFallback = false; }
+      else if (inferred.isFallback && fileHint) { inferred.filename = fileHint; inferred.isFallback = false; }
       fileHint = null;
-      result.files.push({ filename: inferred.filename, isFallback: inferred.isFallback, code: code, lang: lang });
+      result.files.push({ filename: inferred.filename, isFallback: inferred.isFallback, code: fileCode, lang: lang });
       continue;
     }
 

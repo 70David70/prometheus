@@ -330,6 +330,27 @@
       assert(r.files.length === 1 && r.files[0].filename === 'a.c' && !r.files[0].isFallback, JSON.stringify(r.files));
     });
 
+    await test('HTML-comment FILE hint inside a fence names the file and is stripped', () => {
+      const r = parseAgentResponse('FILES:\n```html\n<!-- FILE: index.html -->\n<!DOCTYPE html>\n<body></body>\n```');
+      assert(r.files.length === 1, 'files.length=' + r.files.length);
+      assert(r.files[0].filename === 'index.html', 'filename=' + r.files[0].filename);
+      assert(!r.files[0].code.includes('FILE:'), 'hint not stripped: ' + r.files[0].code);
+      assert(r.files[0].code.includes('<!DOCTYPE html>'), 'missing content');
+    });
+
+    await test('"// FILE:" inside a python fence is stripped (no invalid // written)', () => {
+      const r = parseAgentResponse('FILES:\n```python\n// FILE: server.py\nimport os\n```');
+      assert(r.files.length === 1 && r.files[0].filename === 'server.py', JSON.stringify(r.files));
+      assert(!r.files[0].code.includes('//'), 'python file still contains //: ' + r.files[0].code);
+      assert(r.files[0].code.trim() === 'import os', 'code=' + r.files[0].code);
+    });
+
+    await test('"# FILE:" inside a fence is stripped from content', () => {
+      const r = parseAgentResponse('FILES:\n```python\n# FILE: a.py\nx = 1\n```');
+      assert(r.files.length === 1 && r.files[0].filename === 'a.py', JSON.stringify(r.files));
+      assert(r.files[0].code.trim() === 'x = 1', 'code=' + r.files[0].code);
+    });
+
     const total = passed + failed;
     summary.innerHTML = `<strong>Results: ${passed}/${total} passed, ${failed} failed</strong>`;
     summary.style.borderColor = failed > 0 ? '#f87171' : '#4ade80';
