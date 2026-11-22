@@ -1720,13 +1720,6 @@ window.CockpitAPI.on('commandExecuted', (data) => {
     pushChatEvent('command', data.command + (r.interactive ? '   (stopped automatically)' : '   (exit ' + r.code + ')'), out.slice(-1500), r.interactive || r.code === 0);
   }
 });
-window.CockpitAPI.on('toolExecuted', (data) => {
-  const name = data.name || 'tool';
-  const argsStr = JSON.stringify(data.args || {}).slice(0, 120);
-  const resultStr = JSON.stringify(data.result || '').slice(0, 1500);
-  addActivity('tool', `Tool ${data.ok === false ? '❌' : '✅'}`, name);
-  pushChatEvent('tool', name + ' ' + argsStr, resultStr, data.ok !== false);
-});
 // -------------------------------------------------------------------
 
 
