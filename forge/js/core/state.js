@@ -1,4 +1,4 @@
-// forge/js/state.js
+// forge/js/core/state.js
 // Workspace state: defaults, persistence keys, load/save, project switching, migration.
 // NOTE: the storage key names below are legacy Qwen/Cockpit identifiers and must NOT be
 // renamed without a migration plan — existing browser workspace data lives under them.

@@ -111,7 +111,7 @@
     return null;
   }
 
-  function extractCodeBlock(pre, selectors) {
+  function extractCodeBlock(pre, selectors, overrides) {
     let lang = '';
     const codeEl = pre.querySelector('code');
     if (codeEl) {
@@ -130,6 +130,10 @@
       }
     }
 
+    // Full code recovered from the page's own Copy button (virtualized blocks).
+    if (overrides && overrides.has(pre)) {
+      return { lang: lang, code: String(overrides.get(pre)).replace(/\s+$/, ''), gutterStripped: 0, usedBody: false };
+    }
     const body = findCodeBody(pre, selectors);
     const source = body || pre;
     let raw = '';
@@ -169,6 +173,7 @@
 
   function toMarkdown(root, options) {
     const selectors = (options && options.selectors) || {};
+    const overrides = (options && options.codeOverrides) || null;
     const extraNoise = (selectors.noise && selectors.noise.length)
       ? new RegExp(selectors.noise.join('|'), 'i') : null;
     let out = '';
@@ -186,7 +191,7 @@
       if (NOISE_CLASS.test(cls) || (extraNoise && extraNoise.test(cls))) return;
 
       if (el.tagName === 'PRE') {
-        const block = extractCodeBlock(el, selectors);
+        const block = extractCodeBlock(el, selectors, overrides);
         const cleanCode = block.code.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n');
         out += '\n\n```' + (block.lang || '') + '\n' + cleanCode + '\n```\n\n';
         return;

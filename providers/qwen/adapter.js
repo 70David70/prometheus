@@ -1,4 +1,4 @@
-// providers/qwen.js
+// providers/qwen/adapter.js
 (function() {
   globalThis.CockpitAdapters.push({
     id: 'qwen',
@@ -118,6 +118,11 @@
           '.qwen-markdown-code-header',
           '[class*="code-header"]',
           '[class*="header-wrapper"]'
+        ],
+        // Copy button inside a code block header. Recovers the FULL code from the
+        // page's own model when the viewer virtualizes long blocks (Phase B).
+        codeCopyButton: [
+          'button[aria-label="Copy"]'
         ],
       },
     textSignals: { comparison: [/which response do you prefer/i, /select one to continue/i] }

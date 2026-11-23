@@ -310,7 +310,7 @@ globalThis.CockpitAdapters = [];
 
 })();
 (function () {
-// providers/qwen.js
+// providers/qwen/adapter.js
 (function() {
   globalThis.CockpitAdapters.push({
     id: 'qwen',
@@ -430,6 +430,11 @@ globalThis.CockpitAdapters = [];
           '.qwen-markdown-code-header',
           '[class*="code-header"]',
           '[class*="header-wrapper"]'
+        ],
+        // Copy button inside a code block header. Recovers the FULL code from the
+        // page's own model when the viewer virtualizes long blocks (Phase B).
+        codeCopyButton: [
+          'button[aria-label="Copy"]'
         ],
       },
     textSignals: { comparison: [/which response do you prefer/i, /select one to continue/i] }
@@ -587,7 +592,7 @@ globalThis.CockpitAdapters = [];
     return null;
   }
 
-  function extractCodeBlock(pre, selectors) {
+  function extractCodeBlock(pre, selectors, overrides) {
     let lang = '';
     const codeEl = pre.querySelector('code');
     if (codeEl) {
@@ -606,6 +611,10 @@ globalThis.CockpitAdapters = [];
       }
     }
 
+    // Full code recovered from the page's own Copy button (virtualized blocks).
+    if (overrides && overrides.has(pre)) {
+      return { lang: lang, code: String(overrides.get(pre)).replace(/\s+$/, ''), gutterStripped: 0, usedBody: false };
+    }
     const body = findCodeBody(pre, selectors);
     const source = body || pre;
     let raw = '';
@@ -645,6 +654,7 @@ globalThis.CockpitAdapters = [];
 
   function toMarkdown(root, options) {
     const selectors = (options && options.selectors) || {};
+    const overrides = (options && options.codeOverrides) || null;
     const extraNoise = (selectors.noise && selectors.noise.length)
       ? new RegExp(selectors.noise.join('|'), 'i') : null;
     let out = '';
@@ -662,7 +672,7 @@ globalThis.CockpitAdapters = [];
       if (NOISE_CLASS.test(cls) || (extraNoise && extraNoise.test(cls))) return;
 
       if (el.tagName === 'PRE') {
-        const block = extractCodeBlock(el, selectors);
+        const block = extractCodeBlock(el, selectors, overrides);
         const cleanCode = block.code.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n');
         out += '\n\n```' + (block.lang || '') + '\n' + cleanCode + '\n```\n\n';
         return;
@@ -1368,8 +1378,38 @@ globalThis.CockpitAdapters = [];
     // Without a machine block the reply may only be paused (slow generation): wait longer before trusting it.
     const hasMachineBlock = /MACHINE BLOCK:|"status"\s*:/i.test(text);
     const settleNeeded = hasMachineBlock ? SETTLE_MS : SETTLE_MS * 4;
-    if (!sig.any && haveNewContent && pastMinimum && stableFor >= settleNeeded && structurallyComplete) {
-      return finish('complete', '', text, marker ? 'marker:' + marker : 'stability:' + stableFor + 'ms');
+    // Phase B: detect virtualized blocks early and trigger recovery BEFORE the
+    // structural check (which fails on truncated text and causes a hang).
+    const hasVirtualized = hasVirtualizedCode(root);
+
+    if (hasVirtualized && !pending.recovering && !pending.recoveryDone && stableFor >= SETTLE_MS && !sig.any) {
+      pending.recovering = true;
+      setPhase(Phase.SETTLING, 'Recovering full code from the page…');
+      recoverVirtualizedCode(root).then((overrides) => {
+        if (pending) { pending.codeOverrides = overrides; pending.recovering = false; pending.recoveryDone = true; }
+      }).catch((e) => {
+        warn('Code recovery failed:', e && e.message);
+        if (pending) { pending.codeOverrides = new Map(); pending.recovering = false; pending.recoveryDone = true; }
+      });
+      return;
+    }
+    if (pending.recovering) return;   // recovery in flight; complete on a later tick
+
+    // Re-build text for the structural check using recovered overrides if available
+    let textForCheck = text;
+    if (pending.codeOverrides && pending.codeOverrides.size > 0) {
+      const md = D.toMarkdown(contentOf(root), { selectors: S, codeOverrides: pending.codeOverrides });
+      if (md) textForCheck = md;
+    }
+    const structurallyCompleteCheck = isStructurallyComplete(textForCheck);
+
+    // If we have virtualized blocks and the text is stable, FORCE completion
+    // even if the structural check fails (which it will on truncated text).
+    // This prevents the 15-minute hang.
+    const forceComplete = hasVirtualized && stableFor >= SETTLE_MS * 2;
+
+    if (!sig.any && haveNewContent && pastMinimum && stableFor >= settleNeeded && (structurallyCompleteCheck || forceComplete)) {
+      return finish('complete', '', text, marker ? 'marker:' + marker : 'stability:' + stableFor + 'ms' + (forceComplete && !structurallyCompleteCheck ? ' (virtualized-forced)' : ''));
     }
 
     // If structurally incomplete, DO NOT complete. Keep waiting — but let the
@@ -1432,6 +1472,68 @@ globalThis.CockpitAdapters = [];
       sig.any ? sig.reason : 'Waiting for the reply to settle');
   }
 
+  function readClipboard() {
+    // Try direct read first. If it fails (e.g. "Document is not focused" in a
+    // background tab), fall back to execCommand('paste') into a hidden textarea.
+    // This requires the extension to have 'clipboardRead' permission and the
+    // page to allow it (often works after a user-gesture click like our Copy button).
+    return navigator.clipboard.readText()
+      .then((text) => ({ ok: true, text: String(text || '') }))
+      .catch((e) => {
+        return new Promise((resolve) => {
+          const ta = document.createElement('textarea');
+          ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+          document.body.appendChild(ta);
+          ta.focus();
+          let ok = false;
+          try { ok = document.execCommand('paste'); } catch (err) { /* ignore */ }
+          const text = ta.value;
+          ta.remove();
+          if (ok && text) resolve({ ok: true, text: String(text || '') });
+          else resolve({ ok: false, error: 'paste fallback failed: ' + (e && e.message) });
+        });
+      });
+  }
+
+  function hasVirtualizedCode(root) {
+    const content = contentOf(root);
+    if (!content) return false;
+    return D.queryAll('pre', content).some(p => p.querySelector('.view-lines, [class*="view-lines"]'));
+  }
+
+  // Recover the FULL code of virtualized blocks via the block's own Copy button
+  // (trusted CDP click, works in a hidden tab) + offscreen clipboard read. A guard
+  // rejects stale clipboard content so a failed copy can never corrupt the capture.
+  async function recoverVirtualizedCode(root) {
+    const overrides = new Map();
+    const content = contentOf(root);
+    if (!content) return overrides;
+    const pres = D.queryAll('pre', content).filter(p => p.querySelector('.view-lines, [class*="view-lines"]'));
+    const copySels = S.codeCopyButton || ['button[aria-label="Copy"]'];
+    for (const pre of pres) {
+      try {
+        let btn = null;
+        for (const s of copySels) { const hits = D.queryAll(s, pre).filter(D.isVisible); if (hits.length) { btn = hits[0]; break; } }
+        if (!btn) { warn('Virtualized block has no Copy button; keeping rendered text'); continue; }
+        const rendered = D.extractCodeBlock(pre, S).code || '';
+        const probeLine = rendered.split('\n').map(l => l.trim()).filter(l => l.length >= 8).sort((a, b) => b.length - a.length)[0] || '';
+        try { btn.scrollIntoView({ block: 'center' }); } catch (e) { }
+        await wait(150);
+        if (!(await D.realClick(btn))) { warn('Copy click did not land'); continue; }
+        await wait(200);
+        const r = await readClipboard();
+        const full = (r && r.ok && typeof r.text === 'string') ? r.text.replace(/\r\n/g, '\n') : '';
+        if (full && (!probeLine || full.includes(probeLine)) && full.length >= rendered.length) {
+          overrides.set(pre, full);
+          log('Recovered virtualized code block via Copy (' + full.length + ' chars, rendered ' + rendered.length + ')');
+        } else {
+          warn('Copy recovery rejected (stale/mismatched clipboard); keeping rendered text', JSON.stringify({ ok: r && r.ok, fullLen: full.length, renderedLen: rendered.length }));
+        }
+      } catch (e) { warn('Code recovery error:', e && e.message); }
+    }
+    return overrides;
+  }
+
   function finish(captureStatus, reason, rawText, how) {
     stopWatcher();
 
@@ -1451,7 +1553,7 @@ globalThis.CockpitAdapters = [];
     } else if (root && pending && (roots.length > pending.baselineRoots || textOf(root) !== pending.baselineText)) {
       // Only a NEW reply counts; never hand back the previous turn as this one's text.
       // Extract via DOM walking
-      const md = D.toMarkdown(contentOf(root), { selectors: S });
+      const md = D.toMarkdown(contentOf(root), { selectors: S, codeOverrides: (pending && pending.codeOverrides) || null });
       if (md && md.trim()) {
         text = md.trim();
         log('Extracted response via DOM walk | length', text.length);

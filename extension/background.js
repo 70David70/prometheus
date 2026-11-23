@@ -1,3 +1,4 @@
+//extension/background.js
 // Prometheus Chrome driver: WS relay, tab management, CDP trusted input,
 // unthrottled capture ticks, and a full throttle-diagnostics subsystem.
 const AI_HOSTS = ['chat.qwen.ai', 'chat.deepseek.com'];
@@ -183,6 +184,10 @@ async function writeClipboard(text) {
     try { await navigator.clipboard.writeText(text); return true; } catch (e) { }
     try { await ensureOffscreen(); const r = await chrome.runtime.sendMessage({ target: 'offscreen', action: 'writeClipboard', text }); return !!(r && r.ok); }
     catch (e) { return false; }
+}
+async function readClipboard() {
+    try { await ensureOffscreen(); const r = await chrome.runtime.sendMessage({ target: 'offscreen', action: 'readClipboard' }); return (r && r.ok) ? { ok: true, text: r.text } : { ok: false, error: (r && r.error) || 'clipboard read failed' }; }
+    catch (e) { return { ok: false, error: e.message }; }
 }
 async function trustedInput(tabId, op) {
     if (!(await ensureAttached(tabId))) return { ok: false, error: 'attach failed' };
@@ -393,6 +398,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
     }
     if (msg.action === 'TRUSTED_INPUT' && sender.tab) { trustedInput(sender.tab.id, msg).then(sendResponse); return true; }
+    if (msg.action === 'READ_CLIPBOARD') { readClipboard().then(sendResponse); return true; }
 
     if (sender.tab) {
   const d = ensureDiag(sender.tab.id);
