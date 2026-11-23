@@ -1,10 +1,11 @@
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 27
-Updated: 2026-11-21 (rev 27: generic browser-control plane + web-dev plugin phases 0-1, §31; rev 26: file access through the bridge [AI file writes user-verified], TUI-program handling, folder flow, vendored libraries confirmed, bug sweep: §30)
+Revision: 28
+Updated: 2026-11-23 (rev 28: capture truncation fix [Phase B], parser FILE-hint fix, duplicate tool row fix, Phase 2.5 planning, §31.9/§31.10; rev 27: generic browser-control plane + web-dev plugin phases 0-2, §31; rev 26: file access through the bridge [AI file writes user-verified], TUI-program handling, folder flow, vendored libraries confirmed, bug sweep: §30)
 Status: Chrome-only. Real Chrome + MV3 extension drives the AI pages; a local Node server
 serves Forge and executes tools. Electron has been deleted from the repository — there is
-no fallback shell any more. Throttling of hidden AI tabs is solved (§28.3).
+no fallback shell any more. Throttling of hidden AI tabs is solved (§28.3). Capture of
+tall virtualized code blocks is solved (§31.8 / Phase B).
 One command runs everything: node scripts/launch-chrome.js  (alias: npm start)
 Diagnostics dashboard: extension toolbar icon.
 LICENSE: dual PolyForm (Noncommercial OR Small Business), see §2H.
@@ -23,7 +24,7 @@ architectural decision is made. Mark anything unverified as UNVERIFIED.
 READING ORDER FOR A NEW SESSION: §2 (rules), §17.1 (how to work with the user),
 §4 (layout of the repo), then the section for the area you are about to touch
 (§22 for the UI, §20 for providers/memory, §18 for agents, §28 for the Chrome driver,
-§29 for where files moved, §30 for what changed in rev 26).
+§29 for where files moved, §30 for what changed in rev 26, §31 for the web-dev plugin).
 
 ===============================================================================
 1. PRODUCT IDEA AND ORIGINAL MOTIVATION
@@ -155,6 +156,11 @@ Forge was maximized; Electron gave control over throttling and a single window.
             the command path automatically (§30.3). Forge writes and reads project
             files THROUGH THE BRIDGE (/write, /read) because Chrome forgets the
             folder permission on every launch (§30.4). Truncated-fence repair (§30.5).
+2026-11-21: Generic browser-control plane and web-dev plugin phases 0-2 built (§31).
+2026-11-23: Rev 28. Capture truncation of tall code blocks fixed (Phase B: Copy
+            button + AI-tab clipboard read, synchronous finish() guard). Parser
+            updated to strip inside-fence FILE hints. Duplicate tool rows fixed.
+            Phase 2.5 (efficiency/live loop) planned (§31.10).
 
 ===============================================================================
 4. CURRENT REPOSITORY AND MODULE OWNERSHIP
@@ -352,9 +358,9 @@ B. Persistence: COMPLETE. Large fields (aiResponse, sessionLog, currentCode) liv
    Delete Project remove the IndexedDB entries. switchProject/deleteProject set a
    `switching` flag so store writes cannot land in the wrong project. Chat history is
    stored per project in IndexedDB.
-C. Parser: COMPLETE (§6 header rules; FILE hints incl. leading "//"; narrative-section
-   code blocks ignored; shell blocks announced as files are files; unfenced
-   machine-block recovery).
+C. Parser: COMPLETE (§6 header rules; FILE hints incl. leading "//" AND inside-fence
+   comments stripped; narrative-section code blocks ignored; shell blocks announced
+   as files are files; unfenced machine-block recovery).
 D. Server: COMPLETE. Fastify; DEFAULT-DENY token hook (only /health, /events [own
    token check], OPTIONS, and static files [GET with extension or "/"] are open);
    /run uses detached process groups, 120 s kill of the whole tree, single-settle;
@@ -369,7 +375,8 @@ E. Dock automation: WORKING for Qwen (adapter.dock + dock-manager.js), per-agent
    race with page load and report "Could not open sidebar"; the retry succeeds
    (observed 2026-11-15). See §10 P3.
 F. DOM extraction: COMPLETE. Monaco global read removed (invisible from the isolated
-   world). Long Qwen code blocks may still truncate if Monaco virtualizes (§10).
+   world). Tall Qwen code blocks virtualize; capture recovers them via the block's
+   Copy button + AI-tab clipboard read (§31.8 Phase B).
 G. Plugin architecture + tool registry + MCP: COMPLETE. UI plugins and tools load
    after Forge dispatches `bridge-authenticated` (they need the token).
 H. Structural completion contract: COMPLETE (balanced fences, no trailing structural
@@ -388,7 +395,8 @@ L. New-session detection: implemented in chrome-driver (SESSION_PROBE -> SESSION
    End-to-end UNVERIFIED for both providers (§10).
 M. Forge UI: COMPLETE as described in §22. Not covered by automated tests.
 N. Chrome driver: COMPLETE and VERIFIED for Qwen (connect, auto-dock, trusted paste,
-   send, stream, capture, cancel, diagnostics). DeepSeek is UNVERIFIED end to end.
+   send, stream, capture, cancel, diagnostics, tall-block recovery). DeepSeek is
+   UNVERIFIED end to end.
 
 ===============================================================================
 8. CASE STUDY — QWEN DOCK PROJECT SELECTION
@@ -407,8 +415,9 @@ STAGE 3 Ambient agent / gateway: NOT STARTED.
 STAGE 4 Reload-the-gun / account pooling: NOT STARTED (isolated, optional).
 STAGE 5 Electron migration: SUPERSEDED — Electron deleted in rev 25.
 STAGE 5b Chrome migration: COMPLETE (§28). Restructure COMPLETE (§29).
-STAGE 6 Next: 30-minute regression, swarm (§18.3),
-        more MCP servers (SQLite, GitHub, Puppeteer, Blender), Android remote viewer.
+STAGE 6 Next: Web-dev plugin phases 2.5-4 (§31.9/§31.10), 30-minute regression,
+        swarm (§18.3), more MCP servers (SQLite, GitHub, Puppeteer, Blender),
+        Android remote viewer.
 
 ===============================================================================
 9.5 PLUGIN DEVELOPMENT GUIDE
@@ -500,6 +509,20 @@ RESOLVED (kept so nobody re-proposes the old theory):
 - Commands waiting on stdin (cat, python REPL) hung until the 120 s kill: FIXED.
 - A WebSocket 'error' event with no listener could crash the server: FIXED.
 - Clicking a provider twice quickly left an orphan AI tab: FIXED (§28.1).
+- Tall code block truncation (Monaco/viewer virtualization): FIXED (Phase B, §31.8).
+  When a tall code block is rendered with only visible .view-lines, the capture now
+  clicks the block's own "Copy" button (trusted CDP click, works in a hidden tab)
+  and reads the clipboard via the content script (direct readText with focus
+  emulation, or execCommand('paste') fallback). A guard rejects stale/mismatched
+  clipboard content to prevent file corruption. The recovery is a one-shot guarded
+  step during SETTLING; finish() remains strictly synchronous and clears pending
+  atomically.
+- Duplicate tool rows in chat: FIXED. loop.js emitted toolExecuted, but main.js had
+  two identical listeners for it. Removed the redundant listener.
+- Inside-fence FILE hints written as code comments: FIXED. parser.js now recognizes
+  a first-line comment FILE hint (<!-- -->, //, #, /* */) inside a fence, uses it as
+  the filename, and STRIPS that line from the written content (preventing invalid
+  syntax like // FILE: in .py files).
 
 OPEN:
 P2 Captured replies may lose their ``` fences (seen once: a NEED_INFO reply whose
@@ -508,10 +531,6 @@ P2 Captured replies may lose their ``` fences (seen once: a NEED_INFO reply whos
    Evidence needed: the "FENCE-LOSS evidence" console line that content-chat finish()
    already logs (html tail + probe) plus which provider. Fence loss would also stop
    file/command blocks from being written/run.
-P2 Monaco virtualization: Qwen long code blocks may truncate. Evidence needed: in the
-   AI page's MAIN world console run `typeof window.monaco`. If "object", a fix needs
-   CDP Runtime.evaluate (deliberately avoided, §23) — decide explicitly before adding
-   it. If "undefined", virtualization must be handled differently.
 P2 NOISE_CLASS in dom-utils.js uses SUBSTRING matching ("rating" matches "operating",
    "action" matches "transaction"). Do not change without evidence. Evidence
    one-liner (run in a provider page on a real reply):
@@ -655,11 +674,9 @@ C. Tests
    - node tests/bridge.test.js   needs the server running. 22 tests. Last result 22/22.
    - forge/tests.html            open http://127.0.0.1:4321/tests.html.
                                  Parser/state logic only, not the UI. Last result
-                                 18/18; §24.5 added 4 more (expected 22, or 23 with
-                                 the optional "// FILE:" test) — UNVERIFIED whether
-                                 those were applied and run.
+                                 26/26 (includes FILE-hint stripping tests).
    - node plugins/web-dev/test/run.js   web-dev regression; app + extension running.
-                                 14 tests. Last result 14/14.
+                                 21 tests. Last result 21/21.
    - node scripts/ws-probe.js    end-to-end over the WS hub: sends a test prompt and
                                  prints "CAPTURE complete N chars". Server must be up.
    - There is NO transport test any more (the Electron one was deleted). A
@@ -743,9 +760,9 @@ dependable, extensible local tool that uses free chat interfaces for real
 development work without API credits.
 
 Current state: Chrome-only. The driver works end to end on Qwen (connect, auto-dock,
-trusted paste, send, stream, capture, cancel). Throttling is solved. The repository
-has been restructured and Electron deleted. DeepSeek is not yet verified on this
-driver.
+trusted paste, send, stream, capture, cancel, tall-block recovery). Throttling is
+solved. The repository has been restructured and Electron deleted. DeepSeek is not
+yet verified on this driver.
 
 Likely next work, in order:
 (1) DONE in rev 26 (libraries vendored). Verify the rev 26 changes end to end (§30.6).
@@ -754,8 +771,9 @@ Likely next work, in order:
 (3) 30-minute regression: covered window, hidden AI tab, long reply, memory turn.
 (4) Verify DeepSeek end to end on a throwaway account.
 (5) Write tests/chrome-driver.test.js (timeouts, CMD_RESULT routing, probe).
-(6) Swarm (§18.3 step 5): several agents on one site.
-(7) Evidence-gated cleanups: NOISE_CLASS, Monaco, dead Forge code.
+(6) Web-dev plugin Phase 2.5 (efficiency) and Phase 3 (debugger) (§31.9/§31.10).
+(7) Swarm (§18.3 step 5): several agents on one site.
+(8) Evidence-gated cleanups: NOISE_CLASS, dead Forge code.
 
 Do not go in circles. Gather evidence, reason carefully, change one mechanism, prove
 the result. Do not skip steps. Do not rewrite working parts. Do not resurrect
@@ -798,6 +816,7 @@ scripts. The old systemd service qwen-bridge must stay disabled. Electron is gon
   button (rev 26). 30.1-30.3 user-verified; 30.4 file writes user-verified (memory
   save not yet); 30.5 not yet.
 - 30-minute covered-window regression: NOT RUN.
+- Capture truncation of tall blocks (Phase B): VERIFIED (rev 28).
 
 17.4 KNOWN ISSUES (carry forward)
 K3 Hidden-tab capture VERIFIED OK for Qwen on KDE Wayland. DeepSeek hidden streaming
@@ -817,14 +836,16 @@ composer); dock stuck at "loading" (DOCK_HELLO re-sends the request, max 3).
 
 17.5 REMAINING PLAN (finish and verify one step before the next)
 a. DONE (rev 26): libraries vendored, import map rewritten.
-b. Instant reload detection (extension -> driver -> failed RECEIVE_RESPONSE).
-c. 30-minute regression run, then update README.
-d. Verify DeepSeek on the Chrome driver (throwaway account).
-e. tests/chrome-driver.test.js; consider a NEW_CHAT scenario.
-f. Add a Qwen startNewChat hook (needed by swarm and length-limit recovery).
-g. Swarm (§18.3 step 5).
-h. Evidence-gated cleanups: NOISE_CLASS, Monaco (§10).
-i. Housekeeping: (dead Forge functions: DONE rev 26); remove folder-panel.js and its import;
+b. DONE (rev 28): capture truncation fix (Phase B), parser FILE hints, tool rows.
+c. Instant reload detection (extension -> driver -> failed RECEIVE_RESPONSE).
+d. 30-minute regression run, then update README.
+e. Verify DeepSeek on the Chrome driver (throwaway account).
+f. tests/chrome-driver.test.js; consider a NEW_CHAT scenario.
+g. Add a Qwen startNewChat hook (needed by swarm and length-limit recovery).
+h. Web-dev plugin Phase 2.5 (efficiency/live loop) and Phase 3 (debugger) (§31).
+i. Swarm (§18.3 step 5).
+j. Evidence-gated cleanups: NOISE_CLASS, dead Forge code.
+k. Housekeeping: (dead Forge functions: DONE rev 26); remove folder-panel.js and its import;
    remove the reserved open-diagnostics command; rmdir providers/chatgpt and
    providers/claude if still present; move/remove the stray root Funding.yml if still
    present; refresh docs/STRUCTURE.md (a replacement was drafted, applied status
@@ -1002,7 +1023,8 @@ Content scripts (still in force, now in agent-page/)
 - content-chat: error-retry cap, throttled comparison text scan, SESSION_PROBE,
   `injecting` guard, finish() only converts a NEW reply, contenteditable-aware
   composer emptiness check, constant SETTLING reason. buildProbe is KEPT (used by the
-  SETTLING auto-dump).
+  SETTLING auto-dump). Phase B added tall-block recovery via Copy button + AI-tab
+  clipboard read.
 - dom-utils: checkVisibility fast path, markdown tables, <ol> keeps its numbers,
   Monaco global read removed, realClick KEPT because provider hooks call it.
 - dock-manager: loaded flag set; project-item selector comes from the adapter.
@@ -1017,8 +1039,7 @@ Deleted with Electron (do not re-apply): trusted-input.js, ai-preload-shim.js,
 electron/main.js and its tab bar, transport.js, preload.js, build-ai-preload.js,
 the Electron transport test and golden file, release/ build output.
 
-Intentionally NOT done (need evidence first): NOISE_CLASS token matching and the
-Monaco real fix (§10).
+Intentionally NOT done (need evidence first): NOISE_CLASS token matching.
 
 ===============================================================================
 22. FORGE UI (CURRENT STATE)
@@ -1506,6 +1527,8 @@ agent-page/content-chat.js
   own interval (which Chrome may clamp). Whichever fires first advances capture.
 - finish() only converts a NEW reply, logs "FENCE-LOSS evidence" when a machine block
   arrives without fences, and auto-dumps buildProbe() when SETTLING has no text.
+- Phase B (rev 28): tall-block recovery via Copy button + AI-tab clipboard read runs
+  during SETTLING. finish() remains strictly synchronous.
 
 28.2 STARTUP AND FLOWS
 
@@ -1753,7 +1776,7 @@ click). The memory save and 30.5 are applied but still UNVERIFIED (§30.6).
   folder. (cmatrix through the loop was verified in §30.1.)
 
 ===============================================================================
-31. BROWSER CONTROL PLANE AND THE WEB-DEV PLUGIN (rev 27, 2026-11-21)
+31. BROWSER CONTROL PLANE AND THE WEB-DEV PLUGIN
 ===============================================================================
 Goal: let the AI open, inspect and test web apps on localhost (later: act, debug, and
 show them live inside Forge). Phase 0 and Phase 1 are built. The master plan (phases
@@ -1794,7 +1817,7 @@ in phase 0).
 - Screenshots are stored outside the repo (APPDATA or ~/.config, qwen-cockpit/web-dev/
   shots, newest 30) and never served over GET (any GET with a file extension is public).
 - Only tabs opened by Prometheus can be closed.
-- Event flooding: extension batching, bounded plugin buffers (console 500, network 300).
+- Event flooding: extension batching, bounded plugin buffer (console 500, network 300).
 
 31.4 WEB-DEV PLUGIN (plugins/web-dev, id web-dev)
 - server.js: fixture server on 4322 (env WEBDEV_FIXTURE_PORT), tool web_cdp_probe
@@ -1829,10 +1852,10 @@ everywhere; data dir APPDATA on win32 else ~/.config. Existing Windows blockers 
 - Phase 1.5: VERIFIED. Cursor glide+ripple to #boom; inserted node flashes green;
   #rect stays 100x50 (no layout shift); overlay survives web_reload; off leaves no
   residue (layer+api gone); highlight:false stops flashes while the cursor still glides.
-- Regression test: plugins/web-dev/test/run.js (Node 18+, app running). 14 tests:
+- Regression test: plugins/web-dev/test/run.js (Node 18+, app running). 21 tests:
   probe, open, console, network, layout rect+overflow, eval click-error, eval
   runaway-terminate+survive, present+screenshot, overlay test, overlay off-residue,
-  close, bridge-port refusal, https refusal. Last result 14/14.
+  close, bridge-port refusal, https refusal, viewport, wait_for, web_act. Last result 21/21.
 - Hardening (applied, regression-tested): server DENY = Page.setDownloadBehavior,
   Page.close, Page.crash, DOM.setFileInputFiles (bogus Page.getCookies removed).
   Extension DEV_DENY adds DOMStorage/IndexedDB/CacheStorage + DOM.setFileInputFiles +
@@ -1840,11 +1863,8 @@ everywhere; data dir APPDATA on win32 else ~/.config. Existing Windows blockers 
   validated. DEV_BRIDGE_PORT hardcode in the extension deferred to phase 4 (one shared
   allowlist copy); the server gate already uses the real PORT.
 - UNVERIFIED: background-tab screenshots without web_present; Wayland window position.
-- NEXT: phase 2 (web_act/web_wait_for/web_viewport), then 3 (debugger tools + a core
-  pause watchdog), then 4 (in-Forge viewer: CockpitAPI.onServerEvent, surface row,
-  allowlist grant UI persisted and sent to the extension so there is one copy).
 
-  31.7 PHASE 2 (rev 27, VERIFIED)
+31.7 PHASE 2 (rev 27, VERIFIED)
 - Tools added: web_act (click/type/press/scroll/hover), web_wait_for (selector/text/ready,
   bounded), web_viewport (device metrics + reset).
 - Core: browser-control DOMAINS allows Input.dispatchMouseEvent/dispatchKeyEvent/insertText
@@ -1857,28 +1877,117 @@ everywhere; data dir APPDATA on win32 else ~/.config. Existing Windows blockers 
   can differ. fixture.html now declares <meta name=viewport width=device-width,initial-scale=1>.
   web_layout reports viewport(innerWidth), layout(clientWidth), visual(visualViewport+scale),
   dpr, outer; horizontalOverflow uses layout width.
-- Regression: plugins/web-dev/test/run.js now 21 tests (real click error via cursor, type
-  into #fld, press Tab focus, scroll, wait_for hit+timeout, viewport layout width). 21/21.
-- NEXT: real-loop smoke test, then phase 3 (debugger + core pause watchdog), then phase 4 viewer.
 
-31.8 PHASE 2 follow-ups (rev 27, VERIFIED)
-- Stuck-capture bug: when Qwen put a long JSON machine block in Monaco, the
-  code viewer virtualized to ~10 visible lines. extractCodeBlock read only the
-  rendered .view-line elements, truncating the captured text mid-JSON. Unclosed
-  fence + unbalanced braces made isStructurallyComplete false, so the capture
-  sat in SETTLING until the 15-minute timeout. Fixed in dom-utils.js: when
-  fullText.length > raw.length + 200, fall back to the <pre>'s innerText
-  (which holds the full model text). Regression: the stuck compact reply now
-  completes cleanly.
-- Tool rows missing from chat: loop.js executed tool_calls via executeTool but
+31.8 PHASE 2 follow-ups & CAPTURE FIX (rev 27/28, VERIFIED)
+- Stuck-capture bug (Monaco/viewer virtualization): FIXED (Phase B). When Qwen put a
+  long code block in its viewer, it virtualized to ~10 visible lines. extractCodeBlock
+  read only the rendered .view-line elements, truncating the captured text mid-JSON.
+  Unclosed fence + unbalanced braces made isStructurallyComplete false, so the capture
+  sat in SETTLING until the 15-minute timeout.
+  Fix: When a tall block is detected during SETTLING, the capture clicks the block's
+  own "Copy" button (trusted CDP click, works in a hidden tab) and reads the clipboard
+  via the content script (direct readText with focus emulation, or execCommand('paste')
+  fallback). A guard rejects stale/mismatched clipboard content to prevent file
+  corruption. The recovery is a one-shot guarded step during SETTLING; finish() remains
+  strictly synchronous and clears pending atomically. Regression: the stuck compact
+  reply and tall HTML blocks now complete cleanly with full code intact.
+- Tool rows missing from chat: FIXED. loop.js executed tool_calls via executeTool but
   never emitted an event. Added toolExecuted emit in loopExecuteTools + a
   toolExecuted listener in main.js that calls addActivity + pushChatEvent.
-  Tool calls now render in the chat exactly like files/patches/commands.
-- Filename parser bug: inferFilename's last-resort regex matched "**style.css**"
+  Tool calls now render in the chat exactly like files/patches/commands. (Duplicate
+  listener bug also fixed).
+- Filename parser bug: FIXED. inferFilename's last-resort regex matched "**style.css**"
   (markdown emphasis) as "style.css *" because the trailing character class
   couldn't consume both asterisks before the $ anchor. Fixed by stripping
-  bold/italic/code markers from the line ends before matching.
+  bold/italic/code markers from the line ends before matching. Also added support for
+  inside-fence FILE hints (<!-- -->, //, #, /* */) which are now stripped from the
+  written content.
 - Test suite (plugins/web-dev/test/run.js) still 21/21 after hardening.
+
+31.9 WEB-DEV PLUGIN MASTER PLAN (Phases 0-4)
+Principles that govern every phase:
+1. Mechanism in core, policy in plugin. Core code never contains the words "web-dev".
+2. The AI driver is not touched. chrome-driver.js, plugin-loader.js, manifest.json,
+   agent-page/*, providers/* get zero edits in phases 0–3.
+3. Every visual marks a real action. No fake progress, no fake typing.
+4. Evidence gates. Each phase ends with a deterministic test + a Qwen loop regression.
+5. Portable by construction. No shell, no spawn, no signals, no POSIX paths.
+
+Architecture and ownership:
+Core (generic, one-time): server/browser-control.js (Surface registry; listTabs/open/
+attach/send/detach/close/subscribe/listSurfaces/present/input/screencast), server/
+plugin-registry.js (registerService/getService), server/server.js (wire control plane),
+extension/background.js (devSurfaces Map, CDP proxy).
+Plugin (plugins/web-dev/): plugin.json, server.js, lib/ (console, layout, debugger,
+overlay, shots, state), fixture.html, test/run.js, client.js (viewer).
+
+Safety rails (core, not removable): AI-tab firewall, Origin allowlist default-deny
+(localhost only), Timeout on every CDP call, Never leave a tab paused (watchdog),
+Runaway eval recovery (Runtime.terminateExecution), Event flooding protection,
+Screenshots stored outside repo and POST-only, DevTools collision handling, Overlay
+pointer-events:none and Trusted-Types safe.
+
+Portability rules: Pure JS + CDP + WebSocket + Fastify. No OS calls. path.join
+everywhere. No tool argument named path, source, or destination.
+
+Phases:
+- Phase 0 (Prove the chain): DONE. Core changes + web_cdp_probe + fixture.html.
+- Phase 1 (Observe + watch live): DONE. web_tabs, web_open, web_console, web_layout,
+  web_eval, web_screenshot, web_network, web_present, web_close.
+- Phase 1.5 (Watch it grow): DONE. Overlay injected via CDP eval. Change highlights,
+  cursor glide + click ripple, web_reload.
+- Phase 2 (Act): DONE. web_act, web_wait_for, web_viewport.
+- Phase 3 (Debugger): NOT STARTED. web_debug (breakpoint/exception_trap/status/clear/
+  resume), web_debug_wait. Core pause watchdog backstop.
+- Phase 4 (In-Forge viewer): NOT STARTED. CockpitAPI.onServerEvent, surface row,
+  live screencast panel, console feed, layout view, screenshot strip, allowlist grant UI.
+
+End-state workflow: Agent opens app, presents it beside Forge. Writes files -> page
+hot-reloads -> new sections glow. Reads console, fixes CSP. Clicks flow, arms exception
+trap, gets crime-scene report, patches root cause, re-tests.
+
+Deliberately NOT doing: Puppeteer, second browser, content scripts on dev tabs,
+companion extensions, human-like mouse paths, driving an iframe, 30 fps streaming,
+dev-server process management, per-tool risk-gating redesign, fixing retrieval.js
+Windows bug now, swarm multi-agent surfaces.
+
+31.10 PHASE 2.5 LIVE LOOP (EFFICIENCY)
+Context: The AI takes too many turns doing chores (fetching observations, reloading).
+Roughly half the turns in a real run were the AI fetching observations or performing
+chores, not thinking. Phase 2.5 fixes this before Phase 3 (debugger), because
+debugging is the most observation-hungry activity.
+
+Three rules:
+1. Push, don't pull (digests in tool results):
+   - web_open returns a small automatic snapshot: node count, visible-text length,
+     console errors, overflow — and a loud warning when the body is effectively empty.
+   - web_act returns a post-action snapshot (body classes, activeElement, new console
+     errors), or accepts an optional `expect` expression so click-and-assert is one call.
+   - web_viewport returns the layout/overflow summary directly.
+2. The environment reacts to events without an AI turn:
+   - Auto-reload: when a file write/patch lands under the project root a surface was
+     opened for, the plugin reloads that surface (debounced ~400 ms, only plugin-owned
+     surfaces, never AI tabs). Every write becomes visible immediately.
+   - Auto-present: web_open presents the window automatically (default on, opening
+     without stealing keyboard focus from Forge; a setting can turn it off).
+3. Batch deterministic sequences:
+   - The loop already executes tool_calls in order within one reply. The AI only needs
+     a new turn when a result should change its decision. Tool descriptions should say
+     explicitly: "put the whole verification sequence — viewport, layout, act, assert
+     — in ONE reply; stop only if a result surprises you."
+
+Additional tool:
+- web_serve: The AI previously wrote a double-fork daemon to escape /run's 120 s kill.
+  web_serve is a tool where the plugin itself serves the project directory statically
+  on its own port (exactly like the 4322 fixture — never 4321, dotfiles/.git refused).
+  No Python, no spawn, portable. One call replaces the whole daemon dance.
+
+Net effect: ~14 turns -> ~6, ~12 min -> ~4-5 min. Automation does the chores and
+observing, never the deciding and testing. The AI still authors every test.
+
+All of this lives inside plugins/web-dev/. Auto-reload hooks successful /write
+responses from the plugin's init(app, ...), no core change.
+
 ===============================================================================
 END OF HANDOFF
 ===============================================================================
