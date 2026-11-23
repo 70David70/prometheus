@@ -92,6 +92,8 @@ module.exports = {
       return await probe(svc);
     });
     require('./lib/tools').register(registry);
+    require('./lib/serve').register(registry);
+    require('./lib/auto-reload').install(app, registry);
     console.log('[web-dev] ready (fixture on 127.0.0.1:' + FIXTURE_PORT + ')');
   }
 };

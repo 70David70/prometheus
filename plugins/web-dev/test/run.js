@@ -64,6 +64,15 @@ async function test(name, fn) {
     await sleep(400);
   });
 
+  await test('web_open: snapshot pushed in the result', async () => {
+    const o = await ok('web_open', { url: FIX });
+    assert(o.snapshot && o.snapshot.nodes > 5, 'no snapshot: ' + JSON.stringify(o.snapshot));
+    assert(o.snapshot.textChars > 0, 'textChars: ' + (o.snapshot && o.snapshot.textChars));
+    assert(o.snapshot.horizontalOverflow === true, 'overflow not in snapshot');
+    assert(!o.warning, 'unexpected empty-page warning');
+    assert(typeof o.consoleErrors === 'number' && typeof o.failedRequests === 'number', 'no console/network digest');
+  });
+
   await test('web_console: fixture log + warn', async () => {
     const c = await ok('web_console', { tabId, limit: 200 });
     const t = c.lines.join('\n');
@@ -130,6 +139,16 @@ async function test(name, fn) {
     assert(v.ok === true && v.value === 'hello', 'field value: ' + JSON.stringify(v));
   });
 
+  await test('web_act: expect + post-action digest in one call', async () => {
+    const t = await ok('web_act', { tabId, action: 'type', selector: '#fld', text: 'hi', clear: true, expect: "document.getElementById('fld').value === 'hi'" });
+    assert(t.expect && t.expect.passed === true, 'expect did not pass: ' + JSON.stringify(t.expect));
+    assert(t.after && typeof t.after.consoleErrors === 'number', 'no after digest');
+    const c = await ok('web_act', { tabId, action: 'click', selector: '#boom', expect: '1 === 2' });
+    assert(c.expect && c.expect.passed === false, 'false expect should fail');
+    assert(c.after.consoleErrors >= 1, 'click error not in digest: ' + JSON.stringify(c.after));
+    assert(c.after.errorLines.join('\n').includes('fixture-click-error'), 'error line missing');
+  });
+
   await test('web_act: press Tab moves focus', async () => {
     await ok('web_act', { tabId, action: 'click', selector: '#fld' });
     await ok('web_act', { tabId, action: 'press', key: 'Tab' });
@@ -169,6 +188,14 @@ async function test(name, fn) {
     await ok('web_viewport', { tabId, reset: true });
   });
 
+  await test('web_viewport: layout snapshot returned directly', async () => {
+    const v = await ok('web_viewport', { tabId, width: 390, height: 844, mobile: true });
+    assert(v.snapshot && v.snapshot.layout && v.snapshot.layout.w === 390, 'snapshot layout: ' + JSON.stringify(v.snapshot && v.snapshot.layout));
+    assert(typeof v.snapshot.horizontalOverflow === 'boolean', 'no overflow in snapshot');
+    const r = await ok('web_viewport', { tabId, reset: true });
+    assert(r.reset === true && r.snapshot && r.snapshot.layout, 'no reset snapshot');
+  });
+
   await test('web_overlay: off leaves no residue', async () => {
     await ok('web_overlay', { tabId, action: 'off' });
     const r = await ok('web_eval', { tabId, expression: "JSON.stringify({layer:!!document.getElementById('__prometheus_overlay'),api:!!window.__prometheusOverlay})" });
@@ -179,6 +206,140 @@ async function test(name, fn) {
     const c = await ok('web_close', { tabId });
     assert(c.closed === true, 'not closed');
     tabId = null;
+  });
+
+  // ---- web_serve (phase 2.5 step 2) ----
+  const http = require('http');
+  const serveDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prom-serve-'));
+  fs.writeFileSync(path.join(serveDir, 'index.html'),
+    '<!doctype html><title>Served App</title><h1>hello-serve</h1><p>This page is served by the web-dev plugin static server.</p>');
+  fs.writeFileSync(path.join(serveDir, '.secret'), 'nope');
+  let serveUrl = '';
+  function rawGet(base, rawPath) {
+    return new Promise((resolve, reject) => {
+      const u = new URL(base);
+      const req = http.request({ host: u.hostname, port: u.port, path: rawPath, method: 'GET' }, (res) => {
+        let body = ''; res.on('data', (d) => { body += d; }); res.on('end', () => resolve({ status: res.statusCode, body }));
+      });
+      req.on('error', reject); req.end();
+    });
+  }
+
+  await test('web_serve: serves the folder; dotfiles and traversal refused', async () => {
+    const s = await ok('web_serve', { dir: serveDir });
+    serveUrl = s.url;
+    assert(s.indexHtml === true, 'indexHtml flag missing');
+    const page = await fetch(serveUrl);
+    assert(page.status === 200 && (await page.text()).includes('hello-serve'), 'index not served');
+    const dot = await fetch(serveUrl + '.secret');
+    assert(dot.status === 403, 'dotfile status: ' + dot.status);
+    const trav = await rawGet(serveUrl, '/%2e%2e/%2e%2e/etc/passwd');
+    assert(trav.status === 403, 'traversal status: ' + trav.status);
+  });
+
+  await test('web_serve: reuse is idempotent; bridge port refused', async () => {
+    const s1 = await ok('web_serve', { dir: serveDir });
+    assert(s1.reused === true && s1.url === serveUrl, 'not reused: ' + JSON.stringify(s1));
+    const bad = await call('web_serve', { dir: serveDir, port: Number(PORT) });
+    assert(bad.success === false, 'bridge port was allowed');
+  });
+
+  await test('web_serve + web_open: served page opens with a snapshot', async () => {
+    const o = await ok('web_open', { url: serveUrl });
+    assert(/Served App/i.test(o.title || ''), 'title: ' + o.title);
+    assert(o.snapshot && o.snapshot.textChars > 20, 'no snapshot: ' + JSON.stringify(o.snapshot));
+    assert(!o.warning, 'unexpected empty-page warning');
+    await ok('web_close', { tabId: o.tabId });
+  });
+
+  await test('web_serve: stop shuts the server down', async () => {
+    const s = await ok('web_serve', { dir: serveDir, stop: true });
+    assert(s.stopped === true, 'not stopped');
+    let refused = false;
+    try { await fetch(serveUrl); } catch (e) { refused = true; }
+    assert(refused, 'server still answering after stop');
+    try { fs.rmSync(serveDir, { recursive: true, force: true }); } catch (e) { }
+  });
+
+  // ---- auto-reload (phase 2.5 step 3) ----
+  async function bridgeWrite(cwd, rel, content) {
+    const res = await fetch(BASE + '/write', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': TOKEN },
+      body: JSON.stringify({ cwd, path: rel, content })
+    });
+    const j = await res.json();
+    if (!res.ok || !j.ok) throw new Error('bridge write failed: ' + JSON.stringify(j));
+    return j;
+  }
+  const reloadRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'prom-reload-'));
+  const reloadDir = path.join(reloadRoot, 'app');
+  fs.mkdirSync(reloadDir);
+  const pageHtml = (v) => '<!doctype html><title>Reload App</title><h1>' + v + '</h1>' +
+    '<script>localStorage.setItem("loads", String(Number(localStorage.getItem("loads") || "0") + 1));</script>';
+  fs.writeFileSync(path.join(reloadDir, 'index.html'), pageHtml('version-one'));
+  let reloadTab = null;
+  async function loads() {
+    const v = await ok('web_eval', { tabId: reloadTab, expression: "localStorage.getItem('loads')" });
+    return v.ok === true ? Number(v.value) : -1;
+  }
+  async function bodyHas(text) {
+    const v = await ok('web_eval', { tabId: reloadTab, expression: 'document.body.innerText.includes(' + JSON.stringify(text) + ')' });
+    return v.ok === true && v.value === 'true';
+  }
+
+  await test('auto-reload: write under the served folder reloads the page', async () => {
+    const s = await ok('web_serve', { dir: reloadDir });
+    const o = await ok('web_open', { url: s.url });
+    reloadTab = o.tabId;
+    await ok('web_eval', { tabId: reloadTab, expression: "localStorage.setItem('loads','0')" });
+    await bridgeWrite(reloadDir, 'index.html', pageHtml('version-two'));
+    let seen = false;
+    for (let i = 0; i < 30 && !seen; i++) { await sleep(200); seen = await bodyHas('version-two'); }
+    assert(seen, 'page did not auto-reload to version-two');
+    assert((await loads()) === 1, 'load count: ' + (await loads()));
+    const c = await ok('web_console', { tabId: reloadTab, limit: 200 });
+    assert(c.lines.join('\n').includes('auto-reloaded after file write'), 'no auto-reload marker');
+  });
+
+  await test('auto-reload: batched writes debounce to one reload', async () => {
+    await ok('web_eval', { tabId: reloadTab, expression: "localStorage.setItem('loads','0')" });
+    await bridgeWrite(reloadDir, 'index.html', pageHtml('version-three-a'));
+    await sleep(60);
+    await bridgeWrite(reloadDir, 'index.html', pageHtml('version-three-b'));
+    let seen = false;
+    for (let i = 0; i < 30 && !seen; i++) { await sleep(200); seen = await bodyHas('version-three-b'); }
+    assert(seen, 'page did not reach version-three-b');
+    await sleep(600);   // a second, non-debounced reload would have landed by now
+    assert((await loads()) === 1, 'debounce failed, loads: ' + (await loads()));
+  });
+
+  await test('auto-reload: write outside the served folder does nothing', async () => {
+    await ok('web_eval', { tabId: reloadTab, expression: "localStorage.setItem('loads','0')" });
+    await bridgeWrite(reloadRoot, 'notes.txt', 'outside the served app folder');
+    await sleep(900);
+    assert((await loads()) === 0, 'unexpected reload, loads: ' + (await loads()));
+    await ok('web_close', { tabId: reloadTab });
+    await ok('web_serve', { dir: reloadDir, stop: true });
+    try { fs.rmSync(reloadRoot, { recursive: true, force: true }); } catch (e) { }
+  });
+
+  // ---- auto-present (phase 2.5 step 4) ----
+  const presentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prom-present-'));
+  fs.writeFileSync(path.join(presentDir, 'index.html'),
+    '<!doctype html><title>Present App</title><h1>hello-present</h1><p>auto-present test page.</p>');
+
+  await test('auto-present: presented once, no window churn on re-open', async () => {
+    const s = await ok('web_serve', { dir: presentDir });
+    const o = await ok('web_open', { url: s.url });
+    assert(o.presented === true, 'not presented: ' + (o.presentError || 'no flag'));
+    assert(Number.isInteger(o.windowId), 'no windowId: ' + o.windowId);
+    assert(o.snapshot && o.snapshot.textChars > 0, 'snapshot missing after present');
+    const o2 = await ok('web_open', { url: s.url });
+    assert(o2.presented === true && o2.windowId === o.windowId, 'window churn: ' + o2.windowId + ' != ' + o.windowId);
+    await ok('web_close', { tabId: o.tabId });
+    await ok('web_serve', { dir: presentDir, stop: true });
+    try { fs.rmSync(presentDir, { recursive: true, force: true }); } catch (e) { }
   });
 
   await test('allowlist: bridge port refused', async () => {

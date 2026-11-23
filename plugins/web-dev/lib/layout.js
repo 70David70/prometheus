@@ -85,5 +85,27 @@ function pageOutline(o) {
   };
 }
 
+// pageSnapshot runs INSIDE the page (sent as text): a cheap digest pushed with tool results,
+// so the AI does not spend a turn fetching what the tool already knows.
+function pageSnapshot() {
+  var de = document.documentElement, b = document.body;
+  var text = b ? String(b.innerText || '').replace(/\s+/g, ' ').trim() : '';
+  function q(s) { try { return document.querySelectorAll(s).length; } catch (e) { return 0; } }
+  var ae = document.activeElement, aeLabel = '';
+  if (ae && ae !== b && ae !== de && ae.tagName) { aeLabel = ae.tagName.toLowerCase(); if (ae.id) aeLabel += '#' + ae.id; }
+  return {
+    nodes: document.getElementsByTagName('*').length,
+    textChars: text.length,
+    controls: q('a[href],button,input,select,textarea,[role="button"]'),
+    media: q('img,svg,canvas,video'),
+    layout: { w: de.clientWidth, h: de.clientHeight },
+    doc: { w: de.scrollWidth, h: de.scrollHeight },
+    horizontalOverflow: de.scrollWidth > de.clientWidth + 1,
+    bodyClasses: b ? String(b.className || '') : '',
+    activeElement: aeLabel
+  };
+}
+function buildSnapshotExpression() { return '(' + pageSnapshot.toString() + ')()'; }
+
 function buildExpression(opts) { return '(' + pageOutline.toString() + ')(' + JSON.stringify(opts) + ')'; }
-module.exports = { buildExpression };
+module.exports = { buildExpression, buildSnapshotExpression };

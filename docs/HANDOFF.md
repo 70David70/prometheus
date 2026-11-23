@@ -415,7 +415,7 @@ STAGE 3 Ambient agent / gateway: NOT STARTED.
 STAGE 4 Reload-the-gun / account pooling: NOT STARTED (isolated, optional).
 STAGE 5 Electron migration: SUPERSEDED — Electron deleted in rev 25.
 STAGE 5b Chrome migration: COMPLETE (§28). Restructure COMPLETE (§29).
-STAGE 6 Next: Web-dev plugin phases 2.5-4 (§31.9/§31.10), 30-minute regression,
+STAGE 6 Next: Web-dev plugin phases 3-4 (§31.9/§31.10; 2.5 DONE 2026-11-24), 30-minute regression,
         swarm (§18.3), more MCP servers (SQLite, GitHub, Puppeteer, Blender),
         Android remote viewer.
 
@@ -595,6 +595,18 @@ P3 Extension click path is a direct press/release at the target centre — no cu
    mouse path or jitter (the Electron version had one). Trusted, but less human-like.
    Do not add stealth without evidence of an actual block (§2F).
 P3 (CLOSED rev 26) Forge libraries are vendored in forge/vendor/.
+P2 git-auto-commit rows show "git commit ... (exit undefined)" (Phase 2.5 Qwen regression,
+   2026-11-24). Unknown exit status must not read as success (§2D). Mechanism UNVERIFIED
+   (plugin not yet read). Diagnostic: git -C <project> log --oneline — commits present means
+   a result-shape/display bug; absent means silent failure. Commit message also always names
+   the first file (index.html) regardless of the file written.
+P2 AI double-writes: native FILES/FIND-REPLACE AND mcp-filesystem write_file/edit_file for the
+   same change (Phase 2.5 regression). Redundant writes; edit_file then fails "already patched".
+   Candidate: guidance against duplicating native writes, or hide write_file/edit_file for
+   in-root targets (hiding outright removes writes outside the root). Decision pending.
+P3 web_serve note says "put web_serve and web_open in ONE reply", but web_open needs the URL
+   web_serve returns, so they cannot batch without guessing the port. Reword or let web_open
+   accept a served dir. Minor.
 
 ===============================================================================
 11. COMPATIBILITY IDENTIFIERS — DO NOT MASS-RENAME
@@ -676,7 +688,8 @@ C. Tests
                                  Parser/state logic only, not the UI. Last result
                                  26/26 (includes FILE-hint stripping tests).
    - node plugins/web-dev/test/run.js   web-dev regression; app + extension running.
-                                 21 tests. Last result 21/21.
+                                 32 tests. Last result 32/32 (snapshots/expect,
+                                 web_serve, auto-reload, auto-present added 2026-11-23/24).
    - node scripts/ws-probe.js    end-to-end over the WS hub: sends a test prompt and
                                  prints "CAPTURE complete N chars". Server must be up.
    - There is NO transport test any more (the Electron one was deleted). A
@@ -708,8 +721,6 @@ D. Greps: always exclude extension/ai-bundle.js (generated) and node_modules.
 ===============================================================================
 - Expected behavior and failure behavior are defined.
 - Relevant regression tests pass (§12C), and a new test exists when logic changed.
-- node plugins/web-dev/test/run.js   web-dev regression; app + extension running.
-                                 21 tests. Last result 21/21.
 - The user verified it in the running app.
 - This handoff is updated (status, risks, ids/contracts touched).
 - No unrelated changes.
@@ -1852,10 +1863,14 @@ everywhere; data dir APPDATA on win32 else ~/.config. Existing Windows blockers 
 - Phase 1.5: VERIFIED. Cursor glide+ripple to #boom; inserted node flashes green;
   #rect stays 100x50 (no layout shift); overlay survives web_reload; off leaves no
   residue (layer+api gone); highlight:false stops flashes while the cursor still glides.
-- Regression test: plugins/web-dev/test/run.js (Node 18+, app running). 21 tests:
+- Regression test: plugins/web-dev/test/run.js (Node 18+, app running). 32 tests:
   probe, open, console, network, layout rect+overflow, eval click-error, eval
   runaway-terminate+survive, present+screenshot, overlay test, overlay off-residue,
-  close, bridge-port refusal, https refusal, viewport, wait_for, web_act. Last result 21/21.
+  close, bridge-port refusal, https refusal, viewport, wait_for, web_act,
+  open-snapshot, act-expect+digest, viewport-snapshot, serve (index/dotfile/traversal),
+  serve-reuse+bridge-port-refusal, serve+open, serve-stop, auto-reload (write-reloads,
+  debounce-one-reload, outside-write-no-reload), auto-present (presented-once,
+  no-window-churn). Last result 32/32 (2026-11-24).
 - Hardening (applied, regression-tested): server DENY = Page.setDownloadBehavior,
   Page.close, Page.crash, DOM.setFileInputFiles (bogus Page.getCookies removed).
   Extension DEV_DENY adds DOMStorage/IndexedDB/CacheStorage + DOM.setFileInputFiles +
@@ -1902,7 +1917,7 @@ everywhere; data dir APPDATA on win32 else ~/.config. Existing Windows blockers 
   bold/italic/code markers from the line ends before matching. Also added support for
   inside-fence FILE hints (<!-- -->, //, #, /* */) which are now stripped from the
   written content.
-- Test suite (plugins/web-dev/test/run.js) still 21/21 after hardening.
+- Test suite after hardening: green (current count in §31.6).
 
 31.9 WEB-DEV PLUGIN MASTER PLAN (Phases 0-4)
 Principles that govern every phase:
@@ -1968,8 +1983,9 @@ Three rules:
    - Auto-reload: when a file write/patch lands under the project root a surface was
      opened for, the plugin reloads that surface (debounced ~400 ms, only plugin-owned
      surfaces, never AI tabs). Every write becomes visible immediately.
-   - Auto-present: web_open presents the window automatically (default on, opening
-     without stealing keyboard focus from Forge; a setting can turn it off).
+   - Auto-present: web_open presents the window automatically (default on; it DOES take
+     keyboard focus on KDE Wayland — KWin policy, user-accepted 2026-11-24;
+     WEBDEV_AUTOPRESENT=0 turns it off).
 3. Batch deterministic sequences:
    - The loop already executes tool_calls in order within one reply. The AI only needs
      a new turn when a result should change its decision. Tool descriptions should say
@@ -1987,6 +2003,40 @@ observing, never the deciding and testing. The AI still authors every test.
 
 All of this lives inside plugins/web-dev/. Auto-reload hooks successful /write
 responses from the plugin's init(app, ...), no core change.
+
+STATUS (2026-11-23): Rule 1 DONE, VERIFIED (24/24): web_open pushes a first snapshot
++ empty-page warning; web_act pushes an after-digest and accepts expect (bounded 3 s,
+terminated on hang); web_viewport returns the layout/overflow snapshot (bounded 1.2 s
+poll, viewport-meta warning). Batching guidance added to those three tool descriptions.
+web_serve DONE, VERIFIED (28/28): lib/serve.js — loopback-only static server per dir,
+first free port from 4323, bridge/fixture ports refused, dotfiles/'..'/symlinks refused,
+no listing, no-store, idempotent reuse, stop:true. Arg is dir (not path/cwd).
+auto-reload DONE, VERIFIED (31/31): lib/auto-reload.js hooks successful POST /write
+(onResponse), reloads only surfaces on web_serve's own ports whose served dir contains
+the written file, 400 ms per-tab debounce, clears logs + pushes an 'auto-reloaded after
+file write' console marker, terminal log line, WEBDEV_AUTORELOAD=0 kill switch. Patches
+trigger it too (they go through /write). state.note() and serve.entries() added.
+auto-present BLOCKED (2026-11-24): the live focus probe (scripts/present-focus-probe.js)
+showed CDP_PRESENT steals keyboard focus on KDE Wayland even though the extension calls
+chrome.windows.create({tabId, ..., focused:false}); focus returns to Forge when the
+window closes. Cause UNVERIFIED — H1: Chrome ignores focused:false when MOVING a tab;
+H2: KWin activates the new window anyway. Next: URL-variant window probe from the
+service worker console to distinguish them. auto-present DONE (2026-11-24): web_open auto-presents pages opened by url, once per tab
+(presented Map tabId->windowId, cleared on surface close), BEFORE the snapshot so the
+snapshot matches the presented window; attach-by-tabId is never auto-presented.
+WEBDEV_AUTOPRESENT=0 kill switch. Result carries presented/windowId (or presentError).
+Platform finding (VERIFIED): on KDE Wayland a new Chrome window takes keyboard focus even
+with focused:false — Chrome reports focused=false, KWin activates it anyway; both tab-move
+and URL variants. The user explicitly waived the no-focus requirement ("just have it as
+it is"). Probe kept: scripts/present-focus-probe.js. Regression 32/32 (2026-11-24).
+Phase-end Qwen loop regression DONE, VERIFIED (2026-11-24, scratch project): web_serve on 4323;
+web_open auto-presented windowId 206539597; two web_act click-expects passed; a native
+FIND/REPLACE patch auto-reloaded the page (web_wait_for + web_eval confirmed version-two);
+second web_open returned the SAME windowId (no churn); web_viewport 390x844 mobile showed
+horizontalOverflow false; STATUS DONE then terminal memory compact. ~8 AI replies (target ~6;
+serve->open split is forced by the URL dependency, checkpoint D could have been one reply).
+PHASE 2.5 COMPLETE. New findings in §10 (git-commit exit undefined; native+MCP double-writes;
+web_serve batching note). Next: Phase 3 debugger (§31.9), after the §10 items.
 
 ===============================================================================
 END OF HANDOFF

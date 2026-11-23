@@ -101,4 +101,6 @@ function drop(tabId) {
   states.delete(Number(tabId));
 }
 
-module.exports = { ensure, clear, drop, onAttach: (fn) => attachHooks.push(fn), get: (id) => states.get(Number(id)) };
+function note(tabId, text) { const st = states.get(Number(tabId)); if (st) pushCon(st, 'info', text, '', 'marker'); }
+
+module.exports = { ensure, clear, drop, note, onAttach: (fn) => attachHooks.push(fn), get: (id) => states.get(Number(id)) };

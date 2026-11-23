@@ -10,13 +10,19 @@ const clamp = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n)
 const cut = (s, n) => { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n) + '…' : s; };
 
 let hooked = false;
+// Auto-present (phase 2.5 step 4): show pages opened by url in their own window.
+// On KDE Wayland the new window takes keyboard focus (KWin policy, verified 2026-11-24);
+// the user accepted this. WEBDEV_AUTOPRESENT=0 turns it off. Once per tab: re-presenting
+// would move the tab into a fresh window on every call.
+const AUTOPRESENT = process.env.WEBDEV_AUTOPRESENT !== '0';
+const presented = new Map();   // tabId -> windowId
 function svcOf(registry) {
   const svc = registry.getService('browser-control');
   if (!svc) throw new Error('The browser-control service is not available. Restart the launcher.');
   if (!hooked) {
     hooked = true;
     state.onAttach((s, id) => overlay.ensureOn(s, id));
-    svc.onSurfaceClosed((id) => { state.drop(id); overlay.drop(id); });
+    svc.onSurfaceClosed((id) => { state.drop(id); overlay.drop(id); presented.delete(Number(id)); });
   }
   return svc;
 }
@@ -47,8 +53,37 @@ async function waitReady(svc, tabId, ms) {
   return false;
 }
 
+// ---- phase 2.5: push snapshots in tool results instead of extra fetch turns ----
+async function snapshot(svc, tabId) {
+  try { return await evalValue(svc, tabId, layout.buildSnapshotExpression()); }
+  catch (e) { return { error: cut(e.message, 120) }; }
+}
+function consoleDigest(st, since) {
+  const errs = st.con.filter((e) => e.seq > since && e.level === 'error');
+  const failed = st.net.filter((e) => e.seq > since && (e.failed || (e.status != null && e.status >= 400)));
+  const lines = errs.slice(0, 3).map((e) => cut(e.text, 160) + (e.loc ? ' @' + e.loc : ''));
+  for (const f of failed) { if (lines.length >= 3) break; lines.push(f.method + ' ' + (f.status == null ? 'FAILED' : f.status) + ' ' + f.url); }
+  return { consoleErrors: errs.length, failedRequests: failed.length, errorLines: lines, consoleNext: st.conSeq };
+}
+async function evalExpect(svc, tabId, expression) {
+  let r;
+  try {
+    r = await svc.send(tabId, 'Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, replMode: true, timeout: 3000 }, 6000);
+  } catch (e) {
+    if (/timed out/i.test(e.message)) { try { await svc.send(tabId, 'Runtime.terminateExecution', {}, 3000); } catch (e2) { } }
+    return { passed: false, error: cut(e.message, 200) };
+  }
+  if (r.exceptionDetails) {
+    const d = r.exceptionDetails;
+    return { passed: false, error: cut((d.exception && d.exception.description) || d.text, 200) };
+  }
+  const v = r.result ? r.result.value : undefined;
+  return { passed: !!v, value: cut(typeof v === 'string' ? v : JSON.stringify(v), 200) };
+}
+
 async function webOpen(svc, a) {
   let tabId, isNew = false;
+  const viaUrl = !(a.tabId != null && a.tabId !== '');   // auto-present only pages we open, never a tab the user attached
   if (a.tabId != null && a.tabId !== '') tabId = Number(a.tabId);
   else if (a.url) {
     const c = svc.checkUrl(a.url);
@@ -66,9 +101,28 @@ async function webOpen(svc, a) {
     await sleep(300);
   }
   const ready = await waitReady(svc, tabId, 8000);
+  // Auto-present BEFORE the snapshot so the snapshot describes the window the user sees.
+  let presentInfo = {};
+  if (AUTOPRESENT && viaUrl) {
+    if (presented.has(tabId)) {
+      presentInfo = { presented: true, windowId: presented.get(tabId), presentNote: 'already in its own window' };
+    } else {
+      try {
+        const pr = await svc.present(tabId, {});
+        presented.set(tabId, pr && pr.windowId);
+        presentInfo = { presented: true, windowId: pr && pr.windowId };
+        await sleep(300);   // let the page reflow to the new window size
+      } catch (e) { presentInfo = { presented: false, presentError: cut(e.message, 160) }; }
+    }
+  }
   let info = {};
   try { info = JSON.parse(await evalValue(svc, tabId, 'JSON.stringify({t:document.title,u:location.href})')); } catch (e) { }
-  return { tabId, url: info.u || '', title: info.t || '', ready, reloadedOnce: isNew };
+  const snap = await snapshot(svc, tabId);
+  const out = Object.assign({ tabId, url: info.u || '', title: info.t || '', ready, reloadedOnce: isNew, snapshot: snap }, presentInfo, consoleDigest(st, 0));
+  if (snap && snap.textChars < 20 && snap.media === 0 && snap.controls === 0) {
+    out.warning = 'PAGE LOOKS EMPTY: no visible text, media or controls. Likely a script error, wrong URL, or the app was not built/served. Check errorLines before testing.';
+  }
+  return out;
 }
 
 async function webTabs(svc) {
@@ -231,39 +285,46 @@ async function key(svc, tabId, k, type, modifiers) {
 }
 async function webAct(svc, a) {
   const tabId = pickTab(svc, a);
-  await state.ensure(svc, tabId);
+  const st = await state.ensure(svc, tabId);
   const action = String(a.action || '');
   if (['click', 'type', 'press', 'scroll', 'hover'].indexOf(action) === -1) throw new Error('action must be click|type|press|scroll|hover.');
+  const since = st.conSeq;
+  let out;
   if (action === 'press') {
     const k = KEYMAP[a.key];
     if (!k) throw new Error('Unsupported key "' + a.key + '". Use: ' + Object.keys(KEYMAP).join(', ') + '.');
     await key(svc, tabId, k, 'rawKeyDown'); await key(svc, tabId, k, 'keyUp');
-    return { tabId, action, key: a.key };
-  }
-  if (action === 'scroll') {
+    out = { tabId, action, key: a.key };
+  } else if (action === 'scroll') {
     await mouse(svc, tabId, 'mouseWheel', Number(a.x) || 200, Number(a.y) || 200, { deltaX: Number(a.dx) || 0, deltaY: Number(a.dy) || 0 });
-    return { tabId, action, dx: Number(a.dx) || 0, dy: Number(a.dy) || 0 };
+    out = { tabId, action, dx: Number(a.dx) || 0, dy: Number(a.dy) || 0 };
+  } else {
+    if (!a.selector) throw new Error('Pass selector for ' + action + '.');
+    const pt = await targetPoint(svc, tabId, a.selector);
+    await overlay.point(svc, tabId, pt.x, pt.y);   // visible glide + ripple before the action
+    if (action === 'hover') { await mouse(svc, tabId, 'mouseMoved', pt.x, pt.y); out = { tabId, action, selector: a.selector, at: pt }; }
+    else if (action === 'click') {
+      await mouse(svc, tabId, 'mousePressed', pt.x, pt.y, { button: 'left', clickCount: 1 });
+      await mouse(svc, tabId, 'mouseReleased', pt.x, pt.y, { button: 'left', clickCount: 1 });
+      out = { tabId, action, selector: a.selector, at: pt };
+    } else {
+      if (typeof a.text !== 'string') throw new Error('Pass text to type.');
+      await mouse(svc, tabId, 'mousePressed', pt.x, pt.y, { button: 'left', clickCount: 1 });
+      await mouse(svc, tabId, 'mouseReleased', pt.x, pt.y, { button: 'left', clickCount: 1 });
+      await sleep(80);
+      if (a.clear) {
+        await svc.send(tabId, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2, commands: ['selectAll'] }, 5000);
+        await key(svc, tabId, { key: 'a', code: 'KeyA', vk: 65 }, 'keyUp', 2);
+        await key(svc, tabId, KEYMAP.Backspace, 'rawKeyDown'); await key(svc, tabId, KEYMAP.Backspace, 'keyUp');
+      }
+      await svc.send(tabId, 'Input.insertText', { text: a.text }, 5000);
+      out = { tabId, action, selector: a.selector, typed: a.text.length };
+    }
   }
-  if (!a.selector) throw new Error('Pass selector for ' + action + '.');
-  const pt = await targetPoint(svc, tabId, a.selector);
-  await overlay.point(svc, tabId, pt.x, pt.y);   // visible glide + ripple before the action
-  if (action === 'hover') { await mouse(svc, tabId, 'mouseMoved', pt.x, pt.y); return { tabId, action, selector: a.selector, at: pt }; }
-  if (action === 'click') {
-    await mouse(svc, tabId, 'mousePressed', pt.x, pt.y, { button: 'left', clickCount: 1 });
-    await mouse(svc, tabId, 'mouseReleased', pt.x, pt.y, { button: 'left', clickCount: 1 });
-    return { tabId, action, selector: a.selector, at: pt };
-  }
-  if (typeof a.text !== 'string') throw new Error('Pass text to type.');
-  await mouse(svc, tabId, 'mousePressed', pt.x, pt.y, { button: 'left', clickCount: 1 });
-  await mouse(svc, tabId, 'mouseReleased', pt.x, pt.y, { button: 'left', clickCount: 1 });
-  await sleep(80);
-  if (a.clear) {
-    await svc.send(tabId, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2, commands: ['selectAll'] }, 5000);
-    await key(svc, tabId, { key: 'a', code: 'KeyA', vk: 65 }, 'keyUp', 2);
-    await key(svc, tabId, KEYMAP.Backspace, 'rawKeyDown'); await key(svc, tabId, KEYMAP.Backspace, 'keyUp');
-  }
-  await svc.send(tabId, 'Input.insertText', { text: a.text }, 5000);
-  return { tabId, action, selector: a.selector, typed: a.text.length };
+  await sleep(450);   // let handlers run and batched events arrive before observing
+  out.after = Object.assign(await snapshot(svc, tabId), consoleDigest(st, since));
+  if (a.expect != null && String(a.expect).trim()) out.expect = await evalExpect(svc, tabId, String(a.expect));
+  return out;
 }
 async function webWaitFor(svc, a) {
   const tabId = pickTab(svc, a);
@@ -283,10 +344,21 @@ async function webWaitFor(svc, a) {
 async function webViewport(svc, a) {
   const tabId = pickTab(svc, a);
   await state.ensure(svc, tabId);
-  if (a.reset) { await svc.send(tabId, 'Emulation.clearDeviceMetricsOverride', {}, 5000); return { tabId, reset: true }; }
+  if (a.reset) {
+    await svc.send(tabId, 'Emulation.clearDeviceMetricsOverride', {}, 5000);
+    await sleep(250);
+    return { tabId, reset: true, snapshot: await snapshot(svc, tabId) };
+  }
   const width = clamp(a.width, 320, 3840, 390), height = clamp(a.height, 480, 2160, 844), mobile = a.mobile === true;
   await svc.send(tabId, 'Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile }, 5000);
-  return { tabId, width, height, mobile, note: 'Now emulating this viewport. Use web_layout to inspect; reset:true to restore.' };
+  const end = Date.now() + 1200;   // emulation applies asynchronously; poll briefly, never longer
+  let snap = await snapshot(svc, tabId);
+  while (snap && snap.layout && snap.layout.w !== width && Date.now() < end) { await sleep(120); snap = await snapshot(svc, tabId); }
+  const out = { tabId, width, height, mobile, snapshot: snap };
+  out.note = (snap && snap.layout && snap.layout.w !== width)
+    ? 'Layout width is ' + snap.layout.w + ', not ' + width + ': the page may lack <meta name="viewport" content="width=device-width,initial-scale=1"> (mobile falls back to 980px) or use a fixed min-width.'
+    : 'Layout/overflow snapshot included — call web_layout only for element detail. reset:true restores.';
+  return out;
 }
 
 function register(registry) {
@@ -299,7 +371,7 @@ function register(registry) {
   const since = { type: 'number', description: 'Cursor: pass the "next" value of the previous call to get only new entries.' };
 
   reg('web_tabs', 'List the localhost pages that can be inspected (tabId, url, title, attached).', {}, webTabs, true);
-  reg('web_open', 'Open a localhost page (http://localhost:PORT/...) or attach to an already open one by tabId. Returns tabId.',
+  reg('web_open', 'Open a localhost page (http://localhost:PORT/...) or attach by tabId. Pages opened by url are auto-presented in their own window (once per tab; takes keyboard focus on Wayland; WEBDEV_AUTOPRESENT=0 disables), so you do not need web_present just to show it. Returns tabId PLUS a first snapshot (nodes, text length, console errors, failed requests, overflow) and an empty-page warning — do NOT call web_console/web_layout just to confirm the page loaded. Put the whole verification sequence in ONE reply; stop only if a result surprises you.',
     { url: { type: 'string' }, tabId: { type: 'number', description: 'Attach to this existing tab instead of opening a new one.' } }, webOpen);
   reg('web_console', 'Read the page console: logs, warnings, errors, uncaught exceptions, CSP/CORS messages. Cursor-based.',
     { tabId, since, level: { type: 'string', enum: ['all', 'warn', 'error'] }, limit: { type: 'number' } }, webConsole, true);
@@ -317,11 +389,11 @@ function register(registry) {
     { tabId, hard: { type: 'boolean', description: 'Bypass the cache.' } }, webReload);
   reg('web_overlay', 'Visual layer the user watches: green highlights on changed page parts and an action cursor. on/off/status, or test (points the cursor at a selector).',
     { tabId, action: { type: 'string', enum: ['on', 'off', 'status', 'test'] }, highlight: { type: 'boolean' }, cursor: { type: 'boolean' }, selector: { type: 'string' } }, webOverlay);
-  reg('web_act', 'Interact with the page to TEST behavior: click a button, type into a field, press a key, scroll, hover. NOT for building the page (build by writing files). The cursor glides to the target so the user can watch.',
-    { tabId, action: { type: 'string', enum: ['click', 'type', 'press', 'scroll', 'hover'] }, selector: { type: 'string', description: 'CSS selector of the target (click/type/hover).' }, text: { type: 'string', description: 'Text to type.' }, clear: { type: 'boolean', description: 'Clear the field before typing.' }, key: { type: 'string', description: 'Key for press: Enter, Tab, Escape, Backspace, Delete, ArrowUp/Down/Left/Right, Home, End, Space.' }, dx: { type: 'number' }, dy: { type: 'number' } }, webAct);
+  reg('web_act', 'Interact with the page to TEST behavior: click, type, press, scroll, hover. NOT for building (build by writing files). Returns a post-action snapshot: activeElement, body classes and NEW console errors. Pass expect (a JS expression that must be truthy) to act-and-assert in ONE call. Batch the whole test sequence — act, expect, viewport, layout — in ONE reply; stop only if a result surprises you.',
+    { tabId, action: { type: 'string', enum: ['click', 'type', 'press', 'scroll', 'hover'] }, selector: { type: 'string', description: 'CSS selector of the target (click/type/hover).' }, text: { type: 'string', description: 'Text to type.' }, clear: { type: 'boolean', description: 'Clear the field before typing.' }, key: { type: 'string', description: 'Key for press: Enter, Tab, Escape, Backspace, Delete, ArrowUp/Down/Left/Right, Home, End, Space.' }, dx: { type: 'number' }, dy: { type: 'number' }, expect: { type: 'string', description: 'Optional JS expression checked after the action; must evaluate truthy, e.g. document.querySelector("#out").textContent.includes("Saved")' } }, webAct);
   reg('web_wait_for', 'Wait until a selector exists, text appears, or the page is ready. Bounded timeout; returns satisfied true/false.',
     { tabId, selector: { type: 'string' }, text: { type: 'string' }, timeoutMs: { type: 'number' } }, webWaitFor, true);
-  reg('web_viewport', 'Emulate a device viewport (e.g. mobile 390x844) to test responsive layout, then web_layout. reset:true restores.',
+  reg('web_viewport', 'Emulate a device viewport (e.g. mobile 390x844) to test responsive layout. Returns the layout/overflow snapshot directly — call web_layout only for element detail. reset:true restores.',
     { tabId, width: { type: 'number' }, height: { type: 'number' }, mobile: { type: 'boolean' }, reset: { type: 'boolean' } }, webViewport);
 }
 
