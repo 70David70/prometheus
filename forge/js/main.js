@@ -171,15 +171,14 @@ function settingsActions() {
 
 // ---- project folder: one pick links the folder AND sets where commands run ----
 function refreshFolderButton() {
-    const b = $('btnOpenFolder');
-    if (!b) return;
-    const h = getProjectDirHandle();
-    const p = String(workspaceStore.get().projectPath || '').trim();
-    const nm = h ? h.name : (p ? p.split('/').filter(Boolean).pop() : '');
-    b.textContent = nm ? '📁 ' + nm : '📁 Open folder…';
-    b.title = h
-        ? 'Linked folder: ' + h.name + '. Click to pick a different one.'
-        : 'Pick your project folder. Prometheus links it and sets where commands run.';
+  const b = $('btnReselectFolder');
+  if (!b) return;
+  const h = getProjectDirHandle();
+  const p = String(workspaceStore.get().projectPath || '').trim();
+  const nm = h ? h.name : (p ? p.split('/').filter(Boolean).pop() : '');
+  b.title = nm
+    ? 'Project folder: ' + nm + '. Click to choose a different one.'
+    : 'Choose the project folder. Prometheus links it and sets where commands run.';
 }
 
 async function autoPathForHandle(h) {
@@ -511,7 +510,7 @@ async function refreshFileTree() {
 
     if (!cwd) {
         if (title) title.textContent = 'Files';
-        treeMessage(host, 'No folder set for this project yet.', 'Set folder…', openSettingsModal);
+        treeMessage(host, 'No folder set for this project yet.', 'Set folder…', openFolderFromSidebar);
         return;
     }
     if (title) title.textContent = cwd.split('/').filter(Boolean).pop() || cwd;
@@ -642,10 +641,10 @@ function setupLayoutResize() {
 
 // --- Wire up Phase 2 buttons ---
 function setupPhase2Buttons() {
-    // Sidebar: pick the project folder
-    const btnFolder = $('btnOpenFolder');
-    if (btnFolder) btnFolder.addEventListener('click', openFolderFromSidebar);
-    refreshFolderButton();
+  // Sidebar: pick the project folder (icon button in the Files header)
+  const btnFolder = $('btnReselectFolder');
+  if (btnFolder) btnFolder.addEventListener('click', openFolderFromSidebar);
+  refreshFolderButton();
 
     // Sidebar: New Project
     const btnNew = $('btnNewProject');
