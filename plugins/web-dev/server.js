@@ -14,10 +14,11 @@ function startFixture() {
   const file = path.join(__dirname, 'fixture.html');
   fixtureServer = http.createServer((req, res) => {
     const p = String(req.url || '/').split('?')[0];
-    if (p === '/' || p === '/fixture.html') {
+    if (p === '/' || p === '/fixture.html' || p === '/fixture.js') {
+      const f = p === '/fixture.js' ? path.join(__dirname, 'fixture.js') : file;
       let body;
-      try { body = fs.readFileSync(file); } catch (e) { res.writeHead(500); res.end('fixture missing'); return; }
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      try { body = fs.readFileSync(f); } catch (e) { res.writeHead(500); res.end('fixture missing'); return; }
+      res.writeHead(200, { 'Content-Type': p === '/fixture.js' ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(body);
       return;
     }
@@ -68,6 +69,18 @@ async function probe(svc) {
     out.error = events.some((e) => e.method === 'Runtime.exceptionThrown' && JSON.stringify(e.params).includes('prometheus-probe-error'));
     // Informational, UNVERIFIED assumption: Runtime.enable replays console messages from before attach.
     out.replayedLoadLog = events.some((e) => e.method === 'Runtime.consoleAPICalled' && JSON.stringify(e.params).includes('fixture-loaded'));
+    // Phase 3: prove the core pause watchdog. This tab has NO plugin auto-resume on it
+    // (the probe uses svc.attach directly, not the web-dev page state), so only the
+    // extension backstop can end this pause.
+    out.watchdogResumed = false;
+    await svc.send(tabId, 'Debugger.enable', {});
+    await svc.send(tabId, 'Debugger.setPauseOnExceptions', { state: 'uncaught' });
+    const pauseStart = Date.now();
+    await evalValue(svc, tabId, "setTimeout(function(){ throw new Error('prometheus-watchdog-pause'); }, 0); 'armed'");
+    out.watchdogResumed = await waitFor(() => events.some((e) => e.method === 'Debugger.resumed'), 8000);
+    out.watchdogMs = Date.now() - pauseStart;
+    await svc.send(tabId, 'Debugger.setPauseOnExceptions', { state: 'none' });
+    out.aliveAfterWatchdog = (await evalValue(svc, tabId, '1+1')) === 2;
   } finally {
     if (off) off();
     if (tabId != null) {

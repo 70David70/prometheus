@@ -23,6 +23,7 @@ async function reload(svc, tabId, why) {
   try {
     const st = state.get(tabId);
     if (st) state.clear(st);
+    try { await svc.send(tabId, 'Debugger.resume', {}, 2000); } catch (e) { }   // never reload a paused tab
     await svc.send(tabId, 'Page.reload', { ignoreCache: true }, 10000);
     state.note(tabId, 'auto-reloaded after file write: ' + why);
     console.log('[web-dev] auto-reloaded tab ' + tabId + ' after write: ' + why);

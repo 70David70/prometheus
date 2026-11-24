@@ -443,6 +443,8 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
 const devSurfaces = new Set();   // tabs attached for plugins
 const devOpened = new Set();     // tabs we opened (the only ones CDP_CLOSE may close)
 const devQueues = new Map();     // tabId -> { events, dropped, timer }
+const devPaused = new Map();     // tabId -> watchdog timer (a dev tab must never stay paused)
+const DEV_PAUSE_MAX_MS = 5000;   // hard backstop: auto-resume any pause the plugin did not end
 const DEV_LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 const DEV_BRIDGE_PORT = '4321';  // Forge itself must never become a surface
 const DEV_BATCH_MS = 200, DEV_BATCH_MAX = 50, DEV_QUEUE_MAX = 400, DEV_EVENT_MAX_CHARS = 100000;
@@ -460,6 +462,8 @@ function devClear(tabId) {
     const q = devQueues.get(tabId);
     if (q && q.timer) clearTimeout(q.timer);
     devQueues.delete(tabId);
+    const pt = devPaused.get(tabId);
+    if (pt) { clearTimeout(pt); devPaused.delete(tabId); }
 }
 
 function devFlush(tabId) {
@@ -486,6 +490,26 @@ chrome.debugger.onEvent.addListener((src, method, params) => {
     const tabId = src.tabId;
     if (!devSurfaces.has(tabId)) return;   // AI tabs and everything else: ignored
 
+    // Pause watchdog (phase 3): a dev tab must never stay paused. Whatever armed the
+    // pause (plugin, a debugger; statement, an exception trap) gets DEV_PAUSE_MAX_MS to
+    // resume it; after that the extension resumes it itself. Keep the FIRST timer so a
+    // second pause event cannot extend the hold.
+    if (method === 'Debugger.paused') {
+        if (!devPaused.has(tabId)) {
+            devPaused.set(tabId, setTimeout(() => {
+                devPaused.delete(tabId);
+                chrome.debugger.sendCommand({ tabId }, 'Debugger.resume', {}).catch(() => { });
+                logEvent(tabId, 'devsurface', 'pause watchdog: auto-resumed after ' + DEV_PAUSE_MAX_MS + 'ms');
+            }, DEV_PAUSE_MAX_MS));
+        }
+    } else if (method === 'Debugger.resumed') {
+        const pt = devPaused.get(tabId);
+        if (pt) { clearTimeout(pt); devPaused.delete(tabId); }
+    }
+    // scriptParsed fires for EVERY script on enable and on every load: pure flood here.
+    // Sources are fetched on demand with Debugger.getScriptSource, so drop it.
+    if (method === 'Debugger.scriptParsed') return;
+
     // Leaving the allowed origins ends the session at once (the server checks too).
     if (method === 'Page.frameNavigated' && params && params.frame && !params.frame.parentId) {
         const u = params.frame.url;
@@ -503,7 +527,8 @@ chrome.debugger.onEvent.addListener((src, method, params) => {
     if (!q) { q = { events: [], dropped: 0, timer: null }; devQueues.set(tabId, q); }
     if (q.events.length >= DEV_QUEUE_MAX) { q.events.shift(); q.dropped++; }
     q.events.push({ method, params: p });
-    if (q.events.length >= DEV_BATCH_MAX || method === 'Page.frameNavigated') devFlush(tabId);
+    // Debugger.paused flushes at once so the plugin can capture inside the watchdog window.
+    if (q.events.length >= DEV_BATCH_MAX || method === 'Page.frameNavigated' || method === 'Debugger.paused') devFlush(tabId);
     else if (!q.timer) q.timer = setTimeout(() => devFlush(tabId), DEV_BATCH_MS);
 });
 

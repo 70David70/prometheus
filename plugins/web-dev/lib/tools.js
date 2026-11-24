@@ -5,6 +5,7 @@ const layout = require('./layout');
 const shots = require('./shots');
 const overlay = require('./overlay');
 const serve = require('./serve');
+const debug = require('./debug');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clamp = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(Math.max(n, lo), hi) : d; };
@@ -23,7 +24,8 @@ function svcOf(registry) {
   if (!hooked) {
     hooked = true;
     state.onAttach((s, id) => overlay.ensureOn(s, id));
-    svc.onSurfaceClosed((id) => { state.drop(id); overlay.drop(id); presented.delete(Number(id)); });
+    state.onAttach((s, id) => debug.ensure(s, id));
+    svc.onSurfaceClosed((id) => { state.drop(id); overlay.drop(id); debug.drop(id); presented.delete(Number(id)); });
   }
   return svc;
 }
@@ -127,7 +129,7 @@ async function webOpen(svc, a) {
   let info = {};
   try { info = JSON.parse(await evalValue(svc, tabId, 'JSON.stringify({t:document.title,u:location.href})')); } catch (e) { }
   const snap = await snapshot(svc, tabId);
-  const out = Object.assign({ tabId, url: info.u || '', title: info.t || '', ready, reloadedOnce: isNew, snapshot: snap }, presentInfo, consoleDigest(st, 0));
+  const out = Object.assign({ tabId, url: info.u || '', title: info.t || '', ready, reloadedOnce: isNew, snapshot: snap }, presentInfo, consoleDigest(st, 0), await debug.digest(svc, tabId));
   if (snap && snap.textChars < 20 && snap.media === 0 && snap.controls === 0) {
     out.warning = 'PAGE LOOKS EMPTY: no visible text, media or controls. Likely a script error, wrong URL, or the app was not built/served. Check errorLines before testing.';
   }
@@ -208,7 +210,7 @@ async function webEval(svc, a) {
   }
   const res = r.result || {};
   let value = res.value !== undefined ? (typeof res.value === 'string' ? res.value : JSON.stringify(res.value)) : (res.type === 'undefined' ? 'undefined' : (res.description || res.type));
-  return { ok: true, type: res.type, value: cut(value, 4000) };
+  return Object.assign({ ok: true, type: res.type, value: cut(value, 4000) }, await debug.digest(svc, tabId));
 }
 
 async function webScreenshot(svc, a) {
@@ -243,7 +245,7 @@ async function webReload(svc, a) {
   await svc.send(tabId, 'Page.reload', { ignoreCache: a.hard === true }, 10000);
   await sleep(300);
   const ready = await waitReady(svc, tabId, 8000);
-  return { tabId, ready, note: 'Console and network logs were cleared before the reload.' };
+  return Object.assign({ tabId, ready, note: 'Console and network logs were cleared before the reload.' }, await debug.digest(svc, tabId));
 }
 
 async function webOverlay(svc, a) {
@@ -331,7 +333,8 @@ async function webAct(svc, a) {
     }
   }
   await sleep(450);   // let handlers run and batched events arrive before observing
-  out.after = Object.assign(await snapshot(svc, tabId), consoleDigest(st, since));
+  const dbg = await debug.digest(svc, tabId);   // waits for any pause capture to finish first
+  out.after = Object.assign(await snapshot(svc, tabId), consoleDigest(st, since), dbg);
   if (a.expect != null && String(a.expect).trim()) out.expect = await evalExpect(svc, tabId, String(a.expect));
   return out;
 }
@@ -370,6 +373,44 @@ async function webViewport(svc, a) {
   return out;
 }
 
+// ---- phase 3: debugger (pauses are auto-captured reports, never interactive) ----
+async function webDebug(svc, a) {
+  const tabId = pickTab(svc, a);
+  await state.ensure(svc, tabId);
+  const d = await debug.ensure(svc, tabId);
+  const action = ['status', 'trap', 'breakpoint', 'clear', 'resume'].includes(a.action) ? a.action : 'status';
+  const out = { tabId, action };
+  if (action === 'trap') {
+    const st = ['uncaught', 'all', 'none'].includes(a.state) ? a.state : 'uncaught';
+    await debug.armTrap(svc, tabId, d, st);
+    out.note = st === 'none' ? 'Exception trap disarmed.' : 'Pauses are auto-captured and auto-resumed; reports arrive in tool results.';
+  } else if (action === 'breakpoint') {
+    const list = Array.isArray(a.breakpoints) && a.breakpoints.length ? a.breakpoints : [{ url: a.url, line: a.line }];
+    out.armed = [];
+    for (const bp of list) out.armed.push(await debug.armBreakpoint(svc, tabId, d, bp));
+    out.note = 'Breakpoint hits are auto-captured and auto-resumed (log-and-continue). Reports arrive in tool results.';
+  } else if (action === 'clear') {
+    out.removed = await debug.clear(svc, tabId, d, a.breakpointId ? String(a.breakpointId) : null);
+  } else if (action === 'resume') {
+    out.resumed = await debug.resume(svc, tabId);
+  }
+  return Object.assign(out, debug.status(tabId), await debug.digest(svc, tabId));
+}
+async function webDebugWait(svc, a) {
+  const tabId = pickTab(svc, a);
+  await state.ensure(svc, tabId);
+  await debug.ensure(svc, tabId);
+  const ms = clamp(a.timeoutMs, 500, 30000, 8000);
+  const r = await debug.wait(svc, tabId, ms);
+  const out = Object.assign({ tabId }, r, debug.status(tabId));
+  if (r.timedOut) {
+    const st = state.get(tabId);
+    out.consoleTail = st ? st.con.slice(-5).map((e) => e.level + ' ' + e.text) : [];
+    out.note = 'No pause happened. Check the trap/breakpoint with web_debug status; the page may simply not reach that code.';
+  }
+  return out;
+}
+
 function register(registry) {
   const reg = (name, description, properties, handler, readOnly) => registry.registerTool('web-dev', {
     name, description, parameters: { type: 'object', properties },
@@ -403,6 +444,10 @@ function register(registry) {
     { tabId, selector: { type: 'string' }, text: { type: 'string' }, timeoutMs: { type: 'number' } }, webWaitFor, true);
   reg('web_viewport', 'Emulate a device viewport (e.g. mobile 390x844) to test responsive layout. Returns the layout/overflow snapshot directly — call web_layout only for element detail. reset:true restores.',
     { tabId, width: { type: 'number' }, height: { type: 'number' }, mobile: { type: 'boolean' }, reset: { type: 'boolean' } }, webViewport);
+  reg('web_debug', 'Debugger for the page: arm an exception trap or breakpoints, status, clear, resume. Pauses are NEVER interactive: each pause is auto-captured (reason, stack frames with source, local variables, page snapshot, console/network tail) and auto-resumed within ~1 s; the report is pushed into the next tool result, so you usually do NOT need this tool at all — uncaught exceptions are trapped automatically on open. Use it for breakpoints on logic bugs (url + line, or a breakpoints array to arm several in ONE call), or to re-arm after the flood guard trips. Every result includes current status and any new reports.',
+    { tabId, action: { type: 'string', enum: ['status', 'trap', 'breakpoint', 'clear', 'resume'] }, state: { type: 'string', enum: ['uncaught', 'all', 'none'], description: 'For trap. Default uncaught.' }, url: { type: 'string', description: 'Breakpoint: exact script URL (e.g. http://127.0.0.1:4323/app.js).' }, line: { type: 'number', description: 'Breakpoint: 1-based line number.' }, breakpoints: { type: 'array', description: 'Arm several at once: [{url, line}, ...].' }, breakpointId: { type: 'string', description: 'For clear: one breakpoint id (default: all).' } }, webDebug);
+  reg('web_debug_wait', 'Wait for the NEXT auto-captured pause report (returns immediately if one is already buffered). Only needed for delayed pauses (e.g. a setTimeout throw) that no other tool result has delivered yet. Bounded timeout; on timeout returns the console tail instead of nothing.',
+    { tabId, timeoutMs: { type: 'number' } }, webDebugWait, true);
 }
 
 module.exports = { register };

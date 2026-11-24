@@ -56,6 +56,13 @@ async function test(name, fn) {
     assert(p.detached === true, 'not detached');
   });
 
+  await test('pause watchdog: a paused dev tab is auto-resumed (phase 3 core)', async () => {
+    const p = await ok('web_cdp_probe');
+    assert(p.watchdogResumed === true, 'watchdog did not resume the pause');
+    assert(p.aliveAfterWatchdog === true, 'page not usable after watchdog resume');
+    assert(p.watchdogMs >= 4000 && p.watchdogMs <= 8000, 'watchdog timing: ' + p.watchdogMs);
+  });
+
   await test('web_open: opens the fixture', async () => {
     const o = await ok('web_open', { url: FIX });
     tabId = o.tabId;
@@ -342,6 +349,90 @@ async function test(name, fn) {
     try { fs.rmSync(presentDir, { recursive: true, force: true }); } catch (e) { }
   });
 
+  // ---- phase 3: debugger (auto-trap, crime-scene reports, breakpoints) ----
+  let dbgTab = null;
+  const fixtureJs = fs.readFileSync(path.join(__dirname, '..', 'fixture.js'), 'utf8').split('\n');
+  const bpLine = fixtureJs.findIndex((l) => l.includes('BREAKPOINT-TARGET')) + 1;
+
+  await test('web_debug: auto-trap armed on open; status in one call', async () => {
+    const o = await ok('web_open', { url: FIX });
+    dbgTab = o.tabId;
+    const s = await ok('web_debug', { tabId: dbgTab, action: 'status' });
+    assert(s.trap === 'uncaught', 'trap: ' + s.trap);
+    assert(s.enabled === true, 'debug not enabled');
+  });
+
+  await test('auto-trap: click error report rides along in web_act (zero debug calls)', async () => {
+    const r = await ok('web_act', { tabId: dbgTab, action: 'click', selector: '#boom' });
+    const reps = r.after && r.after.debugReports;
+    assert(reps && reps.length >= 1, 'no debug report in web_act.after');
+    const rep = reps[0];
+    assert(rep.exception && rep.exception.includes('fixture-click-error'), 'exception: ' + rep.exception);
+    assert(rep.frames && rep.frames.length >= 1 && rep.frames[0].line > 0, 'no frames');
+    assert(rep.snapshot && typeof rep.snapshot.nodes === 'number', 'no post-resume snapshot');
+  });
+
+  await test('crime scene: local variables and source context captured', async () => {
+    const r = await ok('web_act', { tabId: dbgTab, action: 'click', selector: '#calc' });
+    const reps = (r.after && r.after.debugReports) || [];
+    const rep = reps.find((x) => x.exception && x.exception.includes('fixture-calc-error'));
+    assert(rep, 'no calc report: ' + JSON.stringify(reps.map((x) => x.exception)));
+    const vars = rep.locals && rep.locals[0] && rep.locals[0].vars;
+    assert(vars && String(vars.total) === '15', 'locals: ' + JSON.stringify(rep.locals));
+    assert(rep.frames[0].source && rep.frames[0].source.join('\n').includes('fixture-calc-error'), 'source context: ' + JSON.stringify(rep.frames[0].source));
+  });
+
+  await test('crime scene: block-scoped let/const captured (for-of item)', async () => {
+    const r = await ok('web_act', { tabId: dbgTab, action: 'click', selector: '#block' });
+    const reps = (r.after && r.after.debugReports) || [];
+    const rep = reps.find((x) => x.exception && x.exception.includes('fixture-block-error'));
+    assert(rep, 'no block report: ' + JSON.stringify(reps.map((x) => x.exception)));
+    const vars = rep.locals && rep.locals[0] && rep.locals[0].vars;
+    assert(vars && String(vars.doubled) === '14', 'block locals: ' + JSON.stringify(rep.locals));
+    assert(vars && vars.row !== undefined, 'row (for-of const) not captured: ' + JSON.stringify(vars));
+  });
+
+  await test('web_debug: breakpoint arm + hit + clear', async () => {
+    assert(bpLine > 0, 'BREAKPOINT-TARGET marker not found in fixture.js');
+    const arm = await ok('web_debug', { tabId: dbgTab, action: 'breakpoint', url: FIX + 'fixture.js', line: bpLine });
+    assert(arm.armed && arm.armed.length === 1 && arm.armed[0].id, 'not armed: ' + JSON.stringify(arm));
+    assert(arm.breakpoints.length === 1, 'status not in arm result');
+    const r = await ok('web_act', { tabId: dbgTab, action: 'click', selector: '#calc' });
+    const reps = (r.after && r.after.debugReports) || [];
+    const hit = reps.find((x) => x.hitBreakpoints && x.hitBreakpoints.length);
+    assert(hit, 'no breakpoint-hit report: ' + JSON.stringify(reps.map((x) => x.reason)));
+    const cleared = await ok('web_debug', { tabId: dbgTab, action: 'clear' });
+    assert(cleared.removed >= 1 && cleared.breakpoints.length === 0, 'not cleared');
+    assert(cleared.trap === 'none', 'clear should disarm the trap too');
+    await ok('web_debug', { tabId: dbgTab, action: 'trap', state: 'uncaught' });
+  });
+
+  await test('web_debug_wait: clean timeout when quiet, report for a delayed throw', async () => {
+    const t = await ok('web_debug_wait', { tabId: dbgTab, timeoutMs: 1000 });
+    assert(t.timedOut === true && t.reports.length === 0, 'should time out quietly');
+    await ok('web_eval', { tabId: dbgTab, expression: "setTimeout(function(){ throw new Error('fixture-delayed-error'); }, 300); 'scheduled'" });
+    const w = await ok('web_debug_wait', { tabId: dbgTab, timeoutMs: 6000 });
+    assert(w.reports && w.reports.some((r) => r.exception && r.exception.includes('fixture-delayed-error')), 'no delayed report');
+  });
+
+  await test('trap survives a reload', async () => {
+    await ok('web_reload', { tabId: dbgTab });
+    const r = await ok('web_act', { tabId: dbgTab, action: 'click', selector: '#boom' });
+    const reps = (r.after && r.after.debugReports) || [];
+    assert(reps.some((x) => x.exception && x.exception.includes('fixture-click-error')), 'trap did not survive reload');
+  });
+
+  await test('flood guard: a throw-loop trips the guard; re-arm restores', async () => {
+    await ok('web_act', { tabId: dbgTab, action: 'click', selector: '#loop' });
+    await sleep(1500);
+    const s = await ok('web_debug', { tabId: dbgTab, action: 'status' });
+    assert(s.tripped, 'flood guard did not trip');
+    const re = await ok('web_debug', { tabId: dbgTab, action: 'trap', state: 'uncaught' });
+    assert(!re.tripped && re.trap === 'uncaught', 're-arm failed');
+    await ok('web_close', { tabId: dbgTab });
+    dbgTab = null;
+  });
+
   await test('allowlist: bridge port refused', async () => {
     const r = await call('web_open', { url: BASE + '/' });
     assert(r.success === false, 'bridge port was allowed');
@@ -353,6 +444,7 @@ async function test(name, fn) {
   });
 
   if (tabId != null) { try { await call('web_close', { tabId }); } catch (e) { } }
+  if (dbgTab != null) { try { await call('web_close', { tabId: dbgTab }); } catch (e) { } }
 
   console.log('\n' + pass + ' passed, ' + fail + ' failed.');
   process.exit(fail ? 1 : 0);
