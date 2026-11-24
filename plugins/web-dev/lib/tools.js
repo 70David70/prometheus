@@ -4,6 +4,7 @@ const state = require('./state');
 const layout = require('./layout');
 const shots = require('./shots');
 const overlay = require('./overlay');
+const serve = require('./serve');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clamp = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(Math.max(n, lo), hi) : d; };
@@ -83,6 +84,14 @@ async function evalExpect(svc, tabId, expression) {
 
 async function webOpen(svc, a) {
   let tabId, isNew = false;
+  if (a.dir && !a.url) {
+    const fs = require('fs');
+    let realDir;
+    try { realDir = fs.realpathSync(String(a.dir)); } catch (e) { throw new Error('dir does not exist: ' + a.dir); }
+    const entry = serve.entries().find(e => e.dir === realDir);
+    if (!entry) throw new Error('This folder is not currently served. Call web_serve first, or pass a full url.');
+    a.url = entry.url;
+  }
   const viaUrl = !(a.tabId != null && a.tabId !== '');   // auto-present only pages we open, never a tab the user attached
   if (a.tabId != null && a.tabId !== '') tabId = Number(a.tabId);
   else if (a.url) {
@@ -371,9 +380,8 @@ function register(registry) {
   const since = { type: 'number', description: 'Cursor: pass the "next" value of the previous call to get only new entries.' };
 
   reg('web_tabs', 'List the localhost pages that can be inspected (tabId, url, title, attached).', {}, webTabs, true);
-  reg('web_open', 'Open a localhost page (http://localhost:PORT/...) or attach by tabId. Pages opened by url are auto-presented in their own window (once per tab; takes keyboard focus on Wayland; WEBDEV_AUTOPRESENT=0 disables), so you do not need web_present just to show it. Returns tabId PLUS a first snapshot (nodes, text length, console errors, failed requests, overflow) and an empty-page warning — do NOT call web_console/web_layout just to confirm the page loaded. Put the whole verification sequence in ONE reply; stop only if a result surprises you.',
-    { url: { type: 'string' }, tabId: { type: 'number', description: 'Attach to this existing tab instead of opening a new one.' } }, webOpen);
-  reg('web_console', 'Read the page console: logs, warnings, errors, uncaught exceptions, CSP/CORS messages. Cursor-based.',
+  reg('web_open', 'Open a localhost page. Pass url (http://...) OR dir (an absolute path already served by web_serve) OR tabId. Pages opened by url/dir are auto-presented in their own window (once per tab; takes keyboard focus on Wayland; WEBDEV_AUTOPRESENT=0 disables), so you do not need web_present just to show it. Returns tabId PLUS a first snapshot (nodes, text length, console errors, failed requests, overflow) and an empty-page warning — do NOT call web_console/web_layout just to confirm the page loaded. Batch web_serve and web_open in ONE reply by passing the dir to both; stop only if a result surprises you.',
+    { url: { type: 'string' }, dir: { type: 'string', description: 'Absolute path of a folder already served by web_serve.' }, tabId: { type: 'number', description: 'Attach to this existing tab instead of opening a new one.' } }, webOpen);  reg('web_console', 'Read the page console: logs, warnings, errors, uncaught exceptions, CSP/CORS messages. Cursor-based.',
     { tabId, since, level: { type: 'string', enum: ['all', 'warn', 'error'] }, limit: { type: 'number' } }, webConsole, true);
   reg('web_network', 'Read network requests of the page. Default only failed (status 400+ or blocked).',
     { tabId, since, only: { type: 'string', enum: ['failed', 'all'] }, limit: { type: 'number' } }, webNetwork, true);

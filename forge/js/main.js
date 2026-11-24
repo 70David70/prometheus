@@ -1515,7 +1515,9 @@ window.CockpitAPI = {
 
         try {
             const { data } = await postRun(cmd, cwd, jobId);
-            this.emit('commandExecuted', { command: cmd, cwd: cwd, result: data });
+            if (!opts.noEvent) {
+                this.emit('commandExecuted', { command: cmd, cwd: cwd, result: data });
+            }
             return data;
         } catch (e) {
             return { code: -1, error: e.message, stdout: '', stderr: '' };

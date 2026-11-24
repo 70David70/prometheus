@@ -147,7 +147,7 @@ async function webServe(a) {
   const idx = hasIndex(v.real);
   return {
     dir: v.real, url: entry.url, port: entry.port, reused: false, indexHtml: idx,
-    note: idx ? 'Serving on loopback. Next: web_open "' + entry.url + '" — put web_serve and web_open in ONE reply.'
+    note: idx ? 'Serving on loopback. Next: call web_open with dir:"' + v.real + '" (or url:"' + entry.url + '"). You can batch web_serve and web_open in ONE reply by passing the dir to both.'
               : 'Serving, but there is no index.html at the root. Open a specific file, e.g. ' + entry.url + 'page.html'
   };
 }
@@ -155,7 +155,7 @@ async function webServe(a) {
 function register(registry) {
   registry.registerTool('web-dev', {
     name: 'web_serve',
-    description: 'Serve a project folder statically on its own loopback port (http://127.0.0.1:PORT/). Use this INSTEAD of any dev-server command or background daemon: it survives between turns, needs no shell, and refuses dotfiles/.git. Returns the url — then web_open it (both calls in ONE reply). Same dir again reuses the server; stop:true shuts it down.',
+    description: 'Serve a project folder statically on its own loopback port (http://127.0.0.1:PORT/). Use this INSTEAD of any dev-server command or background daemon: it survives between turns, needs no shell, and refuses dotfiles/.git. Returns the url — then web_open it. Same dir again reuses the server; stop:true shuts it down.',
     parameters: {
       type: 'object',
       properties: {
