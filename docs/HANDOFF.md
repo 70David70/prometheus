@@ -1,7 +1,9 @@
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 35
-Updated: 2026-11-28 (rev 35: pidfile + orphan reap for managed processes; parser FILE-hint guard
+Revision: 36
+Updated: 2026-11-28 (rev 36: handoff cleanup; Phase 7 follow-ups closed (pidfile, parser guard);
+reload-race diagnostic completed (not reproduced); Phase 8 approved and next.
+rev 35: pidfile + orphan reap for managed processes; parser FILE-hint guard
 against code expressions; web_process output cursor fix; web_scenario expect error message
 improved.
 rev 34: web-dev Phase 7 process management complete [web_process;
@@ -150,6 +152,12 @@ per-plugin node_modules. Phase 14: Electron migration (superseded).
 FILES-or-patch exclusivity guidance (§24.6); wrong-gotcha memory evidence recorded.
 2026-11-28  Rev 33: web-dev Phase 6 framework awareness complete (§31.14); deterministic suite
 55/55; Qwen gate passed; explicit-reload/scenario race observed (§10 P3).
+2026-11-28  Rev 34: web-dev Phase 7 process management complete (§31.15); deterministic suite
+64/64; Qwen gate passed; server/processes.js service added; web_process tool registered.
+2026-11-28  Rev 35: pidfile + orphan reap; parser FILE-hint guard; output cursor fix; expect
+error message improved.
+2026-11-28  Rev 36: handoff cleanup; Phase 7 follow-ups closed; reload-race probe completed
+(20/20, not reproduced); Phase 8 approved.
 File paths: first-line comment hint inside a fence (`// FILE: x`, `# FILE:`, `<!-- FILE: -->`,
 `/* FILE: */`; the hint line is stripped from the written content), or a `FILE: path` line before
 the fence (leading `//` allowed). A block with no path gets a generic fallback name and is flagged.
@@ -174,6 +182,7 @@ qwen-manual-Harness/
 │   ├── plugin-loader.js       # scans plugins/, validates manifests, resolves deps
 │   ├── plugin-registry.js     # tool registry + service registry (registerService/getService)
 │   ├── browser-control.js     # GENERIC CDP surface plane for plugins (§31); knows no plugin
+│   ├── processes.js           # Generic managed-process service (§31.15); pidfile + orphan reap
 │   └── package.json           # own node_modules (fastify, ws, @fastify/*)
 ├── extension/                 # the Chrome MV3 extension (the AI driver)
 │   ├── manifest.json          # permissions, host_permissions, content_scripts, commands
@@ -215,7 +224,7 @@ qwen-manual-Harness/
 │   ├── example-tool/
 │   └── web-dev/               # §31: server.js, fixture.html, fixture.js, lib/{state,layout,shots,
 │                              #   overlay,tools,serve,auto-reload,debug,audit,project-info,process}.js,
-│                              #   test/run.js
+│                              #   test/run.js, test/reload-race-probe.js
 ├── scripts/                   # launch-chrome.js, build-extension.js, check-forge-imports.js,
 │                              #   ws-probe.js, present-focus-probe.js (§31.10)
 ├── tests/bridge.test.js       # HTTP/auth tests; needs the server running
@@ -399,24 +408,19 @@ Capture-loss detection (code in background.js; end to end UNVERIFIED).
 NOT STARTED: Stage 3 ambient agent / gateway. Stage 4 account pooling (isolated, optional).
 
 NEXT, in order (finish and verify one step before the next):
- 1. Verify §30.6 leftovers: PROMETHEUS.md save after a Chrome restart; a reply ending without a
-    closing fence; project rename keeps its folder.
- 2. Verify capture-loss detection end to end (reload an AI tab mid-reply; Forge should get a failed
-    capture within about 3 s instead of waiting for the watchdog).
-3. Diagnose the explicit-reload + scenario race seen in the Phase 6 Qwen gate (§10 P3, §31.14):
-one lost click when web_reload and web_scenario share a reply. Diagnostic before any fix (§2F).
-Decide the bare-`wait`-step question in the same pass.
-4. Web-dev Phase 8: Network mocking via CDP Fetch domain (requires explicit safety decision) (§31.9).
-5. Pidfile + startup reap for managed processes (decision 10 from Phase 7 design, §31.15).
-6. Parser FILE-hint guard: refuse filenames containing `( ) ' "` to prevent `path.join(...)` junk files.
- 6. 30-minute regression: covered window, hidden AI tab, long reply, memory turn; then update README.
- 7. Verify DeepSeek on the Chrome driver (throwaway account only).
- 8. tests/chrome-driver.test.js (timeouts, CMD_RESULT routing, probe).
- 9. Qwen startNewChat hook, then swarm (§18.3 step 5).
-10. More MCP servers (SQLite, GitHub, Puppeteer, Blender); API driver for ban-proof DeepSeek (§27.4);
-    Android remote viewer (needs real authentication first).
-11. Evidence-gated cleanups (NOISE_CLASS, dead Forge code) and the housekeeping list (§17.5 k).
-12. Packaging: undecided (plain Node app + unpacked extension, or a store-listed extension).
+1. Verify §30.6 leftovers: PROMETHEUS.md save after a Chrome restart; a reply ending without a
+closing fence; project rename keeps its folder.
+2. Verify capture-loss detection end to end (reload an AI tab mid-reply; Forge should get a failed
+capture within about 3 s instead of waiting for the watchdog).
+3. Web-dev Phase 8: Network mocking via CDP Fetch domain (§31.9). Design approved 2026-11-28.
+4. 30-minute regression: covered window, hidden AI tab, long reply, memory turn; then update README.
+5. Verify DeepSeek on the Chrome driver (throwaway account only).
+6. tests/chrome-driver.test.js (timeouts, CMD_RESULT routing, probe).
+7. Qwen startNewChat hook, then swarm (§18.3 step 5).
+8. More MCP servers (SQLite, GitHub, Puppeteer, Blender); API driver for ban-proof DeepSeek (§27.4);
+Android remote viewer (needs real authentication first).
+9. Evidence-gated cleanups (NOISE_CLASS, dead Forge code) and the housekeeping list (§17.5 k).
+10. Packaging: undecided (plain Node app + unpacked extension, or a store-listed extension).
 
 ===============================================================================
 9.5 PLUGIN DEVELOPMENT GUIDE
@@ -793,7 +797,7 @@ service qwen-bridge must stay disabled.
 Local server + Forge + /agent-ws hub; Chrome extension driver (tabs, trusted input, capture ticks,
 hardening, diagnostics); throttling solved and measured; auto-dock, command timeouts, session
 probe; one-command launcher; offline Forge start; bridge file writes; TUI handling; folder button;
-tall-block capture recovery; web-dev Phases 0-6. NOT DONE: 30-minute covered-window regression,
+tall-block capture recovery; web-dev Phases 0-7. NOT DONE: 30-minute covered-window regression,
 packaging.
 
 17.4 KNOWN ISSUES (carry forward)
@@ -1660,9 +1664,8 @@ accessibility, multi-viewport sweep; passed = zero HIGH findings); 6 framework a
 (§31.14) (`web_project_info`: read-only detection of framework, scripts, build output, serveDir);
 7 process management DONE (§31.15) (`web_process`: start/list/output/stop managed dev servers,
 URL detection from stdout, max-3 cap, script-body safety screening).
-Future phases (deferred, need explicit decision to re-open): 7 dev-server / backend process management
-(spawn, health-check, kill-tree; re-opens the "dev-server process management" deferral); 8 network
-mocking (CDP Fetch domain interception; re-opens the Fetch domain safety deferral).
+Future phases (deferred, need explicit decision to re-open): 8 network mocking (CDP Fetch domain
+interception; design approved 2026-11-28, implementation next).
 End-state workflow: the agent opens the app and presents it beside Forge; writes files, the page
 reloads, new sections glow; it reads the console, fixes a CSP error, runs a whole user flow in one
 call, arms an exception trap, gets a crime-scene report, patches the root cause, re-tests.
@@ -2037,11 +2040,12 @@ One observation: the model initially tried to write a file named `path.join(__di
 which the parser cut to `path.join`. It self-corrected in the next turn, but the parser should
 refuse such names (§10 P3).
 
-FOLLOW-UPS
-- Pidfile + startup reap (decision 10, §10 P3).
-- Parser FILE-hint guard for `( ) ' "` in filenames (§10 P3).
-- The `action:'output'` cursor semantics were inverted in the first implementation (returned
-  empty on first read). Fixed and test-covered before the Qwen gate.
+FOLLOW-UPS (all closed in rev 35/36)
+- Pidfile + startup reap: DONE (rev 35).
+- Parser FILE-hint guard: DONE (rev 35).
+- Output cursor fix: DONE (rev 35).
+
+PHASE 8 STATUS: Design approved 2026-11-28. Implementation is the next step.
 ===============================================================================
 END OF HANDOFF
 ===============================================================================
