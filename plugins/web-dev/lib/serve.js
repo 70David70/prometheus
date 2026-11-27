@@ -170,4 +170,4 @@ function register(registry) {
 
 function entries() { return Array.from(servers.values()); }
 
-module.exports = { register, entries };
+module.exports = { register, entries, validateDir };

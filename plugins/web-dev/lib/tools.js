@@ -6,6 +6,8 @@ const shots = require('./shots');
 const overlay = require('./overlay');
 const serve = require('./serve');
 const debug = require('./debug');
+const autoReload = require('./auto-reload');
+const audit = require('./audit');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clamp = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(Math.max(n, lo), hi) : d; };
@@ -411,6 +413,187 @@ async function webDebugWait(svc, a) {
   return out;
 }
 
+// ---- phase 4: scenario runner (whole user flows in one call) ----
+async function webScenario(svc, a) {
+  const tabId = pickTab(svc, a);
+  const st = await state.ensure(svc, tabId);
+  if (!Array.isArray(a.steps) || !a.steps.length) throw new Error('Pass steps: a non-empty array of actions.');
+  // A patch batched in the same reply schedules an auto-reload (400 ms debounce). Let it
+  // land BEFORE the flow starts, or it would reset page state mid-scenario (observed in
+  // the Phase 4 Qwen regression: cart count reset between clicks).
+  const waitedForAutoReload = await autoReload.settle(tabId, 8000);
+  if (waitedForAutoReload) await waitReady(svc, tabId, 8000);
+  const stopOnFailure = a.stopOnFailure !== false;
+  const name = String(a.name || 'scenario');
+  const stepsOut = [];
+  let passed = true, failedAt = null;
+  const startAll = Date.now();
+  const since = st.conSeq;
+  const allDebugReports = [];
+
+  for (let i = 0; i < a.steps.length; i++) {
+    const step = a.steps[i] || {};
+    const action = String(step.action || '');
+    const t0 = Date.now();
+    let ok = true, error = null, detail = {};
+    try {
+      if (['click', 'type', 'press', 'scroll', 'hover'].includes(action)) {
+        const r = await webAct(svc, Object.assign({}, step, { tabId }));
+        const stepReports = (r.after && r.after.debugReports) || [];
+        if (stepReports.length) allDebugReports.push(...stepReports);
+        const crash = stepReports.find((x) => x.reason === 'exception' || x.exception);
+        if (crash) { ok = false; error = 'uncaught exception during step: ' + cut(crash.exception || crash.reason || 'exception', 200); }
+        if (r.expect && !r.expect.passed) { ok = false; error = (error ? error + '; ' : '') + 'expect failed: ' + (r.expect.error || r.expect.value); }
+        detail = { selector: step.selector, key: step.key };
+      } else if (action === 'wait') {
+        const r = await webWaitFor(svc, Object.assign({}, step, { tabId }));
+        if (!r.satisfied) { ok = false; error = 'wait timed out'; }
+        detail = { mode: r.mode };
+      } else if (action === 'expect') {
+        if (!step.expression) throw new Error('expect needs expression');
+        const r = await evalExpect(svc, tabId, String(step.expression));
+        if (!r.passed) { ok = false; error = r.error || ('expected truthy, got ' + r.value); }
+        detail = { value: r.value };
+      } else {
+        throw new Error('Unknown action: ' + action + '. Use click|type|press|scroll|hover|wait|expect.');
+      }
+    } catch (e) { ok = false; error = e.message; }
+    stepsOut.push(Object.assign({ index: i, action, ok, durationMs: Date.now() - t0, error }, detail));
+    if (!ok) {
+      passed = false;
+      if (failedAt === null) failedAt = i;
+      if (stopOnFailure) break;
+    }
+  }
+
+  const snap = await snapshot(svc, tabId);
+  const digest = consoleDigest(st, since);
+  const finalDbg = await debug.digest(svc, tabId);
+  if (finalDbg.debugReports) allDebugReports.push(...finalDbg.debugReports);
+  const lateCrash = allDebugReports.find((x) => x.reason === 'exception' || x.exception);
+  if (lateCrash && passed) { passed = false; if (failedAt === null) failedAt = Math.max(0, stepsOut.length - 1); }
+  let screenshot = null;
+  if (!passed || a.screenshot === true) {
+    try {
+      const r = await svc.send(tabId, 'Page.captureScreenshot', { format: 'png' }, 12000);
+      const buf = Buffer.from(r.data || '', 'base64');
+      if (buf.length) screenshot = shots.save(tabId, buf);
+    } catch (e) { }
+  }
+  const out = Object.assign({
+    tabId, name, passed, failedAt, durationMs: Date.now() - startAll,
+    steps: stepsOut, snapshot: snap, screenshot
+  }, digest);
+  if (allDebugReports.length) out.debugReports = allDebugReports;
+  if (waitedForAutoReload) out.waitedForAutoReload = true;
+  return out;
+}
+
+// ---- phase 5: quality gate (responsive sweep + audit) ----
+const DEFAULT_VIEWPORTS = [
+  { label: 'mobile', width: 390, height: 844, mobile: true },
+  { label: 'tablet', width: 768, height: 1024, mobile: true },
+  { label: 'desktop', width: 1280, height: 800, mobile: false }
+];
+async function restoreViewport(svc, tabId) {
+  try { await svc.send(tabId, 'Emulation.clearDeviceMetricsOverride', {}, 5000); await sleep(250); return true; }
+  catch (e) { return false; }
+}
+async function viewportSweep(svc, tabId, list, wantShots) {
+  const viewports = [];
+  const overflowAt = [];
+  for (const v of list) {
+    const width = clamp(v.width, 320, 3840, 390), height = clamp(v.height, 480, 2160, 844);
+    const mobile = v.mobile === true;
+    const label = String(v.label || (width + 'x' + height));
+    const entry = { label, width, height, mobile, applied: false, layoutWidth: null, horizontalOverflow: false, offenders: [] };
+    try {
+      await svc.send(tabId, 'Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile }, 5000);
+      const end = Date.now() + 1200;   // emulation applies asynchronously; poll briefly, never longer
+      let snap = await snapshot(svc, tabId);
+      while (snap && snap.layout && snap.layout.w !== width && Date.now() < end) { await sleep(120); snap = await snapshot(svc, tabId); }
+      entry.snapshot = snap;
+      entry.layoutWidth = snap && snap.layout ? snap.layout.w : null;
+      entry.applied = entry.layoutWidth === width;
+      if (!entry.applied) entry.note = 'Layout width is ' + entry.layoutWidth + ', not ' + width + ': the page may lack a viewport meta tag or use a fixed min-width.';
+      const off = await evalValue(svc, tabId, audit.buildOffendersExpression());
+      entry.horizontalOverflow = !!(off && off.horizontalOverflow);
+      entry.offenders = (off && off.offenders) || [];
+      if (off && off.truncated) entry.offendersTruncated = true;
+      if (entry.horizontalOverflow) overflowAt.push(label);
+      if (wantShots) {
+        try {
+          const r = await svc.send(tabId, 'Page.captureScreenshot', { format: 'png' }, 12000);
+          const buf = Buffer.from(r.data || '', 'base64');
+          if (buf.length) entry.screenshot = shots.save(tabId, buf);
+        } catch (e) { entry.screenshotError = cut(e.message, 120); }
+      }
+    } catch (e) { entry.error = cut(e.message, 200); }
+    viewports.push(entry);
+  }
+  return { viewports, overflowAt };
+}
+async function webResponsive(svc, a) {
+  const tabId = pickTab(svc, a);
+  await state.ensure(svc, tabId);
+  const list = Array.isArray(a.viewports) && a.viewports.length ? a.viewports.slice(0, 6) : DEFAULT_VIEWPORTS;
+  let sweep, restored = false;
+  try { sweep = await viewportSweep(svc, tabId, list, a.screenshots === true); }
+  finally { restored = await restoreViewport(svc, tabId); }
+  return Object.assign({ tabId, restored }, sweep);
+}
+async function webAudit(svc, a) {
+  const tabId = pickTab(svc, a);
+  const st = await state.ensure(svc, tabId);
+  let sweep, restored = false;
+  try { sweep = await viewportSweep(svc, tabId, DEFAULT_VIEWPORTS, false); }
+  finally { restored = await restoreViewport(svc, tabId); }
+  // Accessibility + performance scan at the restored (real) viewport.
+  let scan;
+  try { scan = await evalValue(svc, tabId, audit.buildAuditExpression()); }
+  catch (e) { throw new Error('Audit scan failed: ' + cut(e.message, 200)); }
+  if (!scan || !Array.isArray(scan.findings)) throw new Error('Audit scan returned no result.');
+  const findings = [];
+  for (const v of sweep.viewports) {
+    if (v.error) findings.push({ severity: 'HIGH', text: 'viewport ' + v.label + ' could not be tested: ' + v.error });
+    if (v.horizontalOverflow) {
+      const top = (v.offenders || [])[0];
+      findings.push({ severity: 'HIGH', text: 'horizontal overflow at ' + v.width + 'px (' + v.label + ')' + (top ? ' caused by ' + top.el + ' (' + top.width + 'px wide)' : '') });
+    }
+  }
+  for (const f of scan.findings) findings.push(f);
+  const errs = st.con.filter((e) => e.level === 'error');
+  const failed = st.net.filter((e) => e.failed || (e.status != null && e.status >= 400));
+  for (const e of errs.slice(0, 5)) {
+    findings.push({ severity: e.kind === 'exception' ? 'HIGH' : 'MEDIUM', text: (e.kind === 'exception' ? 'uncaught exception: ' : 'console error: ') + cut(e.text, 160) });
+  }
+  for (const f of failed.slice(0, 5)) {
+    findings.push({ severity: 'MEDIUM', text: 'failed request ' + f.method + ' ' + (f.status == null ? 'FAILED' : f.status) + ' ' + f.url });
+  }
+  const order = { HIGH: 0, MEDIUM: 1, LOW: 2 };
+  findings.sort((x, y) => order[x.severity] - order[y.severity]);
+  const counts = { high: 0, medium: 0, low: 0 };
+  for (const f of findings) counts[f.severity.toLowerCase()]++;
+  const cap = 40;
+  const shown = findings.slice(0, cap);
+  const digest = consoleDigest(st, 0);
+  const responsive = {
+    overflowAt: sweep.overflowAt,
+    viewports: sweep.viewports.map((v) => ({ label: v.label, width: v.width, layoutWidth: v.layoutWidth, horizontalOverflow: v.horizontalOverflow, offenders: v.offenders, applied: v.applied, note: v.note, error: v.error }))
+  };
+  const out = {
+    tabId, passed: counts.high === 0, counts,
+    findings: shown.map((f) => f.severity + ': ' + f.text),
+    more: Math.max(0, findings.length - shown.length),
+    responsive, restored,
+    performance: scan.performance || {},
+    scanTruncated: !!(scan.truncated || sweep.viewports.some((v) => v.offendersTruncated)),
+    consoleErrors: digest.consoleErrors, failedRequests: digest.failedRequests, errorLines: digest.errorLines
+  };
+  if (!restored) out.warning = 'Viewport could not be restored; call web_viewport with reset:true.';
+  return out;
+}
+
 function register(registry) {
   const reg = (name, description, properties, handler, readOnly) => registry.registerTool('web-dev', {
     name, description, parameters: { type: 'object', properties },
@@ -448,6 +631,22 @@ function register(registry) {
     { tabId, action: { type: 'string', enum: ['status', 'trap', 'breakpoint', 'clear', 'resume'] }, state: { type: 'string', enum: ['uncaught', 'all', 'none'], description: 'For trap. Default uncaught.' }, url: { type: 'string', description: 'Breakpoint: exact script URL (e.g. http://127.0.0.1:4323/app.js).' }, line: { type: 'number', description: 'Breakpoint: 1-based line number.' }, breakpoints: { type: 'array', description: 'Arm several at once: [{url, line}, ...].' }, breakpointId: { type: 'string', description: 'For clear: one breakpoint id (default: all).' } }, webDebug);
   reg('web_debug_wait', 'Wait for the NEXT auto-captured pause report (returns immediately if one is already buffered). Only needed for delayed pauses (e.g. a setTimeout throw) that no other tool result has delivered yet. Bounded timeout; on timeout returns the console tail instead of nothing.',
     { tabId, timeoutMs: { type: 'number' } }, webDebugWait, true);
+  reg('web_scenario', 'Run a whole user flow (click, type, wait, expect, etc.) in ONE call. Returns a per-step pass/fail report, final snapshot, console errors, and any crash reports. Uncaught exceptions fail the scenario. Safe to batch a FIND/REPLACE patch and web_scenario in ONE reply: it waits for any pending auto-reload before the flow starts. Use this to test ambitious flows (checkout, login, multi-step forms) without stitching many web_act calls. stopOnFailure defaults to true.',
+    {
+      tabId,
+      name: { type: 'string', description: 'Label for the report.' },
+      stopOnFailure: { type: 'boolean', description: 'Stop at the first failed step (default true). False collects all failures.' },
+      screenshot: { type: 'boolean', description: 'Force a final screenshot even if passed.' },
+      steps: {
+        type: 'array',
+        description: 'Array of steps. Each: {action: "click"|"type"|"press"|"scroll"|"hover"|"wait"|"expect", selector?, text?, key?, dx?, dy?, clear?, expression?, timeoutMs?}. wait uses selector/text/ready. expect uses expression.',
+        items: { type: 'object' }
+      }
+    }, webScenario);
+  reg('web_responsive', 'Sweep the page at mobile 390x844, tablet 768x1024 and desktop 1280x800 (or a custom viewports list). Returns per-viewport layout width, horizontal overflow, the offending elements, and a snapshot. ALWAYS restores the real viewport afterwards. Use this instead of several web_viewport calls when checking responsive layout.',
+    { tabId, screenshots: { type: 'boolean', description: 'Save a PNG per viewport for the user.' }, viewports: { type: 'array', description: 'Optional custom list: [{label, width, height, mobile}]. Max 6.', items: { type: 'object' } } }, webResponsive);
+  reg('web_audit', 'One quality gate for the page: responsive overflow sweep + accessibility (accessible names, labels, heading order, target sizes, alt) + console errors / failed requests + load timings. Returns prioritized findings (HIGH/MEDIUM/LOW); passed=true only when there are zero HIGH findings. Run it before calling a UI done. Bounded scans; a failed scan is reported, never hidden.',
+    { tabId }, webAudit, true);
 }
 
 module.exports = { register };

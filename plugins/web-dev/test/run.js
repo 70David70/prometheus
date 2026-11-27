@@ -433,6 +433,266 @@ async function test(name, fn) {
     dbgTab = null;
   });
 
+  // ---- phase 4: scenario runner ----
+  await test('web_scenario: passing flow (click, type, expect, wait)', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    const r = await ok('web_scenario', {
+      tabId: t, name: 'happy flow',
+      steps: [
+        { action: 'click', selector: '#add-item' },
+        { action: 'expect', expression: "document.getElementById('cart-count').textContent === '1'" },
+        { action: 'type', selector: '#fld', text: 'scenario', clear: true },
+        { action: 'expect', expression: "document.getElementById('fld').value === 'scenario'" },
+        { action: 'wait', selector: '#rect', timeoutMs: 2000 }
+      ]
+    });
+    assert(r.passed === true, 'scenario failed: ' + JSON.stringify(r.steps));
+    assert(r.failedAt === null, 'failedAt: ' + r.failedAt);
+    assert(r.steps.length === 5, 'steps: ' + r.steps.length);
+    assert(r.steps.every((s) => s.ok === true), 'some step not ok');
+    assert(r.snapshot && r.snapshot.nodes > 5, 'no final snapshot');
+    await ok('web_close', { tabId: t });
+  });
+
+  await test('web_scenario: stops on first failure by default', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    const r = await ok('web_scenario', {
+      tabId: t,
+      steps: [
+        { action: 'expect', expression: '1 === 1' },
+        { action: 'expect', expression: '1 === 2' },
+        { action: 'expect', expression: '1 === 3' }
+      ]
+    });
+    assert(r.passed === false, 'should fail');
+    assert(r.failedAt === 1, 'failedAt: ' + r.failedAt);
+    assert(r.steps.length === 2, 'should stop after failure, got ' + r.steps.length);
+    assert(r.steps[1].ok === false && r.steps[1].error, 'no error on failed step');
+    await ok('web_close', { tabId: t });
+  });
+
+  await test('web_scenario: stopOnFailure=false collects all failures', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    const r = await ok('web_scenario', {
+      tabId: t, stopOnFailure: false,
+      steps: [
+        { action: 'expect', expression: '1 === 2' },
+        { action: 'expect', expression: '1 === 1' },
+        { action: 'expect', expression: '1 === 3' }
+      ]
+    });
+    assert(r.passed === false, 'should fail');
+    assert(r.steps.length === 3, 'should run all steps');
+    assert(r.steps[0].ok === false && r.steps[1].ok === true && r.steps[2].ok === false, 'wrong ok flags');
+    await ok('web_close', { tabId: t });
+  });
+
+  await test('web_scenario: crash report rides along in the result', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    const r = await ok('web_scenario', {
+      tabId: t,
+      steps: [
+        { action: 'click', selector: '#calc' },
+        { action: 'expect', expression: '1 === 1' }
+      ]
+    });
+    // An uncaught exception during a step must fail the scenario, not just ride along as evidence.
+    assert(r.passed === false, 'a crash must fail the scenario');
+    assert(r.failedAt === 0, 'failedAt: ' + r.failedAt);
+    assert(r.steps.length === 1, 'should stop on crash by default, got ' + r.steps.length);
+    assert(r.steps[0].ok === false && /uncaught exception/.test(r.steps[0].error || ''), 'step error: ' + JSON.stringify(r.steps[0]));
+    assert(r.debugReports && r.debugReports.length >= 1, 'no debug report: ' + JSON.stringify(r.debugReports));
+    assert(r.debugReports.some((x) => x.exception && x.exception.includes('fixture-calc-error')), 'missing calc error');
+    await ok('web_close', { tabId: t });
+  });
+
+  await test('web_scenario: waits for a pending auto-reload (patch + scenario batched)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prom-scenario-reload-'));
+    const html = (v) => '<!doctype html><title>Scenario Reload</title><h1>' + v + '</h1>' +
+      '<button id="bump">bump</button> <span id="n">0</span>' +
+      '<script>document.getElementById("bump").addEventListener("click",function(){var e=document.getElementById("n");e.textContent=String(Number(e.textContent)+1);});</script>';
+    fs.writeFileSync(path.join(dir, 'index.html'), html('one'));
+    const s = await ok('web_serve', { dir });
+    const o = await ok('web_open', { url: s.url });
+    const t = o.tabId;
+    // The write schedules the 400 ms auto-reload debounce; the scenario starts immediately,
+    // exactly like a patch + re-test batched in one AI reply. It must wait, not race.
+    await bridgeWrite(dir, 'index.html', html('two'));
+    const r = await ok('web_scenario', {
+      tabId: t, name: 'reload race',
+      steps: [
+        { action: 'click', selector: '#bump' },
+        { action: 'click', selector: '#bump' },
+        { action: 'expect', expression: "document.getElementById('n').textContent === '2'" }
+      ]
+    });
+    assert(r.waitedForAutoReload === true, 'did not wait for the pending reload');
+    assert(r.passed === true, 'scenario raced the reload: ' + JSON.stringify(r.steps));
+    const v = await ok('web_eval', { tabId: t, expression: 'document.querySelector("h1").textContent' });
+    assert(v.value === 'two', 'page not on the new version: ' + v.value);
+    await ok('web_close', { tabId: t });
+    await ok('web_serve', { dir, stop: true });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  });
+
+  // ---- phase 5: quality gate (web_responsive + web_audit) ----
+  await test('web_responsive: sweep finds overflow + offenders at all widths, restores viewport', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    const before = await ok('web_eval', { tabId: t, expression: 'document.documentElement.clientWidth' });
+    const r = await ok('web_responsive', { tabId: t });
+    assert(Array.isArray(r.viewports) && r.viewports.length === 3, 'viewports: ' + JSON.stringify(r.viewports && r.viewports.length));
+    assert(r.viewports.every((v) => v.horizontalOverflow === true), 'fixture #wide must overflow at every width');
+    assert(r.viewports.every((v) => (v.offenders || []).some((x) => String(x.el).includes('wide'))), 'offender #wide missing: ' + JSON.stringify(r.viewports.map((v) => v.offenders)));
+    assert(r.viewports.every((v) => v.snapshot && typeof v.snapshot.nodes === 'number'), 'per-viewport snapshot missing');
+    assert(Array.isArray(r.overflowAt) && r.overflowAt.length === 3, 'overflowAt: ' + JSON.stringify(r.overflowAt));
+    assert(r.restored === true, 'viewport not restored');
+    const after = await ok('web_eval', { tabId: t, expression: 'document.documentElement.clientWidth' });
+    assert(Number(after.value) === Number(before.value), 'viewport residue: before ' + before.value + ' after ' + after.value);
+    await ok('web_close', { tabId: t });
+  });
+
+  await test('web_responsive: custom viewports honored', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    const r = await ok('web_responsive', { tabId: t, viewports: [{ label: 'custom', width: 500, height: 800 }] });
+    assert(r.viewports.length === 1, 'custom count: ' + r.viewports.length);
+    assert(r.viewports[0].layoutWidth === 500, 'layoutWidth: ' + r.viewports[0].layoutWidth);
+    assert(r.viewports[0].horizontalOverflow === true, 'no overflow at 500px');
+    assert(r.overflowAt.includes('custom'), 'overflowAt: ' + JSON.stringify(r.overflowAt));
+    assert(r.restored === true, 'not restored');
+    await ok('web_close', { tabId: t });
+  });
+
+  await test('web_audit: finds planted problems with the right priorities', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    const r = await ok('web_audit', { tabId: t });
+    const text = (r.findings || []).join('\n');
+    assert(r.passed === false, 'fixture has HIGH findings; audit must not pass');
+    assert(r.counts && r.counts.high >= 2, 'counts: ' + JSON.stringify(r.counts));
+    assert(/HIGH: horizontal overflow at 390px/.test(text), 'overflow finding missing: ' + text);
+    assert(/HIGH: button#icon-btn has no accessible name/.test(text), 'no-name finding missing: ' + text);
+    assert(/MEDIUM: input#unlabeled has no label/.test(text), 'no-label finding missing: ' + text);
+    assert(/MEDIUM: heading order skips h1 -> h3 at h3#skip-heading/.test(text), 'heading finding missing: ' + text);
+    assert(/MEDIUM: button#icon-btn is a tiny click target/.test(text), 'tiny-target finding missing: ' + text);
+    assert(/LOW: img#no-alt missing alt/.test(text), 'alt finding missing: ' + text);
+    assert(r.responsive && r.responsive.overflowAt.length === 3, 'responsive summary missing');
+    assert(r.performance && typeof r.performance.domContentLoadedMs === 'number', 'performance missing: ' + JSON.stringify(r.performance));
+    assert(typeof r.consoleErrors === 'number' && typeof r.failedRequests === 'number', 'console/network digest missing');
+    await ok('web_close', { tabId: t });
+  });
+
+  await test('web_audit: clean page passes (no HIGH findings, no crying wolf)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prom-audit-clean-'));
+    fs.writeFileSync(path.join(dir, 'index.html'),
+      '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+      '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Clean App</title></head>' +
+      '<body><h1>Clean</h1><p>A clean, accessible page.</p>' +
+      '<label for="ok-input">Name</label><input id="ok-input" style="padding:6px">' +
+      '<button id="ok-btn" style="padding:8px 16px">OK</button></body></html>');
+    const s = await ok('web_serve', { dir });
+    const o = await ok('web_open', { url: s.url });
+    const t = o.tabId;
+    const r = await ok('web_audit', { tabId: t });
+    assert(r.passed === true, 'clean page must pass: ' + JSON.stringify(r.findings));
+    assert(r.counts.high === 0, 'unexpected HIGH: ' + JSON.stringify(r.findings));
+    assert(!(r.findings || []).some((f) => /no accessible name|no label|horizontal overflow|heading order/.test(f)), 'false positive: ' + JSON.stringify(r.findings));
+    assert(r.responsive && r.responsive.overflowAt.length === 0, 'clean page overflow: ' + JSON.stringify(r.responsive && r.responsive.overflowAt));
+    await ok('web_close', { tabId: t });
+    await ok('web_serve', { dir, stop: true });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  });
+
+  // ---- phase 6: framework / build awareness (web_project_info) ----
+  await test('web_project_info: plain static folder needs no build', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prom-info-static-'));
+    fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><title>Static Info</title><h1>static</h1>');
+    const r = await ok('web_project_info', { dir });
+    assert(r.kind === 'static', 'kind: ' + r.kind);
+    assert(r.framework === null, 'framework: ' + JSON.stringify(r.framework));
+    assert(r.rootIndexHtml === true, 'rootIndexHtml missing');
+    assert(r.nodeModules === false, 'nodeModules: ' + r.nodeModules);
+    assert(r.build && r.build.exists === false, 'build: ' + JSON.stringify(r.build));
+    assert(r.serveDir === fs.realpathSync(dir), 'serveDir: ' + r.serveDir);
+    assert(r.buildCommand === null, 'buildCommand: ' + r.buildCommand);
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  });
+
+  await test('web_project_info: vite project detected, unbuilt source is not serveable', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prom-info-vite-'));
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
+      name: 'vite-app', private: true,
+      scripts: { dev: 'vite', build: 'vite build', preview: 'vite preview' },
+      dependencies: { react: '^18.2.0' },
+      devDependencies: { vite: '^5.0.0' }
+    }, null, 2));
+    fs.writeFileSync(path.join(dir, 'vite.config.js'), 'export default {};\n');
+    fs.writeFileSync(path.join(dir, 'package-lock.json'), '{}');
+    fs.writeFileSync(path.join(dir, 'index.html'),
+      '<!doctype html><title>Vite App</title><div id="root"></div><script type="module" src="/src/main.jsx"></script>');
+    fs.mkdirSync(path.join(dir, 'src'));
+    fs.writeFileSync(path.join(dir, 'src', 'main.jsx'), 'import React from "react";\n');
+    const r = await ok('web_project_info', { dir });
+    assert(r.kind === 'node', 'kind: ' + r.kind);
+    assert(r.framework === 'vite', 'framework: ' + r.framework);
+    assert((r.frameworkEvidence || []).join(' ').includes('vite'), 'no evidence: ' + JSON.stringify(r.frameworkEvidence));
+    assert(r.packageManager === 'npm', 'packageManager: ' + r.packageManager);
+    assert(r.scripts && r.scripts.build === 'vite build', 'scripts: ' + JSON.stringify(r.scripts));
+    assert(r.buildCommand === 'npm run build', 'buildCommand: ' + r.buildCommand);
+    assert(r.build.expected === 'dist' && r.build.exists === false, 'build: ' + JSON.stringify(r.build));
+    assert(r.nodeModules === false, 'nodeModules should be false');
+    assert(r.serveDir === null, 'unbuilt vite source must not be offered for serving: ' + r.serveDir);
+    assert((r.notes || []).join(' ').toLowerCase().includes('build'), 'no build note: ' + JSON.stringify(r.notes));
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  });
+
+  await test('web_project_info: build output is the folder to serve', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prom-info-built-'));
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
+      name: 'built-app', private: true,
+      scripts: { dev: 'vite', build: 'vite build' },
+      devDependencies: { vite: '^5.0.0' }
+    }, null, 2));
+    fs.writeFileSync(path.join(dir, 'vite.config.js'), 'export default {};\n');
+    fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><title>Source</title><div id="root"></div>');
+    fs.mkdirSync(path.join(dir, 'dist'));
+    fs.writeFileSync(path.join(dir, 'dist', 'index.html'), '<!doctype html><title>Built</title><h1>built</h1>');
+    const r = await ok('web_project_info', { dir });
+    assert(r.framework === 'vite', 'framework: ' + r.framework);
+    assert(r.build.exists === true && r.build.indexHtml === true, 'build: ' + JSON.stringify(r.build));
+    assert(r.serveDir === fs.realpathSync(path.join(dir, 'dist')), 'serveDir: ' + r.serveDir);
+    assert((r.notes || []).join(' ').toLowerCase().includes('stale'), 'no staleness note: ' + JSON.stringify(r.notes));
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  });
+
+  await test('web_project_info: unsafe or missing folders are refused', async () => {
+    const home = await call('web_project_info', { dir: os.homedir() });
+    assert(home.success === false && /home folder/i.test(home.error || ''), 'home: ' + JSON.stringify(home));
+    const cfg = await call('web_project_info', { dir: path.join(os.homedir(), '.config', 'qwen-cockpit') });
+    assert(cfg.success === false && /config folder/i.test(cfg.error || ''), 'config: ' + JSON.stringify(cfg));
+    const rel = await call('web_project_info', { dir: 'some/relative/folder' });
+    assert(rel.success === false && /absolute/i.test(rel.error || ''), 'relative: ' + JSON.stringify(rel));
+    const gone = await call('web_project_info', { dir: path.join(os.tmpdir(), 'prom-info-missing-' + Date.now()) });
+    assert(gone.success === false && /does not exist/i.test(gone.error || ''), 'missing: ' + JSON.stringify(gone));
+    const none = await call('web_project_info', {});
+    assert(none.success === false && /pass dir/i.test(none.error || ''), 'no dir: ' + JSON.stringify(none));
+  });
+
+  await test('web_project_info: broken package.json fails explicitly', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prom-info-broken-'));
+    fs.writeFileSync(path.join(dir, 'package.json'), '{ "name": "broken", ');
+    fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><title>Broken</title>');
+    const r = await call('web_project_info', { dir });
+    assert(r.success === false, 'invalid package.json was silently ignored');
+    assert(/package\.json/i.test(r.error || ''), 'error does not name package.json: ' + r.error);
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  });
+
   await test('allowlist: bridge port refused', async () => {
     const r = await call('web_open', { url: BASE + '/' });
     assert(r.success === false, 'bridge port was allowed');

@@ -1,3 +1,4 @@
+// plugins/web-dev/lib/debug.js
 'use strict';
 // Phase 3 debugger: auto-trap, auto-capture, auto-resume. A pause is never interactive:
 // we grab a bounded "crime-scene report" (reason, frames + source, locals, page snapshot,

@@ -1,7 +1,16 @@
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 30
-Updated: 2026-11-24 (rev 30: web-dev Phase 3 debugger complete [pause watchdog, auto-trap,
+Revision: 33
+Updated: 2026-11-28 (rev 33: web-dev Phase 6 framework awareness complete [web_project_info;
+§31.14]; deterministic suite 55/55; Qwen gate passed; two findings recorded [explicit
+web_reload + scenario race; a bare wait step is not a sleep] (§10 P3).
+rev 32: web-dev Phase 5 quality gate complete [web_audit + web_responsive;
+§31.13]; deterministic suite 50/50; Qwen gate passed; FILES-or-patch exclusivity guidance added
+after a double-write observation [§24.6].
+rev 31: web-dev Phase 4 `web_scenario` complete [flow runner, crash=fail,
+auto-reload settle gate; §31.12]; deterministic suite 46/46; Qwen regression exposed a
+patch+scenario auto-reload race, fixed and test-covered.
+rev 30: web-dev Phase 3 debugger complete [pause watchdog, auto-trap,
 auto-capture crime-scene reports, web_debug/web_debug_wait, §31.11]; deterministic suite 41/41.
 rev 29: web-dev Phase 2.5 complete [push snapshots, web_serve, auto-reload,
 auto-present, web_open dir]; native-vs-MCP write guidance in the prompt; consolidated duplicated
@@ -129,6 +138,12 @@ per-plugin node_modules. Phase 14: Electron migration (superseded).
 2026-11-23  Rev 28: capture truncation fix, parser FILE hints, duplicate tool rows.
 2026-11-24  Rev 29: web-dev Phase 2.5 complete (§31.10); native-vs-MCP write guidance (§24.6).
 2026-11-24  Rev 30: web-dev Phase 3 debugger complete (§31.11); pause watchdog; auto-trap crime-scene reports.
+2026-11-27  Rev 31: web-dev Phase 4 `web_scenario` complete (§31.12); scenario auto-reload settle gate;
+            deterministic suite 46/46; read_files-before-tool_calls behavior observed in Qwen run.
+2026-11-27  Rev 32: web-dev Phase 5 quality gate complete (§31.13); deterministic suite 50/50;
+FILES-or-patch exclusivity guidance (§24.6); wrong-gotcha memory evidence recorded.
+2026-11-28  Rev 33: web-dev Phase 6 framework awareness complete (§31.14); deterministic suite
+55/55; Qwen gate passed; explicit-reload/scenario race observed (§10 P3).
 
 ===============================================================================
 4. CURRENT REPOSITORY AND MODULE OWNERSHIP
@@ -187,7 +202,8 @@ qwen-manual-Harness/
 │   ├── git-auto-commit/       # UI-environment plugin (client.js): commits after AI writes (§10, §31.10)
 │   ├── example-tool/
 │   └── web-dev/               # §31: server.js, fixture.html, fixture.js, lib/{state,layout,shots,
-│                              #   overlay,tools,serve,auto-reload,debug}.js, test/run.js
+│                              #   overlay,tools,serve,auto-reload,debug,audit,project-info}.js,
+│                              #   test/run.js
 ├── scripts/                   # launch-chrome.js, build-extension.js, check-forge-imports.js,
 │                              #   ws-probe.js, present-focus-probe.js (§31.10)
 ├── tests/bridge.test.js       # HTTP/auth tests; needs the server running
@@ -348,8 +364,11 @@ L. New-session detection: implemented (SESSION_PROBE -> SESSION_INFO); end-to-en
    both providers.
 M. Forge UI: COMPLETE (§22). No automated UI tests.
 N. Chrome driver: COMPLETE and VERIFIED for Qwen. DeepSeek UNVERIFIED end to end.
-O. Browser control + web-dev plugin: phases 0-3 COMPLETE and VERIFIED (§31), including the Phase 3
-   Qwen loop regression (3 replies, zero debug-tool calls; §31.11). Phase 4 not started.
+O. Browser control + web-dev plugin: phases 0-6 COMPLETE (§31). Phase 6 framework awareness
+(§31.14): web_project_info (read-only); deterministic suite 55/55; Qwen gate passed (2
+web_project_info calls, 0 commands; the model refused to serve unbuilt Vite source and told the
+user to build first). Phase 5 quality gate (§31.13): web_audit + web_responsive, passed:true.
+The original in-Forge viewer idea was abandoned; Phases 7-8 are planned (§31.9).
 
 ===============================================================================
 8. CASE STUDY — QWEN DOCK PROJECT SELECTION
@@ -362,25 +381,30 @@ isTrusted:false; diagnose with evidence before inventing hacks (rule F). Concret
 ===============================================================================
 
 DONE: Stage 1 foundation. Stage 2 push infrastructure + extensibility. Stage 5b Chrome migration
-and restructure (§28, §29). Electron is gone (old Stage 5 superseded). Web-dev phases 0-3 (§31).
+and restructure (§28, §29). Electron is gone (old Stage 5 superseded). Web-dev phases 0-6 (§31).
 Capture-loss detection (code in background.js; end to end UNVERIFIED).
 
 NOT STARTED: Stage 3 ambient agent / gateway. Stage 4 account pooling (isolated, optional).
 
 NEXT, in order (finish and verify one step before the next):
- 1. Web-dev Phase 4: in-Forge viewer (§31.9).
- 2. Verify §30.6 leftovers: PROMETHEUS.md save after a Chrome restart; a patch applied; a reply
-    ending without a closing fence; project rename keeps its folder.
- 3. Verify capture-loss detection end to end (reload an AI tab mid-reply; Forge should get a failed
+ 1. Verify §30.6 leftovers: PROMETHEUS.md save after a Chrome restart; a reply ending without a
+    closing fence; project rename keeps its folder.
+ 2. Verify capture-loss detection end to end (reload an AI tab mid-reply; Forge should get a failed
     capture within about 3 s instead of waiting for the watchdog).
- 4. 30-minute regression: covered window, hidden AI tab, long reply, memory turn; then update README.
- 5. Verify DeepSeek on the Chrome driver (throwaway account only).
- 6. tests/chrome-driver.test.js (timeouts, CMD_RESULT routing, probe).
- 7. Qwen startNewChat hook, then swarm (§18.3 step 5).
- 8. More MCP servers (SQLite, GitHub, Puppeteer, Blender); API driver for ban-proof DeepSeek (§27.4);
+ 3. Diagnose the explicit-reload + scenario race seen in the Phase 6 Qwen gate (§10 P3, §31.14):
+one lost click when web_reload and web_scenario share a reply. Diagnostic before any fix (§2F).
+Decide the bare-`wait`-step question in the same pass.
+ 4. Web-dev Phase 7: Real dev-server / backend process management (requires explicit safety/lifecycle
+    design decision) (§31.9).
+ 5. Web-dev Phase 8: Network mocking via CDP Fetch domain (requires explicit safety decision) (§31.9).
+ 6. 30-minute regression: covered window, hidden AI tab, long reply, memory turn; then update README.
+ 7. Verify DeepSeek on the Chrome driver (throwaway account only).
+ 8. tests/chrome-driver.test.js (timeouts, CMD_RESULT routing, probe).
+ 9. Qwen startNewChat hook, then swarm (§18.3 step 5).
+10. More MCP servers (SQLite, GitHub, Puppeteer, Blender); API driver for ban-proof DeepSeek (§27.4);
     Android remote viewer (needs real authentication first).
- 9. Evidence-gated cleanups (NOISE_CLASS, dead Forge code) and the housekeeping list (§17.5 k).
-10. Packaging: undecided (plain Node app + unpacked extension, or a store-listed extension).
+11. Evidence-gated cleanups (NOISE_CLASS, dead Forge code) and the housekeeping list (§17.5 k).
+12. Packaging: undecided (plain Node app + unpacked extension, or a store-listed extension).
 
 ===============================================================================
 9.5 PLUGIN DEVELOPMENT GUIDE
@@ -456,6 +480,8 @@ RESOLVED (kept so nobody re-proposes the old theory):
 - Tall code block truncation (Monaco virtualization): FIXED (§31.8).
 - Duplicate tool rows in chat (two toolExecuted listeners): FIXED.
 - Inside-fence FILE hints leaking into written files: FIXED (parser strips them).
+- In-Forge viewer (original Phase 4) attempted and reverted: `web_present`'s separate window is the
+  right watch surface; plugin UI must live in `plugins/<id>/client.js`, never `main.js`.
 - Native FILES/FIND-REPLACE AND mcp-filesystem write_file/edit_file used for the same change
   (Phase 2.5 regression): FIXED by guidance, not by hiding tools: the OUTPUT section (item 5) and
   the REGISTERED TOOLS text in forge/js/context/sections.js say "CRITICAL: never use filesystem
@@ -464,6 +490,14 @@ RESOLVED (kept so nobody re-proposes the old theory):
   write_file/edit_file stay available for outside-root targets. Weak models may still slip; watch.
 - web_serve/web_open could not be batched (web_open needed the URL): FIXED. web_open accepts `dir`
   (a folder already served by web_serve), so both calls fit in one reply (§31.4).
+- Phase 4 patch+scenario auto-reload race: FIXED. A native patch and web_scenario batched in one
+  reply could reload the page mid-flow (400 ms debounce) and reset page state. auto-reload.js now
+  tracks in-flight reloads and exports settle(tabId, ms); web_scenario waits for pending reloads +
+  ready before starting, and reports waitedForAutoReload. Test-covered (§31.12).
+- Native FILES block AND FIND/REPLACE patch emitted for the SAME change (Phase 5 Qwen run: 6 fixes
+  became 12 writes): FIXED by guidance (rev 32). sections.js OUTPUT item 5 and the every-turn output
+  reminder now say "EITHER a FILES block OR a FIND/REPLACE patch, never both for the same file in one
+  reply". Verified via /preview. Weak models may still slip; watch (§24.6, §31.13).
 - Instant reload detection: IMPLEMENTED in extension/background.js (inflight/suspect maps,
   LOST_GRACE_MS 3000, synthesized failed RESPONSE_SCRAPED 'capture-lost'). End to end UNVERIFIED.
 
@@ -527,15 +561,47 @@ P3 DeepSeek class-hash fragility: bd74640a (send), _52c986b (stop), db183363 (ac
 P3 NEW-SESSION detection runs only after connect/dock. A manual "New chat" mid-session is not
    noticed (§20.5); use /fresh.
 P3 Memory checkpoints can replace a field with a worse one (the compact template has line limits;
-   the checkpoint rule does not).
+   the checkpoint rule does not). CONCRETE EVIDENCE (Phase 5 Qwen run, §31.13): the scratch project
+   memory learned "web_audit fails if there are console errors" (FALSE: console errors are MEDIUM;
+   only HIGH fails the gate) and "always hard reload after patching" (redundant: auto-reload already
+   does it). Scratch project only; no cleanup done. Watch for wrong gotchas in real projects.
 P3 Server command whitelist includes interpreters; still a guardrail only.
 P3 Extension click path is a direct press/release at the target centre (no curved path/jitter).
    Do not add stealth without evidence of an actual block (§2F).
 P3 background.js has a READ_CLIPBOARD handler (offscreen readClipboard) that content-chat does not
    use (its Phase B readClipboard reads in the page with an execCommand fallback). Remove or use.
 P3 Stale Electron wording in comments (dom-utils.js HAS_CDP block). Cosmetic.
+P3 web_scenario has no explicit step-count or total-runtime cap yet. Each step is bounded, but a
+   very large steps array can run long. Add a small cap/budget before heavy use; no failure observed.
+P3 web_audit / web_responsive do NOT call autoReload.settle (only web_scenario does). A patch batched
+   with an audit in one reply could race the 400 ms auto-reload, same class as the Phase 4 race.
+   NOT observed yet (the Phase 5 Qwen prompt forbade that batching); do not change without evidence
+   (§2F). If observed, add settle + waitedForAutoReload exactly like web_scenario (§31.12).
+P3 OBSERVED (Phase 4 Qwen run): when a reply contains both read_files and tool_calls, the loop
+   executed the file reads first and deferred the tool calls to the next report. The AI adapted.
+   Mechanism in loop.js UNVERIFIED (not read this session); do not "fix" without source evidence.
+P3 OBSERVED (Phase 6 Qwen gate, §31.14): a click was LOST when web_reload {hard:true} and
+web_scenario were batched in ONE reply (2 clicks -> count "1"); the same shape passed on the next
+attempt, so it is a RACE, not a deterministic bug. Hypothesis (UNVERIFIED): after Page.reload,
+waitReady can read document.readyState 'complete' from the OLD document, so web_reload reports
+ready before the new document exists and a click lands during the navigation. autoReload.settle
+only tracks WRITE-triggered reloads, so an explicit web_reload is not covered. The model's own
+theory ("clicks too fast, coalesced") is unlikely: each click step glides the cursor (~650 ms) and
+waits 450 ms, and the suite's back-to-back double-click test passes every run. Diagnostic before
+any fix (§2F): repeat reload+scenario N times against a counter page and record the count, then
+repeat without the reload.
+P3 A bare `wait` step in web_scenario is NOT a sleep (VERIFIED from tools.js): webWaitFor picks
+mode selector -> text -> otherwise 'ready', so {action:'wait', timeoutMs:500} only checks
+document.readyState and returns immediately. The Phase 6 model used it twice believing it added a
+delay. Decide: clarify the tool description, or make a selector-less/text-less wait actually sleep
+(bounded). Not changed yet.
+P3 APPROVAL GATE SHOWS ONLY TOOL NAMES, NOT ARGS (main.js, verified 2026-11-28):
+showApprovalGate builds its list with toolCalls.forEach(t => items.push(["tool", t.name])). For
+web_process (Phase 7) the user clicks Approve seeing only "tool web_process", not the folder or
+script. Fix in the same pass as Phase 7: generic, one line in loop.js, textContent-only truncated
+args — no plugin names.
 P3 plugins/web-dev/lib/tools.js: the web_open registration shares a line with the web_console
-   registration (formatting only). test/run.js has no test for web_open `dir`.
+registration (formatting only). test/run.js has no test for web_open `dir`.
 
 ===============================================================================
 11. COMPATIBILITY IDENTIFIERS — DO NOT MASS-RENAME
@@ -608,10 +674,10 @@ C. Tests (last results)
    - node tests/bridge.test.js          22 tests, needs the server running. 22/22.
    - forge/tests.html                   open http://127.0.0.1:4321/tests.html. Parser/state logic
                                         only. 26/26 (includes FILE-hint stripping).
-   - node plugins/web-dev/test/run.js   41 tests, needs the app + extension running (Node 18+). 41/41
-                                        (2026-11-24). Contents in §31.6.
+   - node plugins/web-dev/test/run.js   55 tests, needs the app + extension running (Node 18+). 55/55
+                                        (2026-11-28). Contents in §31.6.
    - node scripts/ws-probe.js           end-to-end over the WS hub; prints "CAPTURE complete N chars".
-   - There is NO chrome-driver test yet (§9 item 6).
+   - There is NO chrome-driver test yet (§9 NEXT).
 
 D. Greps: always exclude extension/ai-bundle.js (generated) and node_modules.
 
@@ -680,8 +746,12 @@ fragile automation surface. The central goal is a dependable, extensible local t
 chat interfaces for real development work without API credits.
 
 Current state: Chrome-only. The driver works end to end on Qwen. Throttling is solved. Electron is
-gone. DeepSeek is not yet verified on this driver. The AI can now build, serve, open, test, auto-reload and debug a web app on localhost with few turns
-(§31); crashes deliver automatic crime-scene reports (§31.11). What to do next: §9.
+gone. DeepSeek is not yet verified on this driver. The AI can now build, serve, open, test whole
+user flows, audit quality/responsiveness, auto-reload and debug a web app on localhost with few
+turns (§31); crashes deliver automatic crime-scene reports (§31.11); scenarios wait for pending
+auto-reloads (§31.12); one audit call gates overflow + accessibility (§31.13); one read-only call
+says what kind of project a folder is and whether it must be built before serving (§31.14).
+What to do next: §9.
 
 Do not go in circles. Gather evidence, reason carefully, change one mechanism, prove the result. Do
 not skip steps. Do not rewrite working parts. Do not resurrect Electron.
@@ -711,7 +781,7 @@ service qwen-bridge must stay disabled.
 Local server + Forge + /agent-ws hub; Chrome extension driver (tabs, trusted input, capture ticks,
 hardening, diagnostics); throttling solved and measured; auto-dock, command timeouts, session
 probe; one-command launcher; offline Forge start; bridge file writes; TUI handling; folder button;
-tall-block capture recovery; web-dev Phases 0-3. NOT DONE: 30-minute covered-window regression,
+tall-block capture recovery; web-dev Phases 0-6. NOT DONE: 30-minute covered-window regression,
 packaging.
 
 17.4 KNOWN ISSUES (carry forward)
@@ -719,7 +789,8 @@ K3  Hidden-tab capture VERIFIED for Qwen on KDE Wayland. DeepSeek hidden streami
     Other OSes untested.
 K10 UNVERIFIED: new-session detection end to end. Read the "[chrome-driver] session probe" line.
 K11 UNVERIFIED: length-limit recovery end to end (needs a real DeepSeek limit hit).
-K12 UNVERIFIED: memory checkpoint quality over a real multi-feature session.
+K12 UNVERIFIED: memory checkpoint quality over a real multi-feature session. First concrete evidence
+    of a WORSE checkpoint landed in the Phase 5 scratch run (§10 P3, §31.13): wrong audit gotchas.
 K14 The extension needs `debugger`; no infobar only because of --silent-debugger-extension-api.
     Launching Chrome by hand loses that.
 (Resolved, kept for context: port 4321 held by the old systemd service; first prompt after docking
@@ -989,7 +1060,7 @@ The first PING is retried at 0.3/1.2/3/6 s while no provider list is known. Conn
 always makes it the active agent.
 
 22.10 REGISTRIES (ui/registries/panels.js, tabs.js, components.js)
-NOT imported by anything. Decide when the first viewer (§31 Phase 4) is built.
+NOT imported by anything.
 
 22.11 OPEN UI WORK
 Clickable file tree (needs a JSON route); theme cleanup (hardcoded colors in style.css); per-agent
@@ -1116,12 +1187,17 @@ written are syntax-checked and the result goes into the report; tool args pass t
 prepareToolArgs. prometheus-md.js stripGenerated() removes the generated tree block from the
 manifest in prompts and PROMETHEUS.md. Reports are capped at 12000 chars (3000 head + 9000 tail).
 
-24.6 WRITE-PATH GUIDANCE (rev 29)
+24.6 WRITE-PATH GUIDANCE (rev 29, extended rev 32)
 Two ways exist to change a file: native FILES / FIND/REPLACE blocks (parsed by Forge, written
 through the bridge /write, syntax-checked, and the trigger for web-dev auto-reload) and registered
 filesystem tools (mcp-filesystem write_file/edit_file). Prompt text in sections.js tells the AI to
 use ONLY the native blocks for anything inside the project root and filesystem tools only outside
 it. Note: MCP writes do NOT pass through /write, so they would not trigger auto-reload (§31.10).
+Rev 32: OUTPUT item 5 AND the every-turn output reminder also say: for each change emit EITHER a
+complete FILES block OR a FIND/REPLACE patch, NEVER both for the same file in one reply (the Phase 5
+Qwen run emitted both for 6 fixes = 12 writes; a patch can fail when its FIND text was already
+replaced by the FILES write). The reminder matters because in delta mode the full OUTPUT section is
+not re-sent (§24.3). Verified via /preview; no test covers prompt wording.
 
 ===============================================================================
 25. BAN FINDINGS AND PASTE WORK
@@ -1394,15 +1470,15 @@ remove it at the next memory update.
 has been stable 2x SETTLE_MS with nothing generating, and in finish()). The stall watchdog's paste
 card is pre-filled with the last streamed text.
 
-30.6 STILL TO VERIFY: PROMETHEUS.md save after a Chrome restart; a patch applied; a reply ending
-without a closing fence; project rename keeps its folder. (AI file writes after a restart and
-cmatrix through the loop are verified.)
+30.6 STILL TO VERIFY: PROMETHEUS.md save after a Chrome restart; a reply ending without a closing
+fence; project rename keeps its folder. (AI file writes after a restart, cmatrix through the loop,
+and a native patch applied [Phase 4 Qwen regression, §31.12] are verified.)
 
 ===============================================================================
 31. BROWSER CONTROL PLANE AND THE WEB-DEV PLUGIN
 ===============================================================================
-Goal: let the AI open, inspect, test and (later) debug web apps on localhost, and show them live.
-Phases 0, 1, 1.5, 2 and 2.5 are built and verified.
+Goal: let the AI open, inspect, test and debug web apps on localhost, and show them live.
+Phases 0, 1, 1.5, 2, 2.5, 3, 4, 5 and 6 are built and verified.
 
 31.1 OWNERSHIP RULE (permanent)
 Anything outside plugins/web-dev/ must be generic and useful to ANY plugin; core knows no plugin
@@ -1435,19 +1511,22 @@ Deleting plugins/web-dev/ and restarting leaves the app unchanged (passed in pha
   are never served over GET (any GET with a file extension is public).
 - Only tabs opened by Prometheus can be closed (others are only detached).
 - Event flooding: extension batching, bounded plugin buffers (console 500, network 300).
-- DEV_BRIDGE_PORT is hardcoded to 4321 in the extension (shared allowlist copy deferred to Phase 4);
-  the server gate uses the real PORT.
+- DEV_BRIDGE_PORT is hardcoded to 4321 in the extension; the server gate uses the real PORT.
 
 31.4 WEB-DEV PLUGIN (plugins/web-dev, id web-dev)
 Files: server.js (fixture on 4322, env WEBDEV_FIXTURE_PORT; tool web_cdp_probe, a permanent
 self-test you can hide via Settings -> AI context -> hiddenTools; init also registers tools, serve and
 auto-reload), lib/state.js (buffers, cursors, event decoding, note()), lib/layout.js (in-page outline
 and snapshot functions sent as text; buildExpression, buildSnapshotExpression), lib/shots.js,
-lib/overlay.js, lib/tools.js, lib/serve.js, lib/auto-reload.js, lib/debug.js (phase 3), fixture.html,
+lib/overlay.js, lib/tools.js, lib/serve.js, lib/auto-reload.js, lib/debug.js (phase 3),
+lib/audit.js (phase 5: in-page offender + a11y/performance scanners, sent as text),
+lib/project-info.js (phase 6: framework/build detection, registers its own tool), fixture.html,
 fixture.js, test/run.js.
-Tools (18): web_cdp_probe, web_tabs, web_open, web_console, web_network, web_layout, web_eval,
+Tools (22): web_cdp_probe, web_tabs, web_open, web_console, web_network, web_layout, web_eval,
 web_screenshot, web_present, web_close, web_reload, web_overlay, web_act, web_wait_for,
-web_viewport, web_serve (in serve.js), web_debug, web_debug_wait (phase 3, tools.js + debug.js).
+web_viewport, web_serve (in serve.js), web_debug, web_debug_wait (phase 3, tools.js + debug.js),
+web_scenario (phase 4, tools.js), web_responsive + web_audit (phase 5, tools.js + audit.js),
+web_project_info (phase 6, project-info.js).
 - web_open: pass url, OR dir (an absolute folder already served by web_serve), OR tabId. A NEWLY
   opened tab is reloaded once so the network log is complete (tabs attached by tabId are not
   reloaded). Pages opened by url/dir are auto-presented (§31.10). Returns tabId, title, ready,
@@ -1465,6 +1544,27 @@ web_viewport, web_serve (in serve.js), web_debug, web_debug_wait (phase 3, tools
   (WEBDEV_SERVE_PORT), never the bridge or fixture port; refuses dotfiles, '..', symlink escapes,
   listings, a filesystem root, the home folder and the Prometheus config folder; no-store; idempotent
   reuse; stop:true shuts it down. Argument is `dir`.
+- web_scenario (phase 4): runs an array of steps (click/type/press/scroll/hover/wait/expect) in ONE
+  call. Reuses web_act / web_wait_for / evalExpect. Returns per-step ok/error/duration, passed,
+  failedAt, final snapshot, console/network digest, collected debugReports, and a screenshot on
+  failure or screenshot:true. Uncaught exceptions fail the scenario. stopOnFailure defaults true.
+  Waits for pending auto-reloads via autoReload.settle and reports waitedForAutoReload (§31.12).
+- web_responsive (phase 5): sweeps mobile 390x844 / tablet 768x1024 / desktop 1280x800 (or a custom
+  viewports list, max 6). Per viewport: layoutWidth, applied, horizontalOverflow, offenders (top 5
+  elements past the right edge, widest first), snapshot; optional screenshots. ALWAYS restores the
+  real viewport in finally (restored flag). Does NOT settle auto-reloads (§10 P3).
+- web_audit (phase 5): one quality gate = responsive sweep + in-page a11y scan + console/network +
+  Performance API timings. Severities: HIGH = overflow at any width, control with no accessible name,
+  uncaught exception, viewport that could not be tested; MEDIUM = no label, heading skip, target
+  <24px, console error, failed request; LOW = img missing alt. passed = zero HIGH. Findings capped
+  at 40 (+more), scans bounded (visits + time budget); a failed scan throws, never silently passes.
+  Does NOT settle auto-reloads (§10 P3). Details §31.13.
+- web_project_info (phase 6, lib/project-info.js): read-only folder awareness. Argument `dir`.
+Returns kind (static/node/unknown), framework + frameworkEvidence, packageManager, nodeModules,
+typescript, rootIndexHtml, scripts (max 12), buildCommand, build {expected, dir, exists, indexHtml},
+serveDir and up to 4 notes. serveDir is the folder web_serve should serve, or null when the source
+must be built first. Reuses serve.validateDir (now exported from serve.js). Needs no browser, no
+open page and no extension. Details §31.14.
 - Tool arguments never use the names path, source or destination (prepareToolArgs rewrites them, and
   its absolute-path check is wrong for Windows drive paths).
 - Screenshots are for the user; the AI chat cannot view images.
@@ -1474,21 +1574,33 @@ Pure JS + CDP + WebSocket. No shell, spawn, signals or POSIX paths in new code; 
 data dir APPDATA on win32 else ~/.config. Existing Windows blockers (launcher, /run process groups,
 bare npx, retrieval.js absolute-path check) are separate work.
 
-31.6 TEST SUITE (plugins/web-dev/test/run.js, 41 tests, last result 41/41 on 2026-11-24)
+31.6 TEST SUITE (plugins/web-dev/test/run.js, 55 tests, last result 55/55 on 2026-11-28)
 probe; open; open snapshot; console; network (404); layout rect; layout overflow; eval click-error;
 eval runaway-terminate + survive; present + screenshot; overlay test; act click; act type; act expect
 + digest; press Tab; scroll; wait_for found; wait_for timeout; viewport mobile; viewport snapshot;
 overlay off (no residue); close; serve (index, dotfile 403, traversal 403); serve reuse + bridge-port
 refusal; serve + open; serve stop; auto-reload (write reloads, batched writes debounce to one reload,
-write outside the folder does nothing); auto-present (presented once, no window churn); allowlist
-bridge port; allowlist https; pause watchdog (probe pauses its own tab, asserts the 5 s backstop);
-auto-trap armed on open; click-error report rides along in web_act (zero debug calls); crime-scene
-locals + source; breakpoint arm+hit+clear; web_debug_wait quiet-timeout + delayed throw; trap
-survives reload; flood guard trips + re-arm; crime-scene block-scoped loop variable (const in for-of).
-Not covered: web_open `dir`, WEBDEV_AUTORELOAD=0 / AUTOPRESENT=0 / AUTOTRAP=0.
+write outside the folder does nothing); auto-present (presented once, no window churn); pause
+watchdog (probe pauses its own tab, asserts the 5 s backstop); auto-trap armed on open; click-error
+report rides along in web_act (zero debug calls); crime-scene locals + source; crime-scene
+block-scoped loop variable (const in for-of); breakpoint arm+hit+clear; web_debug_wait quiet-timeout
++ delayed throw; trap survives reload; flood guard trips + re-arm; scenario passing flow; scenario
+stops on first failure; scenario stopOnFailure=false collects failures; scenario crash fails and
+rides along; scenario waits for pending auto-reload (patch+scenario batched); responsive sweep
+(overflow + offenders at all widths, viewport restored, before/after clientWidth equal); responsive
+custom viewports; audit finds planted problems with the right priorities (fixture #audit-zone:
+#icon-btn no-name+tiny, #skip-heading h1->h3, #no-alt, #unlabeled); audit clean page passes (no
+HIGH, no false positives); project_info static folder; project_info vite detected + unbuilt source
+not serveable (serveDir null); project_info build output is the serve folder (+ staleness note);
+project_info unsafe/missing folders refused (the REASON text is asserted, see §31.14);
+project_info broken package.json fails explicitly; allowlist bridge port; allowlist https.
+Not covered: web_open `dir`, WEBDEV_AUTORELOAD=0 / AUTOPRESENT=0 / AUTOTRAP=0, audit/responsive
+screenshots:true path, patch+audit batching race (§10 P3).
 Phase history (all VERIFIED): Phase 0 probe chain + patch regression; Phase 1 observe tools;
 Phase 1.5 overlay (cursor glide + ripple, green flash on inserted nodes, no layout shift, survives
-reload, off leaves no residue); Phase 2 act tools; Phase 2.5 below; Phase 3 debugger (§31.11).
+reload, off leaves no residue); Phase 2 act tools; Phase 2.5 live loop (§31.10); Phase 3 debugger
+ (§31.11); Phase 4 scenario runner (§31.12); Phase 5 quality gate (§31.13); Phase 6 framework
+awareness (§31.14).
 UNVERIFIED: background-tab screenshots without web_present; Wayland window position.
 
 31.7 PHASE 2 LESSONS
@@ -1515,24 +1627,28 @@ bold/italic/code markers; inside-fence FILE hints are honored and stripped.
 
 31.9 MASTER PLAN
 Principles: (1) mechanism in core, policy in plugin; (2) the AI driver is untouched (chrome-driver.js,
-plugin-loader.js, manifest.json, agent-page/*, providers/* get zero edits in phases 0-3); (3) every
+plugin-loader.js, manifest.json, agent-page/*, providers/* get zero edits in phases 0-6); (3) every
 visual marks a real action; (4) evidence gates: each phase ends with a deterministic test + a Qwen
 loop regression; (5) portable by construction.
 Core safety rails (not removable): AI-tab firewall, origin allowlist, timeout on every CDP call,
 never leave a tab paused (watchdog), runaway eval recovery, event flooding protection, screenshots
 outside the repo and POST-only, DevTools collision handling, overlay pointer-events:none.
 Phases: 0 prove the chain DONE; 1 observe + watch live DONE; 1.5 overlay DONE; 2 act DONE; 2.5 live
-loop DONE (§31.10); 3 debugger DONE (§31.11) (web_debug: breakpoint / exception_trap / status / clear /
-resume; web_debug_wait; core pause watchdog backstop); 4 in-Forge viewer NOT STARTED
-(CockpitAPI.onServerEvent, surface row, live screencast panel, console feed, layout view, screenshot
-strip, allowlist grant UI, single shared allowlist copy).
+loop DONE (§31.10); 3 debugger DONE (§31.11); 4 scenario runner DONE (§31.12) (`web_scenario`:
+declarative test-runner batching act/wait/expect into one call; per-step pass/fail, crash=fail,
+auto-reload settle gate); 5 quality gate DONE (§31.13) (`web_audit` + `web_responsive`: overflow,
+accessibility, multi-viewport sweep; passed = zero HIGH findings); 6 framework awareness DONE
+(§31.14) (`web_project_info`: read-only detection of framework, scripts, build output, serveDir).
+Future phases (deferred, need explicit decision to re-open): 7 dev-server / backend process management
+(spawn, health-check, kill-tree; re-opens the "dev-server process management" deferral); 8 network
+mocking (CDP Fetch domain interception; re-opens the Fetch domain safety deferral).
 End-state workflow: the agent opens the app and presents it beside Forge; writes files, the page
-reloads, new sections glow; it reads the console, fixes a CSP error, clicks a flow, arms an exception
-trap, gets a crime-scene report, patches the root cause, re-tests.
+reloads, new sections glow; it reads the console, fixes a CSP error, runs a whole user flow in one
+call, arms an exception trap, gets a crime-scene report, patches the root cause, re-tests.
 Deliberately NOT doing: Puppeteer, a second browser, content scripts on dev tabs, companion
-extensions, human-like mouse paths, driving an iframe, 30 fps streaming, dev-server process
-management, per-tool risk-gating redesign, fixing retrieval.js's Windows bug now, swarm multi-agent
-surfaces.
+extensions, human-like mouse paths, driving an iframe, 30 fps streaming, in-Forge viewers (the
+`web_present` window is the watch surface), per-tool risk-gating redesign, fixing retrieval.js's
+Windows bug now, swarm multi-agent surfaces.
 
 31.10 PHASE 2.5 LIVE LOOP — COMPLETE (2026-11-24)
 Why: about half the AI turns in a real run were chores (fetching observations, reloading), not
@@ -1545,7 +1661,8 @@ thinking. Three rules and what was built:
      port is reloaded (ignoreCache), debounced 400 ms per tab; logs are cleared and an
      "auto-reloaded after file write: <path>" console marker is added. Never touches AI tabs or pages
      on other ports. Patches trigger it too (they go through /write). MCP writes do not (§24.6).
-     WEBDEV_AUTORELOAD=0 disables.
+     WEBDEV_AUTORELOAD=0 disables. settle(tabId, ms) waits for pending/in-flight reloads so
+     web_scenario cannot be interrupted mid-flow (§31.12).
    - Auto-present (tools.js): web_open presents pages opened by url/dir in their own window, once per
      tab (cleared on surface close), BEFORE the snapshot; attach-by-tabId is never presented. Result
      carries presented/windowId (or presentError). WEBDEV_AUTOPRESENT=0 disables. PLATFORM FINDING
@@ -1563,7 +1680,8 @@ showed no horizontal overflow; STATUS DONE then the terminal memory compact. Abo
 (target ~6; the serve->open split has since been removed by web_open `dir`).
 Follow-ups found in that run and their status: git-commit rows "exit undefined" and commit-per-write
 (§10 P2, user reports fixed; mechanism UNVERIFIED); native-vs-MCP double writes (fixed by guidance,
-§24.6); serve/open batching (fixed). Next: Phase 4 in-Forge viewer.
+§24.6); serve/open batching (fixed). Phases 4-6 are complete (§31.12, §31.13, §31.14); next: the reload/scenario race diagnostic
+(§10 P3), then Phase 7.
 
 31.11 PHASE 3 DEBUGGER — COMPLETE (2026-11-24)
 Goal: debug a localhost page without spending turns on debugger chores. Phase 2.5's three rules
@@ -1617,9 +1735,9 @@ Fixed to Runtime.getProperties {objectId, ownProperties:true}. Verified: a named
 its vars; an anonymous handler with no locals correctly returns []. Do not re-propose Debugger.getProperties.
 
 TESTS
-node plugins/web-dev/test/run.js — 41/41 (2026-11-24). Fixture gained fixture.js (external script:
-exact line numbers) with #calc (computeTotal locals), #loop (30 setTimeout throws) and a
-BREAKPOINT-TARGET marker. New tests listed in §31.6.
+At phase end: node plugins/web-dev/test/run.js — 41/41 (2026-11-24); current suite 50/50 (§31.6).
+Fixture gained fixture.js (external script: exact line numbers) with #calc (computeTotal locals),
+#loop (30 setTimeout throws) and a BREAKPOINT-TARGET marker. New tests listed in §31.6.
 
 QWEN LOOP REGRESSION (phase-end gate, VERIFIED 2026-11-24)
 Scratch cart app (index.html + app.js) with a deliberate item.price-vs-.cost bug. The AI served +
@@ -1632,10 +1750,219 @@ undefined (reading 'toFixed')"; locals cart="Array(2)", total="0"; web_act expec
 UNVERIFIED / FOLLOW-UPS
 - WEBDEV_AUTOTRAP=0 path not covered by a test.
 - Locals read local/block/closure/catch scopes (the WANT map); global/script/module skipped (by
-  design, bounded). Block-scope capture (const in for-of) is proven by the 41st test.
+  design, bounded). Block-scope capture (const in for-of) is proven by a dedicated test.
 - Inline-script source offsets are document-relative; getScriptSource context is exact for external
   scripts (fixture.js) but may be off for inline <script> (not relied on by tests).
 
+===============================================================================
+31.12 PHASE 4 SCENARIO RUNNER — COMPLETE (2026-11-27)
+===============================================================================
+Goal: let the AI test a whole user flow in ONE tool call instead of stitching many web_act calls.
+Phase 2.5/3 rules applied to flows: push evidence, batch deterministic sequences, stop only on
+surprises. Plugin-only: no core, AI-driver, manifest, agent-page or provider edits.
+
+TOOL: web_scenario (plugins/web-dev/lib/tools.js)
+- Args: tabId optional, name optional, stopOnFailure default true, screenshot optional, steps[].
+- Step actions: click / type / press / scroll / hover / wait / expect.
+- Reuses the proven web_act, web_wait_for and evalExpect paths.
+- Returns: passed, failedAt, durationMs, steps[{index, action, ok, durationMs, error, detail}],
+  final snapshot, console/network digest, collected debugReports, screenshot on failure or when
+  screenshot:true, and waitedForAutoReload when it waited for a pending reload.
+- Failure behavior: a failed action or failed expect fails the step. An uncaught exception report
+  during a step fails the step. A late exception report fails the scenario. stopOnFailure:false
+  continues and collects all failures. Crash reports are collected from each web_act.after and from
+  the final debug.digest.
+
+AUTO-RELOAD RACE FOUND BY THE QWEN GATE
+A native patch and web_scenario batched in ONE reply is the desired workflow, but /write schedules
+auto-reload 400 ms later. In the first Qwen run that reload landed mid-scenario and reset the cart
+between clicks, causing false cart-count failures. Fix: lib/auto-reload.js tracks in-flight reloads
+and exports settle(tabId, ms), a bounded wait for debounce timers + in-flight reloads. web_scenario
+calls settle(8000), then waitReady, before starting the flow. The result carries waitedForAutoReload.
+Deterministic test: write a served file, immediately run a click/click/expect scenario; it waits and
+passes. Suite: 46/46 (2026-11-27).
+
+QWEN LOOP REGRESSION (VERIFIED; pre-settle-fix run)
+The loaded Forge project was prometheus-r4-test. The prompt named a scratch dir that did not exist;
+bridge writes went to the loaded project root, web_serve refused the nonexistent dir clearly, and the
+AI recovered by using the loaded root. This was explicit-failure behavior working, not a driver bug.
+The AI wrote index.html + app.js with a deliberate it.price-vs-it.cost bug, served/opened the folder,
+ran web_scenario, and got the expected failure at step index 4. It patched price -> cost with native
+FIND/REPLACE. The mid-flow auto-reload race then caused transient failures; the AI diagnosed with
+web_eval/web_console, hard-reloaded, and the final web_scenario returned passed:true.
+Final counts: 4 web_scenario calls, 0 web_act calls, 0 web_debug/web_debug_wait calls. Terminal memory
+compact completed. The race fix is test-covered; a post-fix Qwen re-run was not performed (optional,
+UNVERIFIED).
+
+OBSERVED LOOP BEHAVIOR
+In one reply containing both read_files and tool_calls, the file reads executed first and the tool
+calls waited for the next report. The AI adapted. Mechanism in loop.js UNVERIFIED (not read this
+session); recorded in §10 P3. Do not change loop behavior without source evidence.
+
+FOLLOW-UPS
+- web_scenario has no explicit step-count/total-runtime cap yet (§10 P3). Add a small bounded cap
+  before heavy use.
+- web_act may have the same theoretical patch+act race, but it was not observed. Do not change it
+  without evidence (§2F).
+- Post-fix Qwen scenario re-run is optional; deterministic race test already covers the mechanism.
+
+===============================================================================
+31.13 PHASE 5 QUALITY GATE — COMPLETE (2026-11-27)
+===============================================================================
+Goal: one call answers "is this page actually usable?" — overflow at every width, accessibility,
+console/network health, load timings — instead of many small observation calls. Plugin-only:
+new lib/audit.js + tools.js; fixture gained #audit-zone targets. The only core edit was the generic
+write-path guidance in sections.js (§24.6 rev 32) — it names no plugin, so §31.1 still holds.
+
+TOOLS
+- web_responsive: viewport sweep (default mobile 390x844 / tablet 768x1024 / desktop 1280x800,
+  custom list max 6). Per viewport: setDeviceMetricsOverride, poll <=1.2 s until layout width
+  matches (applied flag + note when it does not — the §31.7 viewport-meta lesson), snapshot,
+  offenders from audit.pageOffenders (elements past the right edge, widest first, top 5, bounded
+  4000 visits / 250 ms). ALWAYS clears the override in finally; restored flag; optional screenshots
+  per viewport (failures recorded, never fatal).
+- web_audit: sweep + audit.pageAudit at the restored viewport (bounded 5000 visits / 300 ms):
+  no-name controls (HIGH), unlabeled fields (MEDIUM, placeholder does NOT count), heading skips
+  (MEDIUM), targets <24px (MEDIUM), img missing alt (LOW); Performance API navigation timings.
+  Plus console/network from the state buffers: uncaught exceptions HIGH, console errors MEDIUM,
+  failed requests MEDIUM (a favicon 404 must not fail a clean page). passed = zero HIGH findings.
+  Findings sorted HIGH->MEDIUM->LOW, capped 40 + more. A failed scan throws (explicit failure, §2D).
+
+TESTS: 50/50 (2026-11-27). Test-first: the 4 new tests were added before the tools and failed with
+"Tool not found" (46 passed, 4 failed), then the implementation turned them green. Fixture targets:
+#icon-btn (empty 14px button: no-name HIGH + tiny MEDIUM), #skip-heading (h1->h3), #no-alt (data-URI
+img, no network noise), #unlabeled input. Clean-page test serves a labeled, fluid page and asserts
+passed:true with no false positives.
+
+QWEN LOOP REGRESSION (VERIFIED 2026-11-27, scratch project prometheus-audit-test)
+Prompt kept patches and verification in SEPARATE replies (audit/responsive have no settle gate yet,
+§10 P3). The AI wrote a page with 5 planted problems, served+opened (batched), ran web_responsive +
+web_audit (batched), fixed everything with native blocks, then re-ran both. Final: web_audit
+passed:true counts {high:0, medium:0, low:0}, web_responsive overflowAt:[] all applied:true
+restored:true. Counts: 2 audit, 2 responsive, 0 web_act, 0 web_debug. The model also fixed the
+MEDIUM favicon 404 on its own (<link rel="icon" href="data:,">) — severity design works: noise does
+not fail the gate but stays actionable. Terminal memory compact completed.
+
+OBSERVATIONS RECORDED
+1. FILES+patch double-write: the 6 fixes were emitted as 6 FILES blocks AND 6 patches (12 writes).
+   Root cause: RULES says "prefer complete files under ~200 lines" while the task said FIND/REPLACE;
+   the model did both. Fixed by guidance in sections.js OUTPUT item 5 + the every-turn reminder
+   (§24.6 rev 32); verified via /preview. The auto-reload debounce coalesced the writes, so no race
+   occurred — but a patch can fail when its FIND text was already replaced by the FILES write.
+2. Redundant hard reload: the AI ran web_reload hard:true after patching although auto-reload had
+   already reloaded. One wasted call; the model then encoded "always hard reload after patching"
+   into project memory (wrong gotcha, see 3).
+3. Memory quality evidence (K12, §10 P3): the scratch PROMETHEUS.md learned "web_audit fails if
+   there are console errors" (FALSE — console errors are MEDIUM; only HIGH fails) and the redundant
+   hard-reload rule. Scratch project only; left as-is. First concrete proof that checkpoints can
+   make memory WORSE; watch real projects.
+
+FOLLOW-UPS
+- audit/responsive lack the settle gate (§10 P3); add it only if the race is observed (§2F).
+- screenshots:true path of web_responsive not test-covered.
+- Tiny-target threshold is 24px (WCAG 2.2 minimum); default-sized controls can sit near it. If real
+  pages produce noisy MEDIUM tiny-target findings, revisit the threshold with evidence.
+
+===============================================================================
+31.14 PHASE 6 FRAMEWORK AWARENESS — COMPLETE (2026-11-28)
+===============================================================================
+Goal: before serving or testing an unfamiliar folder, the AI should KNOW what kind of project it
+is instead of guessing. Plugin-only: new lib/project-info.js, one wiring line in server.js, one
+export added to lib/serve.js, five new tests. No core, AI-driver, manifest, agent-page or provider
+edits (§31.1 grep still clean).
+
+WHY IT IS NOT REDUNDANT (design question the user raised before any code was written)
+- PROMETHEUS.md memory can already say "this is a Vite app, run npm run dev" (templates.js compact
+field rule 2: "Include exact run/build/test commands if known"), but that is AI-WRITTEN PROSE:
+nothing validates it, it is empty on a fresh project, and it can be WRONG (proven in §31.13
+observation 3). web_project_info is a MEASUREMENT of the disk, fresh on every call. Same distinction
+as "the AI says the button works" versus web_audit clicking it.
+- Verified against source: plugins/code-intel/lib/project.js only walks code files and extracts
+symbols/imports; it never reads package.json and has no framework detection. No duplication (§2C).
+- The unique value is the link between source, build output and what web_serve can actually serve.
+Memory cannot know that; it is runtime state.
+
+TOOL: web_project_info (plugins/web-dev/lib/project-info.js)
+- Argument: dir (absolute folder). Never `path` (§31.4).
+- Returns: dir, kind (static | node | unknown), framework, frameworkEvidence[], packageManager,
+nodeModules, typescript, rootIndexHtml, scripts (max 12, values cut to 120 chars), buildCommand,
+build {expected, dir, exists, indexHtml}, serveDir, notes (max 4). Nulls are EXPLICIT: JSON drops
+undefined, and the tests assert === null.
+- Detection is a DATA TABLE (FRAMEWORKS, the only place to add one). First match wins, so
+meta-frameworks precede the bundlers/libraries they use: next, nuxt, astro, sveltekit, gatsby,
+angular, create-react-app, vite, svelte, vue, react, parcel, webpack, express, fastify. A match is
+a dependency OR a config filename, and the evidence string says which ("dependency: vite",
+"config: vite.config.js"). sveltekit matches on @sveltejs/kit only, because a plain Svelte+Vite
+project also has svelte.config.js.
+- serveDir policy: the build folder when it exists AND contains index.html; else the project root
+only when there is NO framework; else null. .next/.output exist after a build but are not static
+sites, so they are never offered. For unbuilt Vite/React source the note says web_serve serves raw
+files and does not compile TS/JSX or resolve bare npm imports, and names the build command.
+- packageManager: the package.json packageManager field, else pnpm-lock.yaml / yarn.lock /
+bun.lockb / package-lock.json, else npm.
+
+SAFETY AND FAILURE BEHAVIOR
+- Folder rails are REUSED, not copied: serve.js now exports validateDir (absolute, realpath, must
+be a directory, refuses a filesystem root, the home folder and the Prometheus config folder). That
+export is the only change to serve.js; web_serve behavior is unchanged.
+- Reads ONE file (package.json, refused over 512 KB) and stats a fixed list of names. No tree walk,
+no dotfiles, no secrets, no node_modules contents.
+- Pure fs + path: no shell, no spawn, no npm, no build, nothing executed (§31.5).
+- Missing package.json is a normal answer (static folder). Unreadable, oversized, non-object or
+invalid-JSON package.json THROWS with a message naming package.json (§2D).
+
+TESTS: 55/55 (2026-11-28). Test-first again, with a LESSON:
+The five tests were added before the tool existed. Four failed with "Tool not found", but the
+refusal test PASSED VACUOUSLY: it only asserted success === false, and a missing tool also returns
+success:false (51 passed / 4 failed instead of the expected 50/5). Fixed by asserting the REASON
+text (/home folder/, /config folder/, /absolute/, /does not exist/, /pass dir/). RULE: a negative
+test must assert WHY it failed, or it can go green against a tool that does not exist (§2D).
+
+QWEN LOOP REGRESSION (VERIFIED 2026-11-28, scratch project prometheus-info-test)
+Part 1: index.html + app.js counter at the root -> web_project_info (kind static, framework null,
+serveDir = root) -> web_serve + web_open batched -> web_scenario.
+Part 2: a needs-build/ folder with package.json (vite + react), vite.config.js, index.html loading
+/src/main.jsx and src/main.jsx, no node_modules and no dist -> web_project_info returned framework
+vite, build {expected:dist, dir:null, exists:false, indexHtml:false}, buildCommand "npm run build",
+serveDir null. The model did NOT serve that folder and told the user to run npm install, then
+npm run build, then serve dist/ — exactly the behavior this phase was built to produce.
+Counts: 2 web_project_info, 2 web_serve (the loop was stopped and restarted mid-run), 4
+web_scenario, 0 shell commands. Tools & plugins shows 22 tools (user-verified). Terminal memory
+compact completed.
+
+OBSERVATIONS RECORDED
+1. LOST CLICK / EXPLICIT-RELOAD RACE — OBSERVED ONCE, NOT REPRODUCED, NO CODE CHANGED (§10 P3):
+web_reload {hard:true} + web_scenario batched in ONE reply registered only 1 of 2 clicks (count
+"1"); the same shape passed on the next attempt. A dedicated probe (test/reload-race-probe.js) ran
+the exact failing shape 20 times against the real scratch app (external app.js + DOMContentLoaded):
+20/20 passed, 0 lost clicks, document swapped every run (flat ~2.56 s age; a surviving old document
+would make that number climb). NOT REPRODUCED.
+Hypotheses closed:
+  (b) Concurrent dispatch of the two tool calls — RULED OUT by source (main.js verified 2026-11-28):
+      loop.js loopExecuteTools runs tool calls in a strict for-of with await executeTool +
+      sleep(200). Tool calls cannot overlap.
+  (c) The probe measured AFTER the scenario, not at the instant web_reload returned, so it does not
+      directly test hypothesis (a) ("old document still loaded when web_reload says ready"). But 0/20
+      failures on the real app is strong negative evidence either way.
+Hypothesis (a) remains UNVERIFIED. Per §2F: no fix applied; re-open only with new evidence.
+2. A BARE wait STEP IS NOT A SLEEP (§10 P3, VERIFIED from tools.js): webWaitFor picks mode
+selector -> text -> otherwise 'ready', so {action:'wait', timeoutMs:500} only checks readyState and
+returns immediately. The model used it twice believing it added a delay, which also made its
+"fix" look effective when the race is simply flaky.
+3. Model slips, not tool bugs: one scenario used {action:'expect', selector, text} (expect needs
+expression), and one asserted an absolute count while the page already carried state from the
+previous scenario. Candidate guidance (NOT applied): state in the description that expect requires
+expression and that scenarios continue from the CURRENT page state.
+4. Stop + "continue" mid-run repeated web_project_info -> web_serve -> web_open. Harmless by design:
+web_serve reuses the server (reused:true) and web_open reuses the tab/window for the same URL.
+5. A duplicated first reply in the transcript was a PROVIDER hiccup (user confirmed); no Forge
+duplicate-row bug. Not pursued.
+
+FOLLOW-UPS
+- Diagnose observation 1 before Phase 7: process management must not sit on an unexplained race.
+- Decide observation 2: clarify the description, or make a selector-less/text-less wait sleep.
+- web_scenario still has no step-count/total-runtime cap (§10 P3).
+- The framework table is deliberately small; extend it with evidence from real projects, not guesses.
 ===============================================================================
 END OF HANDOFF
 ===============================================================================

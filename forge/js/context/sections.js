@@ -52,7 +52,7 @@ const OUTPUT = [
   '2. SUMMARY: one short paragraph.',
   '3. ASSUMPTIONS / UNVERIFIED: list uncertain APIs, paths, versions, or facts.',
   '4. PLAN STEP: the single smallest step you want executed now.',
-   '5. FILES: if code changes are needed, output code blocks. Put the file path in the first comment line. Example: // FILE: scripts/player.gd. For formats without comments (JSON), put a line `FILE: path/to/file.json` directly before the code block. Paths are relative to the PROJECT ROOT. A code block with no file path will NOT be written. CRITICAL: Use these native blocks for ALL files inside the project root. Do NOT use registered filesystem tools (like write_file or edit_file) for project files; they are only for files outside the project root.',
+   '5. FILES: if code changes are needed, output code blocks. Put the file path in the first comment line. Example: // FILE: scripts/player.gd. For formats without comments (JSON), put a line `FILE: path/to/file.json` directly before the code block. Paths are relative to the PROJECT ROOT. A code block with no file path will NOT be written. CRITICAL: Use these native blocks for ALL files inside the project root. Do NOT use registered filesystem tools (like write_file or edit_file) for project files; they are only for files outside the project root. For each change output EITHER a complete FILES block OR a FIND/REPLACE patch (item 6) — NEVER both for the same file in one reply: doubled writes waste turns, and a patch can fail because its FIND text was already replaced by the FILES write.',
   '6. FIND/REPLACE: if modifying an existing file, output a fenced code block labeled patch. Inside it use exactly:',
   '   FILE: path/to/file',
   '   FIND:',
@@ -76,7 +76,7 @@ registerSection({ id: 'role', text: ROLE, priority: 1 });
 registerSection({ id: 'rules', text: RULES, priority: 1, reminder: 'Same OPERATING RULES as before: smallest verifiable step, no invented APIs, mark UNVERIFIED, FIND text must be unique. Commands run unattended: no isatty() error-exits, no keypress-to-quit, bounded demo mode for animations.' });
 registerSection({
   id: 'output', text: OUTPUT, priority: 1,
-  reminder: 'FORMAT REMINDER: answer in the same AGENT OUTPUT FORMAT as before (STATUS, SUMMARY, ASSUMPTIONS / UNVERIFIED, PLAN STEP, FILES, FIND/REPLACE, COMMANDS, MANUAL ACTIONS, VERIFICATION, MACHINE BLOCK with status, next_action, files, commands, questions, expected_verification, read_files, tool_calls). One executable step only.'
+  reminder: 'FORMAT REMINDER: answer in the same AGENT OUTPUT FORMAT as before (STATUS, SUMMARY, ASSUMPTIONS / UNVERIFIED, PLAN STEP, FILES, FIND/REPLACE, COMMANDS, MANUAL ACTIONS, VERIFICATION, MACHINE BLOCK with status, next_action, files, commands, questions, expected_verification, read_files, tool_calls). One executable step only. For each file change use EITHER a FILES block OR a FIND/REPLACE patch, never both for the same file in one reply.'
 });
 
 // ---------- project memory (same titles as before) ----------

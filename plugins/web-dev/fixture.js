@@ -1,3 +1,4 @@
+// plugins/web-dev/fixture.js
 // Fixture logic for phase 3 debugger tests. An EXTERNAL script so line numbers and
 // source context are exact (inline scripts have document-relative offsets).
 function computeTotal(items) {
@@ -22,3 +23,7 @@ function blockScopeCase() {
   }
 }
 document.getElementById('block').addEventListener('click', function () { blockScopeCase(); });
+document.getElementById('add-item').addEventListener('click', function () {
+  var el = document.getElementById('cart-count');
+  el.textContent = String(Number(el.textContent) + 1);
+});

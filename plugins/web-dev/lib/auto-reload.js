@@ -12,6 +12,7 @@ const serve = require('./serve');
 const ENABLED = process.env.WEBDEV_AUTORELOAD !== '0';
 const DEBOUNCE_MS = 400;
 const timers = new Map();   // tabId -> timeout
+const reloading = new Set();   // tabs with a reload in flight
 let hooked = false;
 
 function inside(parent, child) {
@@ -20,6 +21,7 @@ function inside(parent, child) {
 }
 
 async function reload(svc, tabId, why) {
+  reloading.add(tabId);
   try {
     const st = state.get(tabId);
     if (st) state.clear(st);
@@ -29,6 +31,8 @@ async function reload(svc, tabId, why) {
     console.log('[web-dev] auto-reloaded tab ' + tabId + ' after write: ' + why);
   } catch (e) {
     console.warn('[web-dev] auto-reload failed on tab ' + tabId + ':', e.message);
+  } finally {
+    reloading.delete(tabId);
   }
 }
 
@@ -63,4 +67,17 @@ function install(app, registry) {
   });
 }
 
-module.exports = { install };
+// Wait (bounded) until no debounce timer or in-flight reload remains for this tab.
+// web_scenario calls this so a patch + scenario batched in one reply cannot race.
+async function settle(tabId, ms) {
+  tabId = Number(tabId);
+  const end = Date.now() + (ms || 8000);
+  let waited = false;
+  while ((timers.has(tabId) || reloading.has(tabId)) && Date.now() < end) {
+    waited = true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return waited;
+}
+
+module.exports = { install, settle };

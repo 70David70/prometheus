@@ -19,7 +19,16 @@
 <button id="calc">Calc</button>
 <button id="loop">Loop</button>
 <button id="block">Block</button>
+<button id="add-item">Add Item</button>
+<span id="cart-count">0</span>
 <input id="fld" placeholder="type here" style="display:block;margin-top:12px">
+<!-- phase 5 audit targets: deliberately bad accessibility, used by web_audit tests -->
+<div id="audit-zone">
+  <h3 id="skip-heading">Skipped heading level</h3>
+  <button id="icon-btn" style="width:14px;height:14px;padding:0;border:1px solid #999"></button>
+  <img id="no-alt" width="20" height="20" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
+  <input id="unlabeled" style="display:block">
+</div>
 <script src="/fixture.js"></script>
 <script>
 console.log('fixture-loaded');
