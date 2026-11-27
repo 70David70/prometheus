@@ -759,6 +759,8 @@ async function initializePlugins() {
           bridgePort: PORT
         });
         registry.registerService('browser-control', control);
+        const processes = require('./processes');
+        registry.registerService('processes', processes);
         const wss = new WebSocketServer({ noServer: true });
         app.server.on('upgrade', (req, socket, head) => {
           let u; try { u = new URL(req.url, 'http://127.0.0.1'); } catch (e) { socket.destroy(); return; }

@@ -246,6 +246,18 @@ export function parseAgentResponse(text) {
       const inferred = inferFilename(fileCode, lang, result.files.length);
       if (commentHint) { inferred.filename = commentHint; inferred.isFallback = false; }
       else if (inferred.isFallback && fileHint) { inferred.filename = fileHint; inferred.isFallback = false; }
+      
+      // GUARD: Reject filenames that contain code-expression characters.
+      // This catches AI hallucinations like "FILE: path.join(__dirname, 'server.js')"
+      // which would otherwise create a junk file named "path.join" or similar.
+      if (!inferred.isFallback && /[(){}[\]'"`\s]/.test(inferred.filename)) {
+        inferred.isFallback = true;
+        const ext = (inferred.filename && inferred.filename.includes('.')) 
+          ? inferred.filename.split('.').pop() 
+          : (lang || "txt");
+        inferred.filename = "code-" + (result.files.length + 1) + "." + ext;
+      }
+
       fileHint = null;
       result.files.push({ filename: inferred.filename, isFallback: inferred.isFallback, code: fileCode, lang: lang });
       continue;

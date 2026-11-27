@@ -450,7 +450,7 @@ async function webScenario(svc, a) {
         if (!r.satisfied) { ok = false; error = 'wait timed out'; }
         detail = { mode: r.mode };
       } else if (action === 'expect') {
-        if (!step.expression) throw new Error('expect needs expression');
+        if (!step.expression) throw new Error('expect needs "expression": a JS expression that must be truthy, e.g. {action:"expect", expression:"document.getElementById(\'count\').textContent === \'2\'"}. The selector/text fields belong to click/type/wait, not to expect.');
         const r = await evalExpect(svc, tabId, String(step.expression));
         if (!r.passed) { ok = false; error = r.error || ('expected truthy, got ' + r.value); }
         detail = { value: r.value };

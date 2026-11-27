@@ -36,6 +36,23 @@ async function ok(name, args) {
 }
 function assert(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
 
+// Phase 7 helpers: make a temp project with a package.json + tiny Node HTTP servers
+// that each print their chosen URL on stdout (the way Vite/Next/CRA do it).
+function makeProcDir(name, scripts) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prom-proc-'));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
+    name: name || 'proc-test', private: true, scripts: scripts || {}
+  }, null, 2));
+  return dir;
+}
+function writeServerFile(dir, filename, responseBody) {
+  fs.writeFileSync(path.join(dir, filename),
+    "const http = require('http');\n" +
+    "const s = http.createServer((q, r) => { r.writeHead(200); r.end(" + JSON.stringify(responseBody) + "); });\n" +
+    "s.listen(0, '127.0.0.1', () => { console.log('http://127.0.0.1:' + s.address().port + '/'); });\n"
+  );
+}
+
 let pass = 0, fail = 0, tabId = null;
 async function test(name, fn) {
   try { await fn(); pass++; console.log('  PASS  ' + name); }
@@ -691,6 +708,124 @@ async function test(name, fn) {
     assert(r.success === false, 'invalid package.json was silently ignored');
     assert(/package\.json/i.test(r.error || ''), 'error does not name package.json: ' + r.error);
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  });
+
+  // ---- phase 7: process management (web_process) ----
+  await test('web_process: start a fixture server, read from it, stop it', async () => {
+    const dir = makeProcDir('proc-start', { serve: 'node server.js' });
+    writeServerFile(dir, 'server.js', 'proc-test-1');
+    const r = await ok('web_process', { dir, action: 'start', script: 'serve' });
+    assert(Number.isInteger(r.pid) && r.pid > 0, 'no pid: ' + JSON.stringify(r));
+    assert(/^http:\/\/127\.0\.0\.1:\d+\/$/.test(r.url || ''), 'no url: ' + JSON.stringify(r));
+    const page = await fetch(r.url);
+    assert(page.status === 200 && (await page.text()) === 'proc-test-1', 'server not reachable');
+    const s = await ok('web_process', { dir, action: 'stop', pid: r.pid });
+    assert(s.stopped === true, 'not stopped: ' + JSON.stringify(s));
+    await sleep(400);
+    let refused = false;
+    try { await fetch(r.url); } catch (e) { refused = true; }
+    assert(refused, 'port still bound after stop');
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  });
+
+  await test('web_process: starting the same script twice reuses the running one', async () => {
+    const dir = makeProcDir('proc-reuse', { serve: 'node server.js' });
+    writeServerFile(dir, 'server.js', 'proc-reuse');
+    const r1 = await ok('web_process', { dir, action: 'start', script: 'serve' });
+    const r2 = await ok('web_process', { dir, action: 'start', script: 'serve' });
+    assert(r2.pid === r1.pid, 'pid changed: ' + r1.pid + ' -> ' + r2.pid);
+    assert(r2.reused === true, 'reused flag missing');
+    assert(r2.url === r1.url, 'url changed');
+    await ok('web_process', { dir, action: 'stop', pid: r1.pid });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  });
+
+  await test('web_process: list reports running processes', async () => {
+    const dir = makeProcDir('proc-list', { serve: 'node server.js' });
+    writeServerFile(dir, 'server.js', 'proc-list');
+    const r = await ok('web_process', { dir, action: 'start', script: 'serve' });
+    const list = await ok('web_process', { action: 'list' });
+    assert(Array.isArray(list.processes), 'no processes array');
+    const hit = list.processes.find((p) => p.pid === r.pid);
+    assert(hit, 'started process not in list: ' + JSON.stringify(list.processes));
+    assert(hit.script === 'serve', 'script: ' + hit.script);
+    assert(hit.dir === fs.realpathSync(dir), 'dir: ' + hit.dir);
+    await ok('web_process', { action: 'stop', pid: r.pid });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  });
+
+  await test('web_process: unknown script refused', async () => {
+    const dir = makeProcDir('proc-unknown', { serve: 'node server.js' });
+    writeServerFile(dir, 'server.js', 'proc-unknown');
+    const r = await call('web_process', { dir, action: 'start', script: 'does-not-exist' });
+    assert(r.success === false && /script/i.test(r.error || ''), 'unknown script accepted: ' + JSON.stringify(r));
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  });
+
+  await test('web_process: dangerous script body refused (rm -rf)', async () => {
+    const dir = makeProcDir('proc-badbody', { bad: 'rm -rf /tmp/somewhere' });
+    const r = await call('web_process', { dir, action: 'start', script: 'bad' });
+    assert(r.success === false && /dangerous|blocked|rm/i.test(r.error || ''), 'dangerous body accepted: ' + JSON.stringify(r));
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  });
+
+  await test('web_process: npm install attempt refused', async () => {
+    const dir = makeProcDir('proc-install', { install: 'npm install some-package' });
+    const r = await call('web_process', { dir, action: 'start', script: 'install' });
+    assert(r.success === false && /install/i.test(r.error || ''), 'install accepted: ' + JSON.stringify(r));
+    const r2 = await call('web_process', { dir, action: 'start', script: 'i', args: ['left-pad'] });
+    assert(r2.success === false, 'npm i accepted');
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  });
+
+  await test('web_process: max-3-processes cap enforced', async () => {
+    // Stop any leftover processes from earlier tests
+    const before = await ok('web_process', { action: 'list' });
+    for (const p of before.processes) {
+      try { await ok('web_process', { action: 'stop', pid: p.pid }); } catch (e) { }
+    }
+    await sleep(300);   // let the kills land
+
+    const dir = makeProcDir('proc-cap', {
+      s1: 'node s1.js', s2: 'node s2.js', s3: 'node s3.js', s4: 'node s4.js'
+    });
+    writeServerFile(dir, 's1.js', 'one');
+    writeServerFile(dir, 's2.js', 'two');
+    writeServerFile(dir, 's3.js', 'three');
+    writeServerFile(dir, 's4.js', 'four');
+    const p1 = await ok('web_process', { dir, action: 'start', script: 's1' });
+    const p2 = await ok('web_process', { dir, action: 'start', script: 's2' });
+    const p3 = await ok('web_process', { dir, action: 'start', script: 's3' });
+    const p4 = await call('web_process', { dir, action: 'start', script: 's4' });
+    assert(p4.success === false && /maximum|cap|limit/i.test(p4.error || ''), 'cap not enforced: ' + JSON.stringify(p4));
+    for (const p of [p1, p2, p3]) await ok('web_process', { action: 'stop', pid: p.pid });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  });
+
+  await test('web_process: output returns new text once, then nothing until more arrives', async () => {
+    const dir = makeProcDir('proc-output', { serve: 'node server.js' });
+    writeServerFile(dir, 'server.js', 'proc-output');
+    const r = await ok('web_process', { dir, action: 'start', script: 'serve' });
+    await sleep(500);
+    const o1 = await ok('web_process', { action: 'output', pid: r.pid });
+    assert(o1.text.includes('http://127.0.0.1:'), 'first read must contain the startup line, got: ' + JSON.stringify(o1));
+    assert(typeof o1.cursor === 'number' && o1.cursor > 0, 'no cursor: ' + JSON.stringify(o1));
+    const o2 = await ok('web_process', { action: 'output', pid: r.pid, cursor: o1.cursor });
+    assert(o2.text === '', 'second read should be empty, got: ' + JSON.stringify(o2.text));
+    assert(o2.cursor === o1.cursor, 'cursor moved with no new output');
+    assert(o2.dropped === 0, 'dropped: ' + o2.dropped);
+    await ok('web_process', { action: 'stop', pid: r.pid });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  });
+
+  await test('web_scenario: a malformed expect step explains how to fix it', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    const r = await ok('web_scenario', { tabId: t, steps: [{ action: 'expect', selector: '#rect', text: 'x' }] });
+    assert(r.passed === false, 'a malformed expect must fail the scenario');
+    const err = String((r.steps[0] || {}).error || '');
+    assert(/expression/.test(err) && /document\./.test(err), 'error is not instructive: ' + err);
+    await ok('web_close', { tabId: t });
   });
 
   await test('allowlist: bridge port refused', async () => {

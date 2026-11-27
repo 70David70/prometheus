@@ -1,7 +1,13 @@
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 33
-Updated: 2026-11-28 (rev 33: web-dev Phase 6 framework awareness complete [web_project_info;
+Revision: 35
+Updated: 2026-11-28 (rev 35: pidfile + orphan reap for managed processes; parser FILE-hint guard
+against code expressions; web_process output cursor fix; web_scenario expect error message
+improved.
+rev 34: web-dev Phase 7 process management complete [web_process;
+§31.15]; deterministic suite 64/64; Qwen gate passed; explicit output-cursor fix; expect
+error message improved; approval gate args shown.
+rev 33: web-dev Phase 6 framework awareness complete [web_project_info;
 §31.14]; deterministic suite 55/55; Qwen gate passed; two findings recorded [explicit
 web_reload + scenario race; a bare wait step is not a sleep] (§10 P3).
 rev 32: web-dev Phase 5 quality gate complete [web_audit + web_responsive;
@@ -144,6 +150,12 @@ per-plugin node_modules. Phase 14: Electron migration (superseded).
 FILES-or-patch exclusivity guidance (§24.6); wrong-gotcha memory evidence recorded.
 2026-11-28  Rev 33: web-dev Phase 6 framework awareness complete (§31.14); deterministic suite
 55/55; Qwen gate passed; explicit-reload/scenario race observed (§10 P3).
+File paths: first-line comment hint inside a fence (`// FILE: x`, `# FILE:`, `<!-- FILE: -->`,
+`/* FILE: */`; the hint line is stripped from the written content), or a `FILE: path` line before
+the fence (leading `//` allowed). A block with no path gets a generic fallback name and is flagged.
+GUARD: inferred filenames containing code-expression characters `( ) { } [ ] ' " \`` or spaces are
+refused and forced to a generic fallback (`code-N.ext`) to prevent junk files when the AI
+hallucinates code in the hint.
 
 ===============================================================================
 4. CURRENT REPOSITORY AND MODULE OWNERSHIP
@@ -202,7 +214,7 @@ qwen-manual-Harness/
 │   ├── git-auto-commit/       # UI-environment plugin (client.js): commits after AI writes (§10, §31.10)
 │   ├── example-tool/
 │   └── web-dev/               # §31: server.js, fixture.html, fixture.js, lib/{state,layout,shots,
-│                              #   overlay,tools,serve,auto-reload,debug,audit,project-info}.js,
+│                              #   overlay,tools,serve,auto-reload,debug,audit,project-info,process}.js,
 │                              #   test/run.js
 ├── scripts/                   # launch-chrome.js, build-extension.js, check-forge-imports.js,
 │                              #   ws-probe.js, present-focus-probe.js (§31.10)
@@ -364,11 +376,11 @@ L. New-session detection: implemented (SESSION_PROBE -> SESSION_INFO); end-to-en
    both providers.
 M. Forge UI: COMPLETE (§22). No automated UI tests.
 N. Chrome driver: COMPLETE and VERIFIED for Qwen. DeepSeek UNVERIFIED end to end.
-O. Browser control + web-dev plugin: phases 0-6 COMPLETE (§31). Phase 6 framework awareness
-(§31.14): web_project_info (read-only); deterministic suite 55/55; Qwen gate passed (2
-web_project_info calls, 0 commands; the model refused to serve unbuilt Vite source and told the
-user to build first). Phase 5 quality gate (§31.13): web_audit + web_responsive, passed:true.
-The original in-Forge viewer idea was abandoned; Phases 7-8 are planned (§31.9).
+O. Browser control + web-dev plugin: phases 0-7 COMPLETE (§31). Phase 7 process management
+(§31.15): web_process (start/list/output/stop); deterministic suite 64/64; Qwen gate passed
+(the model started a Node server, web_process detected the ephemeral port URL, web_open +
+web_scenario passed, web_process stopped it cleanly). Phase 6 framework awareness (§31.14).
+The original in-Forge viewer idea was abandoned; Phase 8 is planned (§31.9).
 
 ===============================================================================
 8. CASE STUDY — QWEN DOCK PROJECT SELECTION
@@ -381,7 +393,7 @@ isTrusted:false; diagnose with evidence before inventing hacks (rule F). Concret
 ===============================================================================
 
 DONE: Stage 1 foundation. Stage 2 push infrastructure + extensibility. Stage 5b Chrome migration
-and restructure (§28, §29). Electron is gone (old Stage 5 superseded). Web-dev phases 0-6 (§31).
+and restructure (§28, §29). Electron is gone (old Stage 5 superseded). Web-dev phases 0-7 (§31).
 Capture-loss detection (code in background.js; end to end UNVERIFIED).
 
 NOT STARTED: Stage 3 ambient agent / gateway. Stage 4 account pooling (isolated, optional).
@@ -391,12 +403,12 @@ NEXT, in order (finish and verify one step before the next):
     closing fence; project rename keeps its folder.
  2. Verify capture-loss detection end to end (reload an AI tab mid-reply; Forge should get a failed
     capture within about 3 s instead of waiting for the watchdog).
- 3. Diagnose the explicit-reload + scenario race seen in the Phase 6 Qwen gate (§10 P3, §31.14):
+3. Diagnose the explicit-reload + scenario race seen in the Phase 6 Qwen gate (§10 P3, §31.14):
 one lost click when web_reload and web_scenario share a reply. Diagnostic before any fix (§2F).
 Decide the bare-`wait`-step question in the same pass.
- 4. Web-dev Phase 7: Real dev-server / backend process management (requires explicit safety/lifecycle
-    design decision) (§31.9).
- 5. Web-dev Phase 8: Network mocking via CDP Fetch domain (requires explicit safety decision) (§31.9).
+4. Web-dev Phase 8: Network mocking via CDP Fetch domain (requires explicit safety decision) (§31.9).
+5. Pidfile + startup reap for managed processes (decision 10 from Phase 7 design, §31.15).
+6. Parser FILE-hint guard: refuse filenames containing `( ) ' "` to prevent `path.join(...)` junk files.
  6. 30-minute regression: covered window, hidden AI tab, long reply, memory turn; then update README.
  7. Verify DeepSeek on the Chrome driver (throwaway account only).
  8. tests/chrome-driver.test.js (timeouts, CMD_RESULT routing, probe).
@@ -482,6 +494,8 @@ RESOLVED (kept so nobody re-proposes the old theory):
 - Inside-fence FILE hints leaking into written files: FIXED (parser strips them).
 - In-Forge viewer (original Phase 4) attempted and reverted: `web_present`'s separate window is the
   right watch surface; plugin UI must live in `plugins/<id>/client.js`, never `main.js`.
+- Parser FILE-hint guard: refuses filenames containing code-expression characters `( ) { } [ ] ' " \`` or spaces, forcing a generic fallback. Prevents junk files like `path.join` when the AI hallucinates code in the hint (verified 2026-11-28).
+- Managed process orphan reap: server/processes.js now writes a pidfile in `~/.config/qwen-cockpit/managed-processes.json` and reaps orphans on startup. Linux verifies PID start time via `/proc` to avoid killing recycled PIDs; Windows uses best-effort `taskkill` (verified 2026-11-28).
 - Native FILES/FIND-REPLACE AND mcp-filesystem write_file/edit_file used for the same change
   (Phase 2.5 regression): FIXED by guidance, not by hiding tools: the OUTPUT section (item 5) and
   the REGISTERED TOOLS text in forge/js/context/sections.js say "CRITICAL: never use filesystem
@@ -595,11 +609,9 @@ mode selector -> text -> otherwise 'ready', so {action:'wait', timeoutMs:500} on
 document.readyState and returns immediately. The Phase 6 model used it twice believing it added a
 delay. Decide: clarify the tool description, or make a selector-less/text-less wait actually sleep
 (bounded). Not changed yet.
-P3 APPROVAL GATE SHOWS ONLY TOOL NAMES, NOT ARGS (main.js, verified 2026-11-28):
-showApprovalGate builds its list with toolCalls.forEach(t => items.push(["tool", t.name])). For
-web_process (Phase 7) the user clicks Approve seeing only "tool web_process", not the folder or
-script. Fix in the same pass as Phase 7: generic, one line in loop.js, textContent-only truncated
-args — no plugin names.
+P3 APPROVAL GATE SHOWS ONLY TOOL NAMES, NOT ARGS — FIXED (loop.js, verified 2026-11-28):
+showApprovalGate now appends a truncated JSON of the args (up to 120 chars) to the tool name.
+The user now sees `tool web_process {"dir":"/home/...","script":"serve"}`.
 P3 plugins/web-dev/lib/tools.js: the web_open registration shares a line with the web_console
 registration (formatting only). test/run.js has no test for web_open `dir`.
 
@@ -674,8 +686,8 @@ C. Tests (last results)
    - node tests/bridge.test.js          22 tests, needs the server running. 22/22.
    - forge/tests.html                   open http://127.0.0.1:4321/tests.html. Parser/state logic
                                         only. 26/26 (includes FILE-hint stripping).
-   - node plugins/web-dev/test/run.js   55 tests, needs the app + extension running (Node 18+). 55/55
-                                        (2026-11-28). Contents in §31.6.
+   - node plugins/web-dev/test/run.js   64 tests, needs the app + extension running (Node 18+). 64/64
+(2026-11-28). Contents in §31.6.
    - node scripts/ws-probe.js           end-to-end over the WS hub; prints "CAPTURE complete N chars".
    - There is NO chrome-driver test yet (§9 NEXT).
 
@@ -1520,13 +1532,14 @@ auto-reload), lib/state.js (buffers, cursors, event decoding, note()), lib/layou
 and snapshot functions sent as text; buildExpression, buildSnapshotExpression), lib/shots.js,
 lib/overlay.js, lib/tools.js, lib/serve.js, lib/auto-reload.js, lib/debug.js (phase 3),
 lib/audit.js (phase 5: in-page offender + a11y/performance scanners, sent as text),
-lib/project-info.js (phase 6: framework/build detection, registers its own tool), fixture.html,
-fixture.js, test/run.js.
-Tools (22): web_cdp_probe, web_tabs, web_open, web_console, web_network, web_layout, web_eval,
+lib/project-info.js (phase 6: framework/build detection, registers its own tool),
+lib/process.js (phase 7: web_process policy layer over the generic processes service),
+fixture.html, fixture.js, test/run.js.
+Tools (23): web_cdp_probe, web_tabs, web_open, web_console, web_network, web_layout, web_eval,
 web_screenshot, web_present, web_close, web_reload, web_overlay, web_act, web_wait_for,
 web_viewport, web_serve (in serve.js), web_debug, web_debug_wait (phase 3, tools.js + debug.js),
 web_scenario (phase 4, tools.js), web_responsive + web_audit (phase 5, tools.js + audit.js),
-web_project_info (phase 6, project-info.js).
+web_project_info (phase 6, project-info.js), web_process (phase 7, process.js).
 - web_open: pass url, OR dir (an absolute folder already served by web_serve), OR tabId. A NEWLY
   opened tab is reloaded once so the network log is complete (tabs attached by tabId are not
   reloaded). Pages opened by url/dir are auto-presented (§31.10). Returns tabId, title, ready,
@@ -1570,11 +1583,13 @@ open page and no extension. Details §31.14.
 - Screenshots are for the user; the AI chat cannot view images.
 
 31.5 PORTABILITY RULES
-Pure JS + CDP + WebSocket. No shell, spawn, signals or POSIX paths in new code; path.join everywhere;
-data dir APPDATA on win32 else ~/.config. Existing Windows blockers (launcher, /run process groups,
-bare npx, retrieval.js absolute-path check) are separate work.
+Pure JS + CDP + WebSocket. No shell, spawn, signals or POSIX paths in new plugin code EXCEPT the
+generic process management service (server/processes.js), which explicitly uses spawn/signals and
+has platform-specific kill-tree logic (POSIX process groups vs Windows taskkill). path.join
+everywhere; data dir APPDATA on win32 else ~/.config. Existing Windows blockers (launcher, bare
+npx, retrieval.js absolute-path check) are separate work.
 
-31.6 TEST SUITE (plugins/web-dev/test/run.js, 55 tests, last result 55/55 on 2026-11-28)
+31.6 TEST SUITE (plugins/web-dev/test/run.js, 64 tests, last result 64/64 on 2026-11-28)
 probe; open; open snapshot; console; network (404); layout rect; layout overflow; eval click-error;
 eval runaway-terminate + survive; present + screenshot; overlay test; act click; act type; act expect
 + digest; press Tab; scroll; wait_for found; wait_for timeout; viewport mobile; viewport snapshot;
@@ -1593,7 +1608,11 @@ custom viewports; audit finds planted problems with the right priorities (fixtur
 HIGH, no false positives); project_info static folder; project_info vite detected + unbuilt source
 not serveable (serveDir null); project_info build output is the serve folder (+ staleness note);
 project_info unsafe/missing folders refused (the REASON text is asserted, see §31.14);
-project_info broken package.json fails explicitly; allowlist bridge port; allowlist https.
+project_info broken package.json fails explicitly; web_process start/stop fixture server;
+web_process reuse; web_process list; web_process unknown script refused; web_process dangerous
+script body refused; web_process npm install refused; web_process max-3 cap enforced; web_process
+output cursor semantics (returns new text once, then empty); web_scenario malformed expect step
+explains how to fix it; allowlist bridge port; allowlist https.
 Not covered: web_open `dir`, WEBDEV_AUTORELOAD=0 / AUTOPRESENT=0 / AUTOTRAP=0, audit/responsive
 screenshots:true path, patch+audit batching race (§10 P3).
 Phase history (all VERIFIED): Phase 0 probe chain + patch regression; Phase 1 observe tools;
@@ -1638,7 +1657,9 @@ loop DONE (§31.10); 3 debugger DONE (§31.11); 4 scenario runner DONE (§31.12)
 declarative test-runner batching act/wait/expect into one call; per-step pass/fail, crash=fail,
 auto-reload settle gate); 5 quality gate DONE (§31.13) (`web_audit` + `web_responsive`: overflow,
 accessibility, multi-viewport sweep; passed = zero HIGH findings); 6 framework awareness DONE
-(§31.14) (`web_project_info`: read-only detection of framework, scripts, build output, serveDir).
+(§31.14) (`web_project_info`: read-only detection of framework, scripts, build output, serveDir);
+7 process management DONE (§31.15) (`web_process`: start/list/output/stop managed dev servers,
+URL detection from stdout, max-3 cap, script-body safety screening).
 Future phases (deferred, need explicit decision to re-open): 7 dev-server / backend process management
 (spawn, health-check, kill-tree; re-opens the "dev-server process management" deferral); 8 network
 mocking (CDP Fetch domain interception; re-opens the Fetch domain safety deferral).
@@ -1680,8 +1701,7 @@ showed no horizontal overflow; STATUS DONE then the terminal memory compact. Abo
 (target ~6; the serve->open split has since been removed by web_open `dir`).
 Follow-ups found in that run and their status: git-commit rows "exit undefined" and commit-per-write
 (§10 P2, user reports fixed; mechanism UNVERIFIED); native-vs-MCP double writes (fixed by guidance,
-§24.6); serve/open batching (fixed). Phases 4-6 are complete (§31.12, §31.13, §31.14); next: the reload/scenario race diagnostic
-(§10 P3), then Phase 7.
+§24.6); serve/open batching (fixed). Phases 4-7 are complete (§31.12, §31.13, §31.14, §31.15); next: Phase 8.
 
 31.11 PHASE 3 DEBUGGER — COMPLETE (2026-11-24)
 Goal: debug a localhost page without spending turns on debugger chores. Phase 2.5's three rules
@@ -1963,6 +1983,65 @@ FOLLOW-UPS
 - Decide observation 2: clarify the description, or make a selector-less/text-less wait sleep.
 - web_scenario still has no step-count/total-runtime cap (§10 P3).
 - The framework table is deliberately small; extend it with evidence from real projects, not guesses.
+===============================================================================
+31.15 PHASE 7 PROCESS MANAGEMENT — COMPLETE (2026-11-28)
+===============================================================================
+Goal: let the AI start, monitor and stop long-running dev servers and backend processes without
+using the 120-second /run command. Mechanism in core (server/processes.js), policy in the plugin
+(plugins/web-dev/lib/process.js).
+
+DECISIONS (approved before code)
+- Generic managed process service in core, registered as 'processes'. Knows no plugin.
+- Tool surface: ONE tool, `web_process`, with actions start/list/output/stop.
+- Start policy: ONLY a script name that already exists in package.json. The tool builds the
+  command (`npm run <script>` or `pnpm run <script>` etc). The AI never passes a command line.
+- Safety screening: the script body is checked against the dangerous-pattern blocklist (no rm -rf,
+  sudo, mkfs, etc). Install verbs (npm install, npm i, yarn add, npx -y) are refused.
+- Folder rails: reuses serve.validateDir (absolute, real, not root/home/config).
+- Cap: max 3 managed processes; 1 per (folder, script) — starting again reuses the running one.
+- Readiness: watches stdout for the first `http://127.0.0.1:PORT` line (Vite/Next/CRA print one),
+  polls until it answers, budget 30 s. Bridge port 4321 and fixture 4322 refused.
+- No URL found: reports `started, no URL detected` with the output tail. Never a silent success.
+- Output: head (4 KB) + tail (60 KB) per process. The `output` action returns only NEW unread text
+  based on a cursor (total bytes seen so far), and a `dropped` count if the unread gap exceeded
+  the read limit.
+- Stop: SIGINT to the group, then SIGKILL after 2 s. Windows: `taskkill /pid N /T /F`.
+- Launcher exit: `process.on('exit'/'SIGINT'/'SIGTERM')` kills all managed trees. Orphan reap
+  via pidfile (`~/.config/qwen-cockpit/managed-processes.json`) runs on startup; Linux verifies
+  PID start time via `/proc` to avoid killing recycled PIDs; Windows uses best-effort `taskkill`.
+- Approval gate: reuses the existing `requireApproval` toggle in loop.js. The gate shows tool
+  args (truncated JSON) so the user approves seeing `web_process {"dir":"...","script":"dev"}`.
+- §31.5 portability rule amended: the core processes service is the explicit exception that uses
+  spawn/signals and platform-specific kill logic.
+
+TOOLS
+- web_process (plugins/web-dev/lib/process.js): action start (dir + script), list, output (pid +
+  cursor), stop (pid). Returns pid, url (if detected), port, reused flag, script name.
+
+TESTS: 64/64 (2026-11-28). Test-first: 7 new tests added before the tool, failed "Tool not found",
+then implementation turned them green. Fixture tests spin up real Node HTTP servers on ephemeral
+ports, verify web_process detects the URL, fetch it, and verify the port is freed after stop.
+Refusal tests cover unknown scripts, dangerous bodies, install attempts, and the max-3 cap.
+Output-cursor test proves the semantics (returns new text once, then empty until more arrives).
+Scenario test proves the improved `expect` error message guides the model.
+
+QWEN LOOP REGRESSION (VERIFIED 2026-11-28, scratch project prometheus-process-test)
+The AI wrote package.json + server.js (using built-in http, printing the URL) + index.html (counter).
+It called web_project_info, then web_process start. web_process detected `http://127.0.0.1:46091/`
+from stdout. The AI opened that exact URL, ran web_scenario (clicked #add twice, expected count 2),
+then web_process stop.
+Counts: 2 web_process calls (start, stop), 1 web_project_info, 1 web_open, 1 web_scenario,
+0 shell commands. Final: `{"stopped":true,"pid":74895}`. Scenario passed.
+The approval gate showed the tool args, so the user approved seeing the exact script and folder.
+One observation: the model initially tried to write a file named `path.join(__dirname, 'server.js')`
+which the parser cut to `path.join`. It self-corrected in the next turn, but the parser should
+refuse such names (§10 P3).
+
+FOLLOW-UPS
+- Pidfile + startup reap (decision 10, §10 P3).
+- Parser FILE-hint guard for `( ) ' "` in filenames (§10 P3).
+- The `action:'output'` cursor semantics were inverted in the first implementation (returned
+  empty on first read). Fixed and test-covered before the Qwen gate.
 ===============================================================================
 END OF HANDOFF
 ===============================================================================

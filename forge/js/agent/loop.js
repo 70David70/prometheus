@@ -367,7 +367,12 @@ export function showApprovalGate(parsed) {
   const items = [];
   (parsed.files || []).forEach(f => items.push(["write", f.filename]));
   (parsed.patches || []).forEach(p => items.push(["patch", p.path]));
-  toolCalls.forEach(t => items.push(["tool", t.name]));
+  toolCalls.forEach(t => {
+    const argsStr = (t.arguments && Object.keys(t.arguments).length)
+      ? ' ' + JSON.stringify(t.arguments).slice(0, 120)
+      : '';
+    items.push(["tool", t.name + argsStr]);
+  });
   (parsed.commands || []).forEach(c => items.push(["run", typeof c === "object" ? c.text : c]));
 
   const gate = document.createElement("div");
