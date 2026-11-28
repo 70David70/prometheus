@@ -9,6 +9,8 @@ import { buildPrompt } from '../core/prompts.js';
 import { ensureProjectDir, writeFileByPath, applyPatch } from '../core/filesystem.js';
 import { executeTool } from './bridge.js';
 import { sendPrompt } from './transport.js';
+import { classifyAction } from '../core/safety.js';
+import { getPermissionMode, isPathAllowed, getAllowedDirs, addDirectory } from '../core/permissions.js';
 import { clipOutput, clipToolResult, clipLogEntry } from '../context/budget.js';
 import { getContextSettings } from '../context/settings.js';
 import { prepareToolArgs, runDiagnostics, touchFile } from '../context/retrieval.js';
@@ -47,6 +49,91 @@ export function stopLoop(reason) {
   $("loopStopBtn").style.display = "none";
   updateLoopStatus(reason || "stopped");
   if (reason) toast(reason);
+}
+
+/**
+ * Check if an action is allowed by the permission system.
+ * Returns {allowed: boolean, reason: string} 
+ * In manual mode, shows the approval gate if the action is outside allowed directories.
+ * In auto mode, uses the classifier to decide.
+ */
+// Phase 18: manual-mode consent for an out-of-project write/patch.
+// "Allow" remembers the file's folder in additionalDirectories so the server's
+// union check accepts the operation (allow-once would be refused by the server).
+function askOutsidePermission(kind, fullPath) {
+  return new Promise((resolve) => {
+    const host = $("chatActionHost") || $("checklist");
+    const old = $("permissionPromptCard");
+    if (old) old.remove();
+    const dir = fullPath.slice(0, fullPath.lastIndexOf("/"));
+    const card = document.createElement("div");
+    card.className = "action-card";
+    card.id = "permissionPromptCard";
+    const title = document.createElement("div");
+    title.className = "action-card-title";
+    title.textContent = "Allow " + kind + " outside the project?";
+    const pathLine = document.createElement("p");
+    pathLine.className = "hint";
+    pathLine.style.margin = "0 0 6px";
+    pathLine.style.wordBreak = "break-all";
+    pathLine.textContent = fullPath;   // untrusted: textContent only
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.style.margin = "0 0 8px";
+    note.textContent = dir
+      ? "Allowing remembers this folder in Settings → Permissions: " + dir
+      : "This path has no parent folder to remember.";
+    const buttons = document.createElement("div");
+    buttons.className = "action-card-buttons";
+    const refuseBtn = document.createElement("button");
+    refuseBtn.textContent = "Refuse";
+    const allowBtn = document.createElement("button");
+    allowBtn.className = "btn-primary";
+    allowBtn.textContent = "Allow & remember folder";
+    const done = (ok) => { card.remove(); resolve(ok); };
+    refuseBtn.addEventListener("click", () => done(false));
+    allowBtn.addEventListener("click", () => {
+      try { addDirectory(dir); } catch (e) { toast(e.message); done(false); return; }
+      done(true);
+    });
+    buttons.append(refuseBtn, allowBtn);
+    card.append(title, pathLine, note, buttons);
+    host.insertBefore(card, host.firstChild);
+    card.scrollIntoView({ block: "nearest" });
+  });
+}
+
+/**
+ * Check if an action is allowed by the permission system.
+ * Auto mode: the classifier decides. Manual mode: out-of-project writes/patches
+ * ask the user (Phase 18); dangerous commands are refused in both modes.
+ */
+async function checkPermission(action) {
+  const mode = getPermissionMode();
+  const allowedDirs = getAllowedDirs();
+  const classification = classifyAction(action, allowedDirs);
+
+  if (mode === 'auto') {
+    return { allowed: classification.allowed, reason: classification.reason };
+  }
+
+  // Manual mode: an out-of-project write/patch asks the user.
+  if (action.type === 'write' || action.type === 'patch') {
+    const path = action.path || '';
+    if (path && !isPathAllowed(path)) {
+      const ok = await askOutsidePermission(action.type, path);
+      return ok
+        ? { allowed: true, reason: 'User approved and remembered the folder' }
+        : { allowed: false, reason: 'User refused the out-of-project ' + action.type + ': ' + path };
+    }
+  }
+
+  // Dangerous commands are refused in both modes (the server blocks them too).
+  if (action.type === 'command' && !classification.allowed) {
+    return { allowed: false, reason: classification.reason };
+  }
+
+  return { allowed: true, reason: 'Allowed' };
 }
 
 function errorSignature(results) {
@@ -119,6 +206,14 @@ async function loopWriteFiles(files) {
       results.push({ path: f.filename, ok: false, error: 'No file path was given for this code block, so nothing was written. Put "// FILE: path" as its first line (or a "FILE: path" line before JSON blocks).' });
       continue;
     }
+    
+    // Phase 18: permission check before write
+    const check = await checkPermission({ type: 'write', path: f.filename });
+    if (!check.allowed) {
+      results.push({ path: f.filename, ok: false, error: 'Permission denied: ' + check.reason });
+      continue;
+    }
+    
     try { await writeFileByPath(f.filename, f.code); results.push({ path: f.filename, ok: true }); }
     catch (e) { results.push({ path: f.filename, ok: false, error: e.message }); }
   }
@@ -129,6 +224,14 @@ async function loopApplyPatches(patches) {
   if (!await ensureProjectDir()) return { ok: false, results: patches.map(p => ({ path: p.path, ok: false, error: 'No project folder is set. Ask the user to pick the project folder (sidebar: Open folder…).' })) };
   const results = [];
   for (const p of patches) {
+    
+    // Phase 18: permission check before patch
+    const check = await checkPermission({ type: 'patch', path: p.path });
+    if (!check.allowed) {
+      results.push({ path: p.path, ok: false, error: 'Permission denied: ' + check.reason });
+      continue;
+    }
+    
     try { await applyPatch(p); results.push({ path: p.path, ok: true }); }
     catch (e) { results.push({ path: p.path, ok: false, error: e.message }); }
   }
@@ -141,6 +244,13 @@ async function loopRunCommands(commands) {
     const cmd = (typeof c === 'object' && c.text) ? c.text : c;
     const expect = (typeof c === 'object' && c.expect !== undefined) ? c.expect : 0;
     const verify = (typeof c === 'object' && c.verify) ? c.verify : null;
+
+    // Phase 18: permission check before command
+    const check = await checkPermission({ type: 'command', command: cmd });
+    if (!check.allowed) {
+      results.push({ command: cmd, code: -1, ok: false, stderr: 'Permission denied: ' + check.reason, blocked: true });
+      continue;
+    }
 
     updateLoopStatus("Running: " + cmd);
     const res = await window.CockpitAPI.runCommand(cmd, { silent: true });
@@ -194,6 +304,14 @@ async function loopExecuteTools(toolCalls) {
   const results = [];
   for (const call of toolCalls) {
     if (!call.name) continue;
+    
+    // Phase 18: permission check before tool execution
+    const check = await checkPermission({ type: 'tool', toolName: call.name });
+    if (!check.allowed) {
+      results.push({ name: call.name, args: call.arguments, ok: false, result: 'Permission denied: ' + check.reason });
+      continue;
+    }
+    
     updateLoopStatus("Executing tool: " + call.name);
     try {
       const data = await executeTool(call.name, await prepareToolArgs(call.name, call.arguments));   // cwd is forced to the project root
@@ -365,8 +483,15 @@ export function showApprovalGate(parsed) {
   // Show exactly what will happen. AI output is untrusted, so use textContent only.
   const toolCalls = (parsed.agentState && parsed.agentState.tool_calls) || [];
   const items = [];
-  (parsed.files || []).forEach(f => items.push(["write", f.filename]));
-  (parsed.patches || []).forEach(p => items.push(["patch", p.path]));
+  // Show the FULL path so the user sees exactly which folder will be touched.
+  // Display only: the write itself still uses the original filename.
+  const root = String(workspaceStore.get().projectPath || '').trim().replace(/\/+$/, '');
+  const fullPath = (p) => {
+    const s = String(p || '');
+    return (s && root && !s.startsWith('/')) ? root + '/' + s : s;
+  };
+  (parsed.files || []).forEach(f => items.push(["write", fullPath(f.filename)]));
+  (parsed.patches || []).forEach(p => items.push(["patch", fullPath(p.path)]));
   toolCalls.forEach(t => {
     const argsStr = (t.arguments && Object.keys(t.arguments).length)
       ? ' ' + JSON.stringify(t.arguments).slice(0, 120)

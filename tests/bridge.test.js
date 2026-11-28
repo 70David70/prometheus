@@ -228,12 +228,116 @@ async function test(name, fn) {
     assert(ct.includes('css'), `Expected CSS content-type, got ${ct}`);
   });
 
-  await test('GET /js/parser.js returns JavaScript', async () => {
-    const res = await fetch(`${BASE}/js/parser.js`);
+  await test('GET /js/core/parser.js returns JavaScript', async () => {
+    const res = await fetch(`${BASE}/js/core/parser.js`);
     assert(res.status === 200, `Expected 200, got ${res.status}`);
     const ct = res.headers.get('content-type') || '';
     assert(ct.includes('javascript'), `Expected JS content-type, got ${ct}`);
   });
+
+  // ── File Write + additional directories (Phase 18) ─────────────
+  console.log('\n📝 File Write (Phase 18 permissions)');
+
+  const writeRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'prom-write-root-')));
+  const extraDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'prom-write-extra-')));
+  async function postWrite(body) {
+    const res = await fetch(`${BASE}/write`, {
+      method: 'POST', headers: AUTH, body: JSON.stringify(body)
+    });
+    return { status: res.status, data: await res.json().catch(() => ({})) };
+  }
+
+  await test('POST /write relative path still lands under cwd (regression)', async () => {
+    const r = await postWrite({ cwd: writeRoot, path: 'rel.txt', content: 'relative-ok' });
+    assert(r.status === 200 && r.data.ok === true, `Expected ok, got ${r.status}: ${JSON.stringify(r.data)}`);
+    assert(fs.readFileSync(path.join(writeRoot, 'rel.txt'), 'utf8') === 'relative-ok', 'file not under cwd');
+  });
+
+  await test('POST /write absolute path in an additional directory lands THERE', async () => {
+    const target = path.join(extraDir, 'out.txt');
+    const r = await postWrite({ cwd: writeRoot, path: target, content: 'outside-ok', additionalDirectories: [extraDir] });
+    assert(r.status === 200 && r.data.ok === true, `Expected ok, got ${r.status}: ${JSON.stringify(r.data)}`);
+    assert(fs.existsSync(target), 'file did not land in the additional directory');
+    assert(fs.readFileSync(target, 'utf8') === 'outside-ok', 'wrong content');
+    const nested = path.join(writeRoot, target.slice(1));
+    assert(!fs.existsSync(nested), 'file was nested under cwd instead');
+  });
+
+  await test('POST /write absolute path with no additionalDirectories is refused (with reason)', async () => {
+    const r = await postWrite({ cwd: writeRoot, path: path.join(extraDir, 'nope.txt'), content: 'x' });
+    assert(r.status === 403, `Expected 403, got ${r.status}: ${JSON.stringify(r.data)}`);
+    assert(/outside/i.test(r.data.error || ''), 'error does not say outside: ' + r.data.error);
+  });
+
+  await test('POST /write absolute path outside the listed directories is refused (with reason)', async () => {
+    const stray = path.join(os.tmpdir(), 'prom-write-stray-' + Date.now(), 'x.txt');
+    const r = await postWrite({ cwd: writeRoot, path: stray, content: 'x', additionalDirectories: [extraDir] });
+    assert(r.status === 403, `Expected 403, got ${r.status}: ${JSON.stringify(r.data)}`);
+    assert(/outside/i.test(r.data.error || ''), 'error does not say outside: ' + r.data.error);
+  });
+
+  await test('POST /write rejects a non-absolute additionalDirectories entry (with reason)', async () => {
+    const r = await postWrite({ cwd: writeRoot, path: path.join(extraDir, 'v.txt'), content: 'x', additionalDirectories: ['relative/path'] });
+    assert(r.status === 400, `Expected 400, got ${r.status}: ${JSON.stringify(r.data)}`);
+    assert(/absolute/i.test(r.data.error || ''), 'error does not say absolute: ' + r.data.error);
+  });
+
+  await test('POST /write still refuses ".." (regression)', async () => {
+    const r = await postWrite({ cwd: writeRoot, path: '../escape.txt', content: 'x' });
+    assert(r.status === 403, `Expected 403, got ${r.status}`);
+    assert(/\.\./.test(r.data.error || ''), 'error does not mention ..: ' + r.data.error);
+  });
+
+  // ── File Read + additional directories (Phase 18) ──────────────
+  console.log('\n📄 File Read (Phase 18 permissions)');
+
+  async function postRead(body) {
+    const res = await fetch(`${BASE}/read`, {
+      method: 'POST', headers: AUTH, body: JSON.stringify(body)
+    });
+    return { status: res.status, data: await res.json().catch(() => ({})) };
+  }
+
+  await test('POST /read absolute path in an additional directory returns content', async () => {
+    const target = path.join(extraDir, 'read-me.txt');
+    fs.writeFileSync(target, 'outside-read-ok');
+    const r = await postRead({ cwd: writeRoot, path: target, additionalDirectories: [extraDir] });
+    assert(r.status === 200, `Expected 200, got ${r.status}: ${JSON.stringify(r.data)}`);
+    assert(r.data.content === 'outside-read-ok', 'wrong content: ' + r.data.content);
+  });
+
+  await test('POST /read absolute outside path with no additionalDirectories is refused (with reason)', async () => {
+    const r = await postRead({ cwd: writeRoot, path: path.join(extraDir, 'read-me.txt') });
+    assert(r.status === 403, `Expected 403, got ${r.status}: ${JSON.stringify(r.data)}`);
+    assert(/outside/i.test(r.data.error || ''), 'error does not say outside: ' + r.data.error);
+  });
+
+  await test('POST /read absolute path outside the listed directories is refused (with reason)', async () => {
+    const stray = path.join(os.tmpdir(), 'prom-read-stray-' + Date.now() + '.txt');
+    fs.writeFileSync(stray, 'x');
+    try {
+      const r = await postRead({ cwd: writeRoot, path: stray, additionalDirectories: [extraDir] });
+      assert(r.status === 403, `Expected 403, got ${r.status}: ${JSON.stringify(r.data)}`);
+      assert(/outside/i.test(r.data.error || ''), 'error does not say outside: ' + r.data.error);
+    } finally { try { fs.rmSync(stray, { force: true }); } catch (e) { } }
+  });
+
+  await test('POST /read still refuses a dotfile inside an additional directory (with reason)', async () => {
+    fs.writeFileSync(path.join(extraDir, '.secret'), 'hidden');
+    const r = await postRead({ cwd: writeRoot, path: path.join(extraDir, '.secret'), additionalDirectories: [extraDir] });
+    assert(r.status === 403, `Expected 403, got ${r.status}: ${JSON.stringify(r.data)}`);
+    assert(/hidden|dot/i.test(r.data.error || ''), 'error does not say dot file: ' + r.data.error);
+  });
+
+  await test('POST /read relative path still reads under cwd (regression)', async () => {
+    fs.writeFileSync(path.join(writeRoot, 'rel-read.txt'), 'relative-read-ok');
+    const r = await postRead({ cwd: writeRoot, path: 'rel-read.txt' });
+    assert(r.status === 200, `Expected 200, got ${r.status}: ${JSON.stringify(r.data)}`);
+    assert(r.data.content === 'relative-read-ok', 'wrong content');
+  });
+
+  try { fs.rmSync(writeRoot, { recursive: true, force: true }); } catch (e) { }
+  try { fs.rmSync(extraDir, { recursive: true, force: true }); } catch (e) { }
 
   // ── Summary ────────────────────────────────────────────────────
   console.log(`\n${'═'.repeat(50)}`);

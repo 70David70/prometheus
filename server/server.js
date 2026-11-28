@@ -140,6 +140,32 @@ function validateCwd(requested) {
   return { ok: true, cwd: raw, explicit: true };
 }
 
+// ---------- additional directories (Phase 18) ----------
+// The client may send the folders the user allowed. They are untrusted input:
+// every entry is re-validated here before it can widen where writes may land.
+function validateAdditionalDirs(raw) {
+  if (raw === undefined || raw === null) return { ok: true, dirs: [] };
+  if (!Array.isArray(raw)) return { ok: false, reason: 'additionalDirectories must be an array of absolute paths.' };
+  if (raw.length > 20) return { ok: false, reason: 'Too many additional directories (max 20).' };
+  const cfg = path.join(os.homedir(), '.config', 'qwen-cockpit');
+  const dirs = [];
+  for (const entry of raw) {
+    const s = String(entry || '').trim().replace(/[\\/]+$/, '') || '/';
+    if (!path.isAbsolute(s)) return { ok: false, reason: 'additionalDirectories entries must be absolute paths: ' + entry };
+    if (s.split('/').includes('..')) return { ok: false, reason: 'additionalDirectories entries may not contain "..".' };
+    if (s === path.parse(s).root) return { ok: false, reason: 'A filesystem root cannot be an additional directory.' };
+    if (s === os.homedir()) return { ok: false, reason: 'The home folder cannot be an additional directory.' };
+    let real;
+    try { real = fs.realpathSync(s); } catch (e) { return { ok: false, reason: 'Additional directory does not exist: ' + s }; }
+    if (real === cfg || real.startsWith(cfg + path.sep)) return { ok: false, reason: 'The Prometheus config folder cannot be an additional directory.' };
+    let st;
+    try { st = fs.statSync(real); } catch (e) { return { ok: false, reason: 'Additional directory does not exist: ' + s }; }
+    if (!st.isDirectory()) return { ok: false, reason: 'Not a folder: ' + s };
+    dirs.push(real);
+  }
+  return { ok: true, dirs };
+}
+
 // ---------- folder search ----------
 async function findDirs(targetName, opts) {
   const root = (opts && opts.root) || os.homedir();
@@ -204,12 +230,30 @@ function buildTree(root, opts) {
 }
 
 // ---------- safe file read ----------
-function safeRead(requested, cwd) {
-  const root = path.resolve(cwd);
+function safeRead(requested, cwd, additionalDirs) {
   const raw = String(requested || "").trim();
   if (!raw) return { ok: false, reason: "Missing file path." };
+  const projectRoot = path.resolve(cwd);
 
-  const abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(root, raw);
+  // Phase 18: choose the root. Relative paths and absolute paths under the
+  // project stay project-rooted. Any other absolute path must live inside one
+  // of the additional directories (already re-validated by the route).
+  let root = projectRoot;
+  let abs;
+  if (path.isAbsolute(raw)) {
+    const target = path.resolve(raw);
+    if (target === projectRoot || target.startsWith(projectRoot + path.sep)) {
+      abs = target;
+    } else {
+      const extra = Array.isArray(additionalDirs) ? additionalDirs : [];
+      const home = extra.find(d => target === d || target.startsWith(d + path.sep));
+      if (!home) return { ok: false, reason: "Path is outside the project and the allowed additional directories: " + raw };
+      root = home;
+      abs = target;
+    }
+  } else {
+    abs = path.resolve(projectRoot, raw);
+  }
   const lexicalRel = path.relative(root, abs);
 
   if (lexicalRel === ".." || lexicalRel.startsWith(".." + path.sep) || path.isAbsolute(lexicalRel)) {
@@ -415,30 +459,54 @@ app.post('/read', async (request, reply) => {
   const c = validateCwd(payload.cwd);
   if (!c.ok) return reply.code(400).send({ error: c.reason });
   if (!payload.path) return reply.code(400).send({ error: 'Missing "path".' });
-  const r = safeRead(payload.path, c.cwd);
+  const ad = validateAdditionalDirs(payload.additionalDirectories);
+  if (!ad.ok) return reply.code(400).send({ error: ad.reason });
+  const r = safeRead(payload.path, c.cwd, ad.dirs);
   if (!r.ok) return reply.code(403).send({ error: r.reason });
   return r;
 });
 
 // ---------- safe file write (Forge writes through the bridge: no browser folder permission needed) ----------
-function safeWrite(requested, content, cwd) {
-  const parts = String(requested || '').trim().replace(/\\/g, '/').split('/').filter(Boolean);
-  if (!parts.length) return { ok: false, reason: 'Missing file path.' };
-  if (parts.some(p => p === '..' || p.toLowerCase() === '.git')) return { ok: false, reason: 'Unsafe path (.. or .git).' };
+function safeWrite(requested, content, cwd, additionalDirs) {
+  const raw = String(requested || '').trim().replace(/\\/g, '/');
+  if (!raw) return { ok: false, reason: 'Missing file path.' };
   if (typeof content !== 'string') return { ok: false, reason: 'Missing content.' };
   if (content.length > 800000) return { ok: false, reason: 'File too large to write through the bridge (>800 KB).' };
   let realRoot;
   try { realRoot = fs.realpathSync(cwd); } catch (e) { return { ok: false, reason: 'Project folder not found.' }; }
-  const abs = path.join(realRoot, ...parts);
+
+  // Choose the root. A relative path (or an absolute path under the project)
+  // stays project-rooted. Any other absolute path must live inside one of the
+  // additional directories the user allowed; the server re-checks it here.
+  const extra = Array.isArray(additionalDirs) ? additionalDirs : [];
+  let root = realRoot;
+  let parts;
+  if (path.isAbsolute(raw)) {
+    const target = path.resolve(raw);
+    if (target === realRoot || target.startsWith(realRoot + path.sep)) {
+      parts = path.relative(realRoot, target).split(path.sep).filter(Boolean);
+    } else {
+      const home = extra.find(d => target === d || target.startsWith(d + path.sep));
+      if (!home) return { ok: false, reason: 'Path is outside the project and the allowed additional directories: ' + raw };
+      root = home;
+      parts = path.relative(home, target).split(path.sep).filter(Boolean);
+    }
+  } else {
+    parts = raw.split('/').filter(Boolean);
+  }
+  if (!parts.length) return { ok: false, reason: 'Missing file path.' };
+  if (parts.some(p => p === '..' || p.toLowerCase() === '.git')) return { ok: false, reason: 'Unsafe path (.. or .git).' };
+  const abs = path.join(root, ...parts);
   try {
     let probe = path.dirname(abs);
     while (!fs.existsSync(probe)) probe = path.dirname(probe);
-    const rel = path.relative(realRoot, fs.realpathSync(probe));
-    if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return { ok: false, reason: 'Path escapes the project folder.' };
+    const rel = path.relative(root, fs.realpathSync(probe));
+    if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return { ok: false, reason: 'Path escapes the allowed folder.' };
     if (fs.existsSync(abs) && fs.lstatSync(abs).isSymbolicLink()) return { ok: false, reason: 'Refusing to write through a symlink.' };
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, content, 'utf8');
-    return { ok: true, path: parts.join('/') };
+    if (root === realRoot) return { ok: true, path: parts.join('/') };
+    return { ok: true, path: abs, absolute: true };
   } catch (e) { return { ok: false, reason: 'Write failed: ' + e.message }; }
 }
 
@@ -447,7 +515,9 @@ app.post('/write', async (request, reply) => {
   const c = validateCwd(payload.cwd);
   if (!c.ok) return reply.code(400).send({ error: c.reason });
   if (!c.explicit) return reply.code(400).send({ error: 'Set a project path first.' });
-  const r = safeWrite(payload.path, payload.content, c.cwd);
+  const ad = validateAdditionalDirs(payload.additionalDirectories);
+  if (!ad.ok) return reply.code(400).send({ error: ad.reason });
+  const r = safeWrite(payload.path, payload.content, c.cwd, ad.dirs);
   if (!r.ok) return reply.code(403).send({ error: r.reason });
   return r;
 });

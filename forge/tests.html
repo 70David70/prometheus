@@ -1,3 +1,4 @@
+<!-- forge/tests.html -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -33,6 +34,8 @@
     import { formatPrometheusMd, parsePrometheusMd, stripGenerated } from './js/core/prometheus-md.js';
     import { trimText, fitToBudget, estimateTokens } from './js/context/budget.js';
     import { logDelta, dropLatestIfDup } from './js/context/log.js';
+    import { classifyAction } from './js/core/safety.js';
+    import { getPermissionMode, setPermissionMode, getAdditionalDirs, addDirectory, removeDirectory, isPathAllowed } from './js/core/permissions.js';
 
     const output = document.getElementById('output');
     const summary = document.getElementById('summary');
@@ -349,6 +352,132 @@
       const r = parseAgentResponse('FILES:\n```python\n# FILE: a.py\nx = 1\n```');
       assert(r.files.length === 1 && r.files[0].filename === 'a.py', JSON.stringify(r.files));
       assert(r.files[0].code.trim() === 'x = 1', 'code=' + r.files[0].code);
+    });
+
+    // ── Safety classifier (Phase 18) ─────────────────────────────
+    section('Safety — classifyAction (Phase 18)');
+
+    await test('dangerous recursive rm is blocked (high danger)', () => {
+      const r = classifyAction({ type: 'command', command: 'rm -rf /home/david' }, []);
+      assert(r.allowed === false && r.danger === 'high', JSON.stringify(r));
+    });
+
+    await test('sudo is blocked', () => {
+      const r = classifyAction({ type: 'command', command: 'sudo apt install x' }, []);
+      assert(r.allowed === false, JSON.stringify(r));
+    });
+
+    await test('a safe command is allowed', () => {
+      const r = classifyAction({ type: 'command', command: 'ls -la' }, []);
+      assert(r.allowed === true && r.danger === 'low', JSON.stringify(r));
+    });
+
+    await test('a read-only tool is allowed with low danger', () => {
+      const r = classifyAction({ type: 'tool', toolName: 'repo_map' }, []);
+      assert(r.allowed === true && r.danger === 'low', JSON.stringify(r));
+    });
+
+    await test('a write inside an allowed dir is allowed', () => {
+      const r = classifyAction({ type: 'write', path: '/home/david/proj/a.js' }, ['/home/david/proj']);
+      assert(r.allowed === true, JSON.stringify(r));
+    });
+
+    await test('a write outside allowed dirs is blocked', () => {
+      const r = classifyAction({ type: 'write', path: '/etc/passwd' }, ['/home/david/proj']);
+      assert(r.allowed === false, JSON.stringify(r));
+    });
+
+    await test('a sibling prefix is not treated as inside the dir', () => {
+      const r = classifyAction({ type: 'write', path: '/home/david/proj-evil/a.js' }, ['/home/david/proj']);
+      assert(r.allowed === false, JSON.stringify(r));
+    });
+
+    // ── Project-relative paths (Phase 18 regression) ─────────────
+    section('Permissions — project-relative paths (Phase 18)');
+
+    await test('a project-relative write (app.js) is allowed', () => {
+      const r = classifyAction({ type: 'write', path: 'app.js' }, ['/home/david/proj']);
+      assert(r.allowed === true, JSON.stringify(r));
+    });
+
+    await test('a project-relative patch (src/main.js) is allowed', () => {
+      const r = classifyAction({ type: 'patch', path: 'src/main.js' }, ['/home/david/proj']);
+      assert(r.allowed === true, JSON.stringify(r));
+    });
+
+    await test('isPathAllowed accepts project-relative paths', () => {
+      assert(isPathAllowed('app.js') === true, 'app.js refused');
+      assert(isPathAllowed('src/main.js') === true, 'src/main.js refused');
+    });
+
+    // ── Permission manager (Phase 18) ────────────────────────────
+    section('Permissions — manager (Phase 18)');
+
+    await test('mode + directories round-trip; the bridge key is never touched', () => {
+      const PERM_KEY = 'prometheus-permissions';
+      const BRIDGE_KEY = 'qwen-cockpit-settings';
+      const permBefore = localStorage.getItem(PERM_KEY);
+      const bridgeBefore = localStorage.getItem(BRIDGE_KEY);
+      const TEST_DIR = '/tmp/perm-test-' + Date.now();
+      try {
+        const m0 = getPermissionMode();
+        assert(m0 === 'manual' || m0 === 'auto', 'unexpected default mode: ' + m0);
+        setPermissionMode('auto');
+        assert(getPermissionMode() === 'auto', 'auto mode did not persist');
+        setPermissionMode('manual');
+        assert(getPermissionMode() === 'manual', 'manual mode did not persist');
+
+        addDirectory(TEST_DIR);
+        assert(getAdditionalDirs().includes(TEST_DIR), 'directory not added');
+        addDirectory(TEST_DIR);
+        assert(getAdditionalDirs().filter(d => d === TEST_DIR).length === 1, 'directory duplicated on re-add');
+        assert(isPathAllowed(TEST_DIR + '/x.js') === true, 'isPathAllowed false for an added dir');
+        assert(isPathAllowed(TEST_DIR + '-evil/x.js') === false, 'path boundary not enforced');
+        removeDirectory(TEST_DIR);
+        assert(!getAdditionalDirs().includes(TEST_DIR), 'directory not removed');
+
+        assert(localStorage.getItem(BRIDGE_KEY) === bridgeBefore,
+          'permission writes corrupted the bridge settings key');
+      } finally {
+        removeDirectory(TEST_DIR);
+        if (permBefore === null) localStorage.removeItem(PERM_KEY);
+        else localStorage.setItem(PERM_KEY, permBefore);
+      }
+    });
+
+    section('Permissions — addDirectory validation (Phase 18)');
+
+    await test('addDirectory refuses a relative path (with the reason)', () => {
+      let msg = '';
+      try { addDirectory('notes/inside'); } catch (e) { msg = e.message; }
+      finally { removeDirectory('notes/inside'); }
+      assert(/full path/i.test(msg), 'expected full-path refusal, got: ' + msg);
+    });
+
+    await test('addDirectory refuses the filesystem root (with the reason)', () => {
+      let msg = '';
+      try { addDirectory('/'); } catch (e) { msg = e.message; }
+      finally { removeDirectory('/'); }
+      assert(/filesystem/i.test(msg), 'expected root refusal, got: ' + msg);
+    });
+
+    await test('addDirectory refuses ".." segments (with the reason)', () => {
+      let msg = '';
+      try { addDirectory('/home/x/../y'); } catch (e) { msg = e.message; }
+      finally { removeDirectory('/home/x/../y'); }
+      assert(/\.\./.test(msg), 'expected .. refusal, got: ' + msg);
+    });
+
+    await test('addDirectory strips a trailing slash so isPathAllowed matches', () => {
+      const TEST_DIR = '/tmp/perm-slash-' + Date.now();
+      try {
+        addDirectory(TEST_DIR + '/');
+        assert(getAdditionalDirs().includes(TEST_DIR), 'trailing slash not normalized');
+        assert(isPathAllowed(TEST_DIR + '/a.js') === true, 'normalized dir does not match a file inside it');
+      } finally {
+        removeDirectory(TEST_DIR);
+        removeDirectory(TEST_DIR + '/');
+      }
     });
 
     const total = passed + failed;

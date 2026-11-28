@@ -3,6 +3,7 @@ import { $ } from './dom.js';
 import { listThemes, applyTheme, currentThemeId } from '../../themes/index.js';
 import { getPrefs, setPref } from './prefs.js';
 import { getContextSettings, setContextSetting } from '../context/settings.js';
+import { getAdditionalDirs, addDirectory, removeDirectory, getPermissionMode, setPermissionMode } from '../core/permissions.js';
 
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -176,6 +177,70 @@ function buildProject(pane, a) {
   actionRow(pane, { title: 'Link folder', desc: 'Pick your project folder. This also sets the command path above automatically.', label: 'Link folder…', run: () => a.linkFolder(), after: () => { refresh(); syncPath(); } });
 }
 
+function buildPermissions(pane) {
+  head(pane, 'Permissions', 'Extra folders the AI may read and write, besides the project folder. Dangerous commands are always blocked.');
+  segRow(pane, {
+    title: 'Permission mode',
+    desc: 'Manual: ask before touching a folder that is not allowed yet. Auto: refuse it until you add the folder first.',
+    options: [['manual', 'Manual'], ['auto', 'Auto']],
+    get: () => getPermissionMode(),
+    set: (v) => setPermissionMode(v)
+  });
+
+  const listHost = el('div');
+  pane.append(listHost);
+  const renderList = () => {
+    listHost.textContent = '';
+    const dirs = getAdditionalDirs();
+    if (!dirs.length) {
+      const p = el('p', 'set-desc', 'No extra folders yet. The AI can only read and write inside the project folder.');
+      p.style.margin = '0 0 6px';
+      listHost.append(p);
+      return;
+    }
+    for (const dir of dirs) {
+      const r = el('div', 'set-row');
+      const text = el('div', 'set-text');
+      const t = el('div', 'set-title', dir);
+      t.style.wordBreak = 'break-all';
+      text.append(t);
+      const ctrl = el('div', 'set-ctrl');
+      const b = el('button', 'danger', 'Remove');
+      b.addEventListener('click', () => { removeDirectory(dir); renderList(); });
+      ctrl.append(b);
+      r.append(text, ctrl);
+      listHost.append(r);
+    }
+  };
+  renderList();
+
+  const { ctrl, status } = row(pane, 'Add a folder', 'Full path, e.g. /home/you/notes');
+  ctrl.classList.add('wide');
+  const input = el('input');
+  input.type = 'text';
+  input.placeholder = '/home/you/notes';
+  const addBtn = el('button', '', 'Add');
+  const doAdd = () => {
+    const raw = input.value.trim();
+    const clean = raw.replace(/\/+$/, '');
+    if (clean && getAdditionalDirs().includes(clean)) {
+      setStatus(status, 'info', 'Already allowed: ' + clean);
+      return;
+    }
+    try {
+      addDirectory(raw);
+      input.value = '';
+      setStatus(status, 'ok', 'Added: ' + clean);
+      renderList();
+    } catch (e) {
+      setStatus(status, 'bad', e.message);
+    }
+  };
+  addBtn.addEventListener('click', doAdd);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') doAdd(); });
+  ctrl.append(input, addBtn);
+}
+
 function buildLoop(pane) {
   head(pane, 'Auto-loop', 'What happens automatically after each AI reply while the loop is on.');
   for (const [id, title, desc] of [
@@ -238,7 +303,7 @@ export function openSettings({ showModal, actions }) {
   root.append(nav, pane);
 
   const sections = [
-    ['appearance', 'Appearance', buildAppearance], ['connection', 'Connection', buildConnection], ['project', 'Project folder', buildProject], ['context', 'AI context', buildContext], ['loop', 'Auto-loop', buildLoop], ['data', 'Memory & data', buildData]
+    ['appearance', 'Appearance', buildAppearance], ['connection', 'Connection', buildConnection], ['project', 'Project folder', buildProject], ['permissions', 'Permissions', buildPermissions], ['context', 'AI context', buildContext], ['loop', 'Auto-loop', buildLoop], ['data', 'Memory & data', buildData]
   ];
   const buttons = {};
   const show = (id) => {

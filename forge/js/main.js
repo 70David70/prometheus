@@ -41,6 +41,7 @@ import { setupContextMeter } from './ui/context-meter.js';
 import { applyPrefs, notify } from './ui/prefs.js';
 
 import { openSettings } from './ui/settings.js';
+import { addDirectory, getAdditionalDirs } from './core/permissions.js';
 import { openTools } from './ui/tools-modal.js';
 import { setupDrawer } from './ui/drawer.js';
 import { setGenerating as themeSetGenerating, emit as themeEmit, themeString } from '../themes/index.js';
@@ -2610,7 +2611,22 @@ function setupAppExtras() {
             }
         },
         fresh: { hint: 'Send the full context in the next prompt (after opening a new chat by hand)', run: () => { forceFullNext(); toast('The next prompt will carry the full context.'); } },
-        help: { hint: 'Keyboard shortcuts', run: showShortcuts }
+        'add-dir': {
+  hint: 'Allow a folder outside the project, e.g. /add-dir /home/you/notes', args: true,
+  run: (a) => {
+    const raw = String(a || '').trim();
+    if (!raw) { toast('Usage: /add-dir /full/path/to/folder'); return; }
+    const clean = raw.replace(/\/+$/, '');
+    if (clean && getAdditionalDirs().includes(clean)) { toast('Already allowed: ' + clean); return; }
+    try {
+      addDirectory(raw);
+      toast('Folder allowed: ' + clean);
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+},
+help: { hint: 'Keyboard shortcuts', run: showShortcuts }
     };
     composerApi = setupComposer(slashCommands);
     openContextPanel = setupContextMeter({ getLastPrompt: () => lastSentPrompt, showModal });

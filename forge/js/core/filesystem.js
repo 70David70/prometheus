@@ -6,6 +6,7 @@
 
 import { $, toast, downloadText } from '../ui/dom.js';
 import { bridgeSettings, bridgeHeaders } from '../agent/bridge.js';
+import { getAdditionalDirs } from './permissions.js';
 
 let projectDirHandle = null;
 
@@ -124,31 +125,72 @@ export function hasProjectFiles() { return !!bridgeCwd() || !!projectDirHandle; 
 async function bridgeWrite(path, content) {
   const cwd = bridgeCwd();
   if (!cwd) return null;
-  const rel = splitSafePath(path).join("/");
+  // An absolute path OUTSIDE the project root is sent as-is, together with the
+  // folders the user allowed; the server re-validates both (Phase 18). Every
+  // other path keeps the old project-relative behaviour.
+  const raw = String(path || "").trim().replace(/\\/g, "/");
+  const root = cwd.replace(/\/+$/, "");
+  const outside = raw.startsWith("/") && raw !== root && !raw.startsWith(root + "/");
+  let sendPath;
+  let extra = null;
+  if (outside) {
+    const parts = raw.split("/").filter(Boolean);
+    if (parts.some(p => p === "..")) throw new Error("Unsafe path containing '..'.");
+    if (parts.some(p => p.toLowerCase() === ".git")) throw new Error("Writing inside .git is blocked.");
+    sendPath = raw;
+    extra = getAdditionalDirs();
+  } else {
+    sendPath = splitSafePath(path).join("/");
+  }
+  const body = { cwd: cwd, path: sendPath, content: String(content == null ? "" : content) };
+  if (extra) body.additionalDirectories = extra;
   let res;
   try {
     res = await fetch(bridgeSettings.url + "/write", {
       method: "POST", headers: bridgeHeaders(),
-      body: JSON.stringify({ cwd: cwd, path: rel, content: String(content == null ? "" : content) })
+      body: JSON.stringify(body)
     });
-  } catch (e) { return null; }   // bridge unreachable: fall back to the folder handle
+  } catch (e) {
+    if (outside) throw new Error("Bridge unreachable; cannot write outside the project folder.");
+    return null;   // bridge unreachable: fall back to the folder handle
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.error) throw new Error(data.error || ("Bridge write failed (HTTP " + res.status + ")"));
-  window.CockpitAPI.emit('fileWritten', { path: rel, content: content });
-  return rel;
+  const written = data.path || sendPath;
+  window.CockpitAPI.emit('fileWritten', { path: written, content: content });
+  return written;
 }
 
 async function bridgeRead(path) {
   const cwd = bridgeCwd();
   if (!cwd) return null;
-  const rel = splitSafePath(path).join("/");
+  // Phase 18: an absolute path OUTSIDE the project root is sent as-is with the
+  // allowed folders; the server re-validates. Everything else stays project-relative.
+  const raw = String(path || "").trim().replace(/\\/g, "/");
+  const root = cwd.replace(/\/+$/, "");
+  const outside = raw.startsWith("/") && raw !== root && !raw.startsWith(root + "/");
+  let sendPath;
+  let extra = null;
+  if (outside) {
+    const parts = raw.split("/").filter(Boolean);
+    if (parts.some(p => p === "..")) throw new Error("Unsafe path containing '..'.");
+    sendPath = raw;
+    extra = getAdditionalDirs();
+  } else {
+    sendPath = splitSafePath(path).join("/");
+  }
+  const body = { cwd: cwd, path: sendPath };
+  if (extra) body.additionalDirectories = extra;
   let res;
   try {
     res = await fetch(bridgeSettings.url + "/read", {
       method: "POST", headers: bridgeHeaders(),
-      body: JSON.stringify({ cwd: cwd, path: rel })
+      body: JSON.stringify(body)
     });
-  } catch (e) { return null; }
+  } catch (e) {
+    if (outside) throw new Error("Bridge unreachable; cannot read outside the project folder.");
+    return null;
+  }
   const data = await res.json().catch(() => ({}));
   if (res.ok && typeof data.content === "string") return data.content;
   const msg = data.error || ("Bridge read failed (HTTP " + res.status + ")");

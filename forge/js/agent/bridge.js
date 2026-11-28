@@ -6,6 +6,7 @@
 import { $, toast, askUser } from '../ui/dom.js';
 import { scheduleSave } from '../core/state.js';
 import { workspaceStore } from '../core/store.js';
+import { getAdditionalDirs } from '../core/permissions.js';
 
 const SETTINGS_KEY = "qwen-cockpit-settings";
 
@@ -520,10 +521,17 @@ export async function autoSetProjectPath(name) {
 }
 
 export async function fetchFileContent(path, cwd) {
+    // Phase 18: an absolute path outside the project needs the allowed-folders list.
+    const raw = String(path || "").trim();
+    const root = String(cwd || "").trim().replace(/\/+$/, "");
+    const body = { path: path, cwd: cwd };
+    if (raw.startsWith("/") && root && raw !== root && !raw.startsWith(root + "/")) {
+        body.additionalDirectories = getAdditionalDirs();
+    }
     const res = await fetch(bridgeSettings.url + "/read", {
         method: "POST",
         headers: bridgeHeaders(),
-        body: JSON.stringify({ path: path, cwd: cwd })
+        body: JSON.stringify(body)
     });
     const data = await res.json().catch(function () { return {}; });
     if (!res.ok || data.error) {

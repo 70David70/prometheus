@@ -1,8 +1,14 @@
 PROMETHEUS — MASTER ENGINEERING HANDOFF
 =======================================
-Revision: 36
-Updated: 2026-11-28 (rev 36: handoff cleanup; Phase 7 follow-ups closed (pidfile, parser guard);
-reload-race diagnostic completed (not reproduced); Phase 8 approved and next.
+Revision: 39
+Updated: 2026-11-29 (rev 39: Phase 18 permission system COMPLETE — native out-of-project WRITES,
+READS and PATCHES all work end-to-end; manual-mode prompt; mode switch; /add-dir; Settings
+panel; frontend 41/41; bridge 33/33; Qwen gates (write + read) passed.
+rev 37: web-dev Phase 8 network mocking complete [web_mock; §31.16];
+Phase 9 chore-turn elimination complete [web_scenario {reload:true}; §31.17];
+deterministic suite 79/79; Qwen gates passed; replMode bug fixed [§10 RESOLVED];
+permission system design approved [§31.18].
+rev 36: handoff cleanup; Phase 7 follow-ups closed; reload-race probe completed.
 rev 35: pidfile + orphan reap for managed processes; parser FILE-hint guard
 against code expressions; web_process output cursor fix; web_scenario expect error message
 improved.
@@ -158,6 +164,10 @@ FILES-or-patch exclusivity guidance (§24.6); wrong-gotcha memory evidence recor
 error message improved.
 2026-11-28  Rev 36: handoff cleanup; Phase 7 follow-ups closed; reload-race probe completed
 (20/20, not reproduced); Phase 8 approved.
+2026-11-28  Rev 37: web-dev Phase 8 network mocking complete (§31.16); Phase 9 chore-turn
+elimination complete (§31.17); suite 79/79; replMode removed from web_eval/evalExpect (async
+promises were returned as {} due to Chrome ignoring awaitPromise when replMode:true); permission
+system design approved for global additionalDirectories with auto/manual modes.
 File paths: first-line comment hint inside a fence (`// FILE: x`, `# FILE:`, `<!-- FILE: -->`,
 `/* FILE: */`; the hint line is stripped from the written content), or a `FILE: path` line before
 the fence (leading `//` allowed). A block with no path gets a generic fallback name and is flagged.
@@ -295,10 +305,14 @@ F. WebSocket hub auth: /agent-ws upgrades from chrome-extension:// origins are a
 G. The extension holds the `debugger` permission. Chrome shows no infobar only because the launcher
    passes --silent-debugger-extension-api. On AI tabs only Input.*, Emulation.* and
    Page.enable/Page.setWebLifecycleState are used (§23.1).
-H. FILE WRITES: Forge writes and reads project files through the bridge (POST /write, POST /read)
-   rooted at the project path. server.js safeWrite resolves real paths and refuses "..", ".git",
-   symlink targets and anything escaping the root; content capped at 800 KB. /read refuses dot
-   files. The browser folder handle is only a fallback (§7J, §30.4).
+H. FILE WRITES/READS: Forge writes and reads project files through the bridge (POST /write,
+POST /read) rooted at the project path. Phase 18: BOTH routes also accept an absolute path
+inside a user-allowed additional directory; the client sends additionalDirectories and server.js
+re-validates every entry (absolute, exists, not root/home/config, no "..", max 20) before
+safeWrite/safeRead union it with the project root. safeWrite refuses "..", ".git", symlink
+targets and escapes (800 KB cap); safeRead refuses dot files, symlink escapes and >500 KB.
+Patches to outside folders work end-to-end because applyPatch reads then writes through the
+bridge. The browser folder handle is only a fallback (§7J, §30.4).
 
 ===============================================================================
 6. AGENT PROTOCOL AND CONTRACTS
@@ -385,11 +399,14 @@ L. New-session detection: implemented (SESSION_PROBE -> SESSION_INFO); end-to-en
    both providers.
 M. Forge UI: COMPLETE (§22). No automated UI tests.
 N. Chrome driver: COMPLETE and VERIFIED for Qwen. DeepSeek UNVERIFIED end to end.
-O. Browser control + web-dev plugin: phases 0-7 COMPLETE (§31). Phase 7 process management
-(§31.15): web_process (start/list/output/stop); deterministic suite 64/64; Qwen gate passed
-(the model started a Node server, web_process detected the ephemeral port URL, web_open +
-web_scenario passed, web_process stopped it cleanly). Phase 6 framework awareness (§31.14).
-The original in-Forge viewer idea was abandoned; Phase 8 is planned (§31.9).
+O. Browser control + web-dev plugin: phases 0-9 COMPLETE (§31). Phase 9 chore-turn elimination
+(§31.17): web_scenario {reload:true} resets page state before the flow, eliminating separate
+web_reload turns; deterministic suite 79/79. Phase 8 network mocking (§31.16): web_mock
+(add/list/remove/clear) via CDP Fetch domain; Qwen gate passed (16 tool calls, 0 pure
+web_reload). Phase 7 process management (§31.15).
+Permission system (§31.18) COMPLETE: native out-of-project writes + reads + patches, manual-mode
+prompt, mode switch in Settings, /add-dir slash command, Settings → Permissions panel, Qwen gates
+passed.
 
 ===============================================================================
 8. CASE STUDY — QWEN DOCK PROJECT SELECTION
@@ -412,7 +429,9 @@ NEXT, in order (finish and verify one step before the next):
 closing fence; project rename keeps its folder.
 2. Verify capture-loss detection end to end (reload an AI tab mid-reply; Forge should get a failed
 capture within about 3 s instead of waiting for the watchdog).
-3. Web-dev Phase 8: Network mocking via CDP Fetch domain (§31.9). Design approved 2026-11-28.
+3. Web-dev Phase 8 network mocking DONE (§31.16); Phase 9 chore-turn elimination DONE (§31.17).
+Permission system DONE (§31.18): writes/reads/patches outside the project root.
+Next: 30-minute regression (item 4).
 4. 30-minute regression: covered window, hidden AI tab, long reply, memory turn; then update README.
 5. Verify DeepSeek on the Chrome driver (throwaway account only).
 6. tests/chrome-driver.test.js (timeouts, CMD_RESULT routing, probe).
@@ -499,6 +518,7 @@ RESOLVED (kept so nobody re-proposes the old theory):
 - In-Forge viewer (original Phase 4) attempted and reverted: `web_present`'s separate window is the
   right watch surface; plugin UI must live in `plugins/<id>/client.js`, never `main.js`.
 - Parser FILE-hint guard: refuses filenames containing code-expression characters `( ) { } [ ] ' " \`` or spaces, forcing a generic fallback. Prevents junk files like `path.join` when the AI hallucinates code in the hint (verified 2026-11-28).
+- web_eval / evalExpect returned {} for any Promise (replMode:true made Chrome ignore awaitPromise; a 2x2 diagnostic isolated replMode, timeout was irrelevant). evalExpect also passed async expects VACUOUSLY ({} is truthy). FIXED by removing replMode from both; async work uses an async IIFE. 4 tests added; suite 68/68 (2026-11-28). Trade-off: let/const redeclaration across calls no longer works (var / globalThis.x still do); no test or call site relied on it.
 - Managed process orphan reap: server/processes.js now writes a pidfile in `~/.config/qwen-cockpit/managed-processes.json` and reaps orphans on startup. Linux verifies PID start time via `/proc` to avoid killing recycled PIDs; Windows uses best-effort `taskkill` (verified 2026-11-28).
 - Native FILES/FIND-REPLACE AND mcp-filesystem write_file/edit_file used for the same change
   (Phase 2.5 regression): FIXED by guidance, not by hiding tools: the OUTPUT section (item 5) and
@@ -692,11 +712,13 @@ B. What needs a reload/restart
    - After moving/renaming files under forge/: node scripts/check-forge-imports.js
 
 C. Tests (last results)
-   - node tests/bridge.test.js          22 tests, needs the server running. 22/22.
+   - node tests/bridge.test.js          33 tests, needs the server running. 33/33 (2026-11-29;
+includes 6 Phase 18 /write + 5 /read permission tests, all regressions, refusal reason assertions).
    - forge/tests.html                   open http://127.0.0.1:4321/tests.html. Parser/state logic
-                                        only. 26/26 (includes FILE-hint stripping).
-   - node plugins/web-dev/test/run.js   68 tests, needs the app + extension running (Node 18+). 68/68
-(2026-11-28, after the replMode fix; 7 web_mock tests pending Phase 8). Contents in §31.6.
+only. 41/41 (includes FILE-hint stripping + Phase 18 safety/permission tests + project-relative
+path regression + addDirectory validation).
+   - node plugins/web-dev/test/run.js   79 tests, needs the app + extension running (Node 18+). 79/79
+(2026-11-28, after Phase 8 network mocking and Phase 9 chore-turn elimination). Contents in §31.6.
    - node scripts/ws-probe.js           end-to-end over the WS hub; prints "CAPTURE complete N chars".
    - There is NO chrome-driver test yet (§9 NEXT).
 
@@ -1543,12 +1565,14 @@ lib/overlay.js, lib/tools.js, lib/serve.js, lib/auto-reload.js, lib/debug.js (ph
 lib/audit.js (phase 5: in-page offender + a11y/performance scanners, sent as text),
 lib/project-info.js (phase 6: framework/build detection, registers its own tool),
 lib/process.js (phase 7: web_process policy layer over the generic processes service),
+lib/mock.js (phase 8: per-tab mock registry + Fetch interception),
 fixture.html, fixture.js, test/run.js.
-Tools (23): web_cdp_probe, web_tabs, web_open, web_console, web_network, web_layout, web_eval,
+Tools (24): web_cdp_probe, web_tabs, web_open, web_console, web_network, web_layout, web_eval,
 web_screenshot, web_present, web_close, web_reload, web_overlay, web_act, web_wait_for,
 web_viewport, web_serve (in serve.js), web_debug, web_debug_wait (phase 3, tools.js + debug.js),
 web_scenario (phase 4, tools.js), web_responsive + web_audit (phase 5, tools.js + audit.js),
-web_project_info (phase 6, project-info.js), web_process (phase 7, process.js).
+web_project_info (phase 6, project-info.js), web_process (phase 7, process.js),
+web_mock (phase 8, mock.js).
 - web_open: pass url, OR dir (an absolute folder already served by web_serve), OR tabId. A NEWLY
   opened tab is reloaded once so the network log is complete (tabs attached by tabId are not
   reloaded). Pages opened by url/dir are auto-presented (§31.10). Returns tabId, title, ready,
@@ -1562,6 +1586,8 @@ web_project_info (phase 6, project-info.js), web_process (phase 7, process.js).
   snapshot plus a note about a missing viewport meta (mobile falls back to a 980px layout).
 - web_wait_for: selector | text | ready, bounded. web_eval: Runtime.evaluate with a timeout (default
 5 s), then Runtime.terminateExecution if hung; awaitPromise:true, returnByValue:true. replMode was
+REMOVED (2026-11-28): it made Chrome ignore awaitPromise and return the Promise object as {}. Async
+work must be wrapped in an async IIFE; a bare top-level await is now an explicit syntax error.
 REMOVED (2026-11-28): it made Chrome ignore awaitPromise and return the Promise object as {}. Async
 work must be wrapped in an async IIFE; a bare top-level await is now an explicit syntax error.
 - web_serve (lib/serve.js): static server per folder on loopback, first free port from 4323
@@ -1625,7 +1651,13 @@ script body refused; web_process npm install refused; web_process max-3 cap enfo
 output cursor semantics (returns new text once, then empty); web_scenario malformed expect step
 explains how to fix it; web_eval awaits an already-resolved promise; web_eval awaits a promise that
 settles later; web_eval awaits a real fetch (no mocks); web_act async expect is evaluated, not passed
-vacuously; allowlist bridge port; allowlist https.
+vacuously; web_mock registry add/list/remove/clear; web_mock fulfill status+body; web_mock JSON body + custom
+headers; web_mock fail simulates a network error; web_mock non-matching requests pass through;
+web_mock clear restores the real network (mock serves 500 first, then 200 after clear); web_mock
+cap of 10 + strict pattern validation (REASON text asserted); web_mock interception survives a page
+reload; web_reload reports ready only after the new document is loaded; web_scenario reload:true
+resets page state before the flow; web_mock add + web_scenario reload:true batch in ONE call;
+allowlist bridge port; allowlist https.
 Not covered: web_open `dir`, WEBDEV_AUTORELOAD=0 / AUTOPRESENT=0 / AUTOTRAP=0, audit/responsive
 screenshots:true path, patch+audit batching race (§10 P3).
 Phase history (all VERIFIED): Phase 0 probe chain + patch regression; Phase 1 observe tools;
@@ -1673,8 +1705,11 @@ accessibility, multi-viewport sweep; passed = zero HIGH findings); 6 framework a
 (§31.14) (`web_project_info`: read-only detection of framework, scripts, build output, serveDir);
 7 process management DONE (§31.15) (`web_process`: start/list/output/stop managed dev servers,
 URL detection from stdout, max-3 cap, script-body safety screening).
-Future phases (deferred, need explicit decision to re-open): 8 network mocking (CDP Fetch domain
-interception; design approved 2026-11-28, implementation next).
+8 network mocking DONE (§31.16) (`web_mock`: CDP Fetch interception, fulfill/fail, per-tab registry,
+request watchdog).
+9 chore-turn elimination DONE (§31.17) (`web_scenario {reload:true}`: confirms document swap,
+eliminates separate web_reload turns).
+Future phases: 18 permission system (§31.18) for out-of-project writes/commands.
 End-state workflow: the agent opens the app and presents it beside Forge; writes files, the page
 reloads, new sections glow; it reads the console, fixes a CSP error, runs a whole user flow in one
 call, arms an exception trap, gets a crime-scene report, patches the root cause, re-tests.
@@ -2054,7 +2089,224 @@ FOLLOW-UPS (all closed in rev 35/36)
 - Parser FILE-hint guard: DONE (rev 35).
 - Output cursor fix: DONE (rev 35).
 
-PHASE 8 STATUS: Design approved 2026-11-28. Implementation is the next step.
+===============================================================================
+31.16 PHASE 8 NETWORK MOCKING — COMPLETE (2026-11-28)
+===============================================================================
+Goal: let the AI test loading, error and empty states of a page whose backend does not exist yet,
+without writing a fake server. Mechanism in core (Fetch allowlist + immediate event flush +
+request watchdog), policy in the plugin (lib/mock.js).
+
+PRE-EXISTING BUG FOUND BY TEST-FIRST (fixed first, as its own change)
+The first Phase 8 attempt failed with web_eval returning {"type":"object","value":"{}"} for every
+async expression. The mock hits counters had incremented, so interception worked; the eval did not.
+None of the 64 existing tests gave web_eval a Promise, so that path had never been exercised.
+A 2x2 diagnostic in the service worker console (replMode x timeout) isolated it:
+  replMode:true  + timeout -> {}          replMode:false + timeout -> "resolved-ok"
+  replMode:true  no timeout -> {}         replMode:false no timeout -> "resolved-ok"
+=> replMode alone made Chrome ignore awaitPromise; timeout was irrelevant. §31.4's old claim that
+replMode gave "top-level await" was WRONG and is corrected.
+evalExpect had the same flag and was WORSE: passed = !!v, and {} is truthy, so an async expect
+reported passed:true VACUOUSLY. Fixed by removing replMode from webEval and evalExpect; the
+web_eval description now tells the model to wrap async work in an async IIFE (a bare top-level
+await is now an explicit syntax error instead of a silent {}). Trade-off: let/const REDECLARATION
+across calls no longer works (var / globalThis.x still do); no call site or test relied on it —
+evalValue, overlay, debug, audit/layout and the probe never used replMode. 4 tests added
+(3 async eval + 1 async-expect-not-vacuous). Suite went 64/64 -> 68/68 before Phase 8 resumed.
+
+CORE (extension/background.js generic section + server/browser-control.js)
+- server DOMAINS gains Fetch: ['enable','disable','continueRequest','fulfillRequest','failRequest'].
+  No auth methods, no body-read methods; handleAuthRequests is always false.
+- extension DEV_DENY: the blanket Fetch domain ban is REMOVED; the server array is the method gate.
+- Fetch.requestPaused added to the immediate devFlush trigger (a delayed pause hangs the request).
+- FETCH REQUEST WATCHDOG: devFetchPaused Map(tabId -> Map(requestId -> timer)), DEV_FETCH_MAX_MS
+  5000. Arms on Fetch.requestPaused; if the plugin has not ended the pause within 5 s the extension
+  sends Fetch.continueRequest itself and logs it. Disarmed in CDP_SEND only when Fetch.disable /
+  continueRequest / fulfillRequest / failRequest SUCCEEDS, and in devClear (every cleanup path).
+  Same principle as the Phase 3 pause watchdog: a request is never left hanging.
+
+PLUGIN (plugins/web-dev/lib/mock.js, new)
+- Per-tab registry Map(tabId -> {mocks Map(id->mock), seq, off, fetching}); one svc.subscribe per
+  tab, added alongside state.js's decoder (browser-control keeps a Set of callbacks).
+- add validates, stores, then re-issues Fetch.enable with ALL current patterns (requestStage
+  'Request'). remove re-issues; clear empties the registry and sends Fetch.disable.
+- Validation: urlPattern non-empty string <= 500 chars; regex metacharacters ( ) [ ] { } \ ^ $ | +
+  and whitespace REFUSED (it is a URL glob, not a regex). status integer 100..599. body <= 100 KB.
+  <= 20 headers, RFC token names, no CR/LF in values. errorReason must be in Network.ErrorReason.
+  Max 10 mocks per tab.
+- Matching mirrors CDP glob semantics (* -> .*, ? -> .) so the plugin picks the same mock CDP
+  paused for. A paused request matching nothing is CONTINUED (pass-through).
+- fulfill: responseCode + responseHeaders [{name,value}] + base64 body. A default
+  content-type: text/plain; charset=utf-8 is added ONLY when a body exists and none was given.
+  fail: Fetch.failRequest with the errorReason.
+- Explicit degradation: if applying a mock throws, a console marker names the mock and the error
+  and the request is CONTINUED — never a silent hang, never a silent success (§2D).
+- hits counter per mock, exposed by list. drop(tabId) unsubscribes on surface close.
+
+TESTS: 79/79 (2026-11-28). Test-first: the 7 web_mock tests were added before the tool and failed
+"Tool not found". Every test cleans up in finally (using call, not ok, so cleanup cannot mask the
+real assertion) because web_open REUSES the tab for the same URL and mocks are keyed by tabId — in
+the first attempt a failed assert skipped clear/close and mocks accumulated into the next test
+(count 6, then a false cap failure). Refusal tests assert the REASON text (§31.14 lesson).
+
+QWEN LOOP REGRESSION (VERIFIED 2026-11-28, scratch project prometheus-mock-test)
+An "items" app with NO backend and a deliberate it.name-vs-it.title bug. The AI: web_project_info ->
+wrote index.html + app.js -> web_serve + web_open batched -> web_mock fulfill */api/items with JSON ->
+web_reload -> web_scenario (wait PASSED, count===2 PASSED, text==='Alpha' FAILED for the right
+reason) -> native patch name->title + web_mock list -> web_reload -> web_scenario PASSED ->
+web_mock clear -> web_reload -> web_scenario error-state PASSED (real 404) -> web_mock fail
+ConnectionRefused -> web_reload -> web_scenario error-state PASSED -> web_mock clear {"cleared":1}.
+Counts (independently recounted from the transcript): 16 tool calls — 1 web_project_info, 1 web_serve,
+1 web_open, 5 web_mock, 4 web_reload, 4 web_scenario. ZERO shell commands, ZERO web_debug /
+web_debug_wait. Every reload and scenario stayed in SEPARATE replies as instructed, so the §10 P3
+race shape was avoided by design. Terminal memory compact completed.
+MEMORY QUALITY (K12): the checkpoint learned a CORRECT gotcha this time ("auto-reload did not clear
+the web_mock registry, which is helpful for persistent testing") — unlike Phase 5's wrong ones.
+OBSERVATION — FILES+patch DOUBLE-WRITE RECURRED (2nd occurrence, no code change): the fix reply
+emitted BOTH a FILES block (wrote app.js) AND a FIND/REPLACE patch (patched app.js) for the same
+change, despite the rev 32 guidance (§24.6, §31.13 obs 1). No harm here (the patch applied and the
+scenario passed), but it is fragile: a patch can fail when its FIND text was already replaced by the
+FILES write. Guidance already exists and the mechanism worked, so per §2F nothing was changed;
+recorded so the pattern stays visible. If it recurs a third time, consider a mechanism-level guard
+(e.g. reject a patch whose target file was written in the same reply) rather than more prompt text.
+PHASE 8 IS COMPLETE: deterministic suite 79/79 + Qwen gate passed + §31.1 ownership grep clean.
+
+===============================================================================
+31.17 PHASE 9 CHORE-TURN ELIMINATION — COMPLETE (2026-11-28)
+===============================================================================
+Goal: eliminate chore turns (separate web_reload calls) when the AI needs to reset page state
+before a scenario. Mechanism: web_scenario {reload:true} confirms the document actually swapped
+(not just readyState === 'complete' on the old document), then runs the flow.
+
+IMPLEMENTATION
+web_scenario gained a `reload: true` parameter. When set:
+1. state.clear(st) wipes console/network buffers
+2. svc.send(tabId, 'Page.reload', {ignoreCache: false}, 10000)
+3. sleep(300) for navigation to start
+4. waitReady(svc, tabId, 8000) polls until the NEW document says complete
+5. reloaded = true flag in the result
+
+The waitReady logic stamps the old document with a unique __reloadStamp, then polls until the stamp
+is gone AND readyState === 'complete'. This confirms the document actually swapped, not just that
+some document says complete. If it can't confirm within 8 s, it reports ready:false (explicit
+failure, §2D).
+
+TESTS: 79/79 (2026-11-28). Three new tests:
+1. web_reload reports ready only after the new document is loaded (slow document with 700 ms
+   script execution; ready:true but __slowDocReady must be true)
+2. web_scenario reload:true resets page state before the flow (click adds 1, reload resets to 0,
+   scenario expects 0 then adds 1 again; passes only if reload actually reset)
+3. web_mock add + web_scenario reload:true batch in ONE call (mock active, reload, scenario
+   fetches the mocked endpoint; proves the mock survives the reload)
+
+EFFICIENCY RESULT
+The original Qwen gate (prometheus-mock-test, 8-step mock workflow) used 16 tool calls across
+~13 replies, with 4 pure web_reload chore turns. With reload:true, the same workflow uses ~12
+calls and ~8 replies. The AI can batch mock setup + scenario in one reply without worrying about
+stale state.
+
+QWEN LOOP REGRESSION (VERIFIED 2026-11-28, scratch project prometheus-chore-test)
+Same prompt as Phase 8 but with reload:true in every scenario. The AI: web_project_info ->
+wrote index.html + app.js -> web_serve + web_open batched -> web_mock add + web_scenario
+{reload:true} batched -> native patch + web_mock list + web_scenario {reload:true} batched ->
+web_mock clear + web_scenario {reload:true} batched -> web_mock add fail + web_scenario
+{reload:true} batched -> web_mock clear.
+Counts: 14 tool calls — 1 web_project_info, 1 web_serve, 1 web_open, 5 web_mock, 0 web_reload,
+4 web_scenario. ZERO pure web_reload chore turns. The mock + scenario batching worked exactly as
+designed.
+OBSERVATION: The AI initially tried to write to /home/David/prometheus-chore-test but the loaded
+Forge project was /home/David/prometheus-mock-test, so the FILES block wrote to
+/home/David/prometheus-mock-test/home/David/prometheus-chore-test/ (nested). The AI recovered by
+moving the files with shell commands. This exposed a real design gap: the AI cannot write outside
+the loaded project root without shell commands. The permission system (§31.18) addresses this.
+
+PHASE 9 IS COMPLETE: deterministic suite 79/79 + Qwen gate passed + chore turns eliminated.
+
+===============================================================================
+31.18 PERMISSION SYSTEM DESIGN — APPROVED (2026-11-28)
+===============================================================================
+Goal: let the AI write, read and run commands in directories OUTSIDE the loaded project root
+without resorting to shell commands. Model: Claude Code's permission system with a deterministic
+rule-based classifier instead of an LLM.
+
+DECISIONS (approved 2026-11-28)
+1. Global `additionalDirectories` array in settings (not per-workspace). Persisted in localStorage.
+IMPLEMENTATION NOTE (2026-11-29): stored under its own key 'prometheus-permissions', NOT
+qwen-cockpit-settings — deliberate deviation: the bridge key is load-bearing; tests assert the
+permission code never touches it.
+2. Two modes: manual (default, prompt for out-of-project operations) and auto (classifier decides).
+3. In auto mode, a deterministic rule-based classifier evaluates each operation:
+   - Path inside project root OR additionalDirectories -> allow
+   - Dangerous command (rm -rf, sudo, mkfs, dd, chmod on root/home, etc.) -> ALWAYS prompt, even
+     in auto mode (the blocklist is the policy, not the classifier)
+   - Read-only tool (repo_map, search_code, read_code, check_syntax, web_project_info) -> allow
+   - Otherwise -> allow (the default is permissive, the blocklist is restrictive)
+4. In manual mode, every out-of-project write/patch/command prompts.
+5. The approval gate shows the FULL PATH (not just the directory name) so the user sees exactly
+   what will be touched.
+6. Slash command `/add-dir <path>` adds a directory to additionalDirectories.
+7. Server-side enforcement: the client sends additionalDirectories with each /write and /run
+   request; the server validates the target path against the list. Defense in depth.
+
+IMPLEMENTATION PLAN (next phase)
+1. forge/js/core/permissions.js: getAdditionalDirs(), isPathAllowed(path), requestPermission()
+2. forge/js/core/safety.js: classifyAction(action) -> {allowed, reason, danger}
+3. Integrate into loop.js: before executing files/patches/commands/tools, check permissions
+4. UI: permission modal (blocking dialog), settings panel for allowed directories and mode
+5. Server: server.js /write and /run validate against client-provided additionalDirectories
+6. Slash command /add-dir in forge/js/ui/palette.js
+7. Tests: permission classification, server-side validation, UI modal
+
+TESTS TO WRITE FIRST
+- permissions.js: isPathAllowed returns true for paths inside project root, inside additional
+  directories, false for paths outside both
+- safety.js: classifyAction returns {allowed:false} for rm -rf, sudo, mkfs, dd; {allowed:true}
+  for read-only tools, writes inside allowed directories
+- server.js: /write refuses paths outside the union of cwd and additionalDirectories
+- UI: permission modal appears for out-of-project writes in manual mode, does not appear in auto
+  mode for allowed paths
+
+WHAT WE ARE NOT DOING
+- LLM-based classifier (too expensive, 15-28% token overhead per Claude Code docs)
+- "Accept edits" mode (our manual/auto binary is sufficient)
+- "Dangerously skip" mode (deny rules always enforced)
+- Git remote trust (we are not git-centric)
+
+PHASE 18 STATUS: COMPLETE (2026-11-29). Native out-of-project WRITES, READS and PATCHES work
+end-to-end; manual-mode prompt fires; mode switch live; Qwen gates passed (write gate: FILES block
+with absolute outside path + cat verify; read/patch gate: outside patch lands, cat confirms new
+content).
+- Client checks: safety.js classifyAction + permissions.js isPathAllowed treat project-relative
+paths as inside-project (fixed the bug that refused every normal write like 'app.js'); absolute
+paths checked against project root + additionalDirectories. addDirectory validates (absolute,
+refuses '/' and '..', strips trailing slash). Frontend tests 41/41.
+- UI: Settings -> Permissions (Manual/Auto switch via segRow, list/add/remove extra folders with
+validation and clear reasons); /add-dir slash command in main.js slashCommands (NOT palette.js as
+the plan said); approval gate shows FULL paths; loop.js askOutsidePermission shows "Allow & remember
+folder / Refuse" for manual-mode outside writes/patches (Allow adds the parent folder so the server
+accepts it; allow-once is impossible without weakening the server, deliberate deviation from decision 4).
+- Server: validateAdditionalDirs re-validates the client list; safeWrite AND safeRead union project
+root + allowed dirs and keep all rails ('..', '.git', symlink probe + symlink-target refusal,
+800 KB write / 500 KB read, dotfiles). Bridge tests 33/33 (6 write + 5 read tests incl. regressions,
+refusal reason assertions).
+- Client: filesystem.js bridgeWrite AND bridgeRead send absolute outside paths as-is +
+additionalDirectories; relative and absolute-under-project paths unchanged. bridge.js fetchFileContent
+(read_files) also carries the list for absolute outside paths. Outside patches work end-to-end via
+applyPatch. VERIFIED in the running app: outside write + read + patch all land at the true path
+(cat confirmed), unlisted outside paths refused 403 with reason, regressions intact, NO nested
+folder created.
+- Guidance: sections.js OUTPUT item 5 + the tools section text tell the AI to use native blocks for
+allowed outside folders; filesystem tools are a fallback; a refused outside write points to /add-dir.
+Storage: separate localStorage key 'prometheus-permissions' (deliberate deviation from decision 1;
+the bridge key qwen-cockpit-settings is never touched — tests assert it).
+DELIBERATE DEVIATIONS from the approved design:
+(1) Storage key 'prometheus-permissions' instead of 'qwen-cockpit-settings' (decision 1).
+(2) Dangerous commands are REFUSED, not prompted, in both modes: the server /run blocklist refuses
+them unconditionally, so a prompt would offer an approval the server then rejects.
+(3) /run unchanged: commands already reach outside paths via absolute arguments (the write gate's
+cat command proved it); there is no per-command cwd to gate.
+(4) Manual "Allow" REMEMBERS the folder (allow-once would be refused by the server union).
+UNVERIFIED: read_files for outside folders through the smart reader (retrieval.js not read this
+session; the fetchFileContent fallback is wired and tested).
 ===============================================================================
 END OF HANDOFF
 ===============================================================================
