@@ -4,6 +4,7 @@ import { listThemes, applyTheme, currentThemeId } from '../../themes/index.js';
 import { getPrefs, setPref } from './prefs.js';
 import { getContextSettings, setContextSetting } from '../context/settings.js';
 import { getAdditionalDirs, addDirectory, removeDirectory, getPermissionMode, setPermissionMode } from '../core/permissions.js';
+import { pickFolderForPermission } from '../agent/bridge.js';
 
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -214,14 +215,19 @@ function buildPermissions(pane) {
   };
   renderList();
 
-  const { ctrl, status } = row(pane, 'Add a folder', 'Full path, e.g. /home/you/notes');
+  const { ctrl, status } = row(pane, 'Add a folder', 'Pick a folder or type a full path, e.g. /home/you/notes.');
   ctrl.classList.add('wide');
   const input = el('input');
   input.type = 'text';
   input.placeholder = '/home/you/notes';
+  input.style.flex = '1';
+  input.style.minWidth = '0';
+  const pickBtn = el('button', '', 'Pick folder…');
+  pickBtn.title = 'Open the native folder picker';
   const addBtn = el('button', '', 'Add');
   const doAdd = () => {
     const raw = input.value.trim();
+    if (!raw) { setStatus(status, 'bad', 'Type a path or click Pick folder…'); return; }
     const clean = raw.replace(/\/+$/, '');
     if (clean && getAdditionalDirs().includes(clean)) {
       setStatus(status, 'info', 'Already allowed: ' + clean);
@@ -236,9 +242,37 @@ function buildPermissions(pane) {
       setStatus(status, 'bad', e.message);
     }
   };
+  const doPick = async () => {
+    pickBtn.disabled = true;
+    pickBtn.textContent = 'Picking…';
+    try {
+      const r = await pickFolderForPermission();
+      if (r.ok === true) {
+        const clean = r.path.replace(/\/+$/, '');
+        if (getAdditionalDirs().includes(clean)) {
+          setStatus(status, 'info', 'Already allowed: ' + clean);
+          return;
+        }
+        try {
+          addDirectory(r.path);
+          setStatus(status, 'ok', 'Added: ' + clean);
+          renderList();
+        } catch (e) {
+          setStatus(status, 'bad', e.message);
+        }
+      } else if (r.ok === false) {
+        setStatus(status, 'bad', r.msg);
+      }
+      // ok === null (cancelled): do nothing
+    } finally {
+      pickBtn.disabled = false;
+      pickBtn.textContent = 'Pick folder…';
+    }
+  };
+  pickBtn.addEventListener('click', doPick);
   addBtn.addEventListener('click', doAdd);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') doAdd(); });
-  ctrl.append(input, addBtn);
+  ctrl.append(input, pickBtn, addBtn);
 }
 
 function buildLoop(pane) {

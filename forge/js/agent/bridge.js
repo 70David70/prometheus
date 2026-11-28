@@ -520,6 +520,47 @@ export async function autoSetProjectPath(name) {
     }
 }
 
+// Phase 18 QoL: pick a folder via the native picker and resolve its absolute
+// path through the bridge. Returns { ok: true|false|null, path?, msg }.
+// ok=null means the user cancelled. Does NOT add the folder — caller decides.
+export async function pickFolderForPermission() {
+  if (!('showDirectoryPicker' in window)) {
+    return { ok: false, msg: 'Folder picker not supported in this browser. Type the path manually.' };
+  }
+  let handle;
+  try {
+    handle = await window.showDirectoryPicker({ mode: 'read' });
+  } catch (e) {
+    if (e && e.name === 'AbortError') return { ok: null, msg: 'Cancelled' };
+    return { ok: false, msg: e ? e.message : 'Picker failed' };
+  }
+  if (!(await checkBridgeConnection(true))) {
+    return { ok: false, msg: 'Bridge offline — cannot resolve the folder path. Connect the bridge or type the path manually.' };
+  }
+  try {
+    const res = await fetch(
+      bridgeSettings.url + '/find?name=' + encodeURIComponent(handle.name),
+      { headers: bridgeHeaders() }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) return { ok: false, msg: 'Bridge rejected the token.' };
+    if (!res.ok || !Array.isArray(data.matches) || !data.matches.length) {
+      return { ok: false, msg: 'Could not find "' + handle.name + '" under your home folder. Type the full path manually.' };
+    }
+    if (data.matches.length === 1) {
+      return { ok: true, path: data.matches[0], msg: data.matches[0] };
+    }
+    const list = data.matches.map((m, i) => (i + 1) + '. ' + m).join('\n');
+    const choice = await askUser('Several folders match "' + handle.name + '". Type a number:\n\n' + list, '1');
+    const idx = parseInt(choice, 10) - 1;
+    const chosen = data.matches[idx];
+    if (!chosen) return { ok: null, msg: 'No folder chosen' };
+    return { ok: true, path: chosen, msg: chosen };
+  } catch (e) {
+    return { ok: false, msg: 'Path resolution failed: ' + e.message };
+  }
+}
+
 export async function fetchFileContent(path, cwd) {
     // Phase 18: an absolute path outside the project needs the allowed-folders list.
     const raw = String(path || "").trim();

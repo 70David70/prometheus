@@ -1,4 +1,4 @@
-// forge/js/dom.js
+// forge/js/ui/dom.js
 
 export const $ = (id) => document.getElementById(id);
 

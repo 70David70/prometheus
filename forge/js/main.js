@@ -18,7 +18,8 @@ import {
     loadRequestedFiles, loadProjectTree,
     clearRequestedFilesBlock,
     showTerminal, hideTerminal, interruptActiveCommand,
-    newJobId, postRun, fetchTools, executeTool, fetchFileContent, autoSetProjectPath
+    newJobId, postRun, fetchTools, executeTool, fetchFileContent, autoSetProjectPath,
+    pickFolderForPermission
 } from './agent/bridge.js';
 import {
     getProjectDirHandle, hasProjectFiles, restoreDirectoryHandle, selectProjectDirectory, renameDirHandle,
@@ -2612,10 +2613,22 @@ function setupAppExtras() {
         },
         fresh: { hint: 'Send the full context in the next prompt (after opening a new chat by hand)', run: () => { forceFullNext(); toast('The next prompt will carry the full context.'); } },
         'add-dir': {
-  hint: 'Allow a folder outside the project, e.g. /add-dir /home/you/notes', args: true,
-  run: (a) => {
+  hint: 'Allow a folder. No path = open picker. E.g. /add-dir /home/you/notes', args: true,
+  run: async (a) => {
     const raw = String(a || '').trim();
-    if (!raw) { toast('Usage: /add-dir /full/path/to/folder'); return; }
+    if (!raw) {
+      // No path typed: open the native folder picker.
+      const r = await pickFolderForPermission();
+      if (r.ok === true) {
+        const clean = r.path.replace(/\/+$/, '');
+        if (getAdditionalDirs().includes(clean)) { toast('Already allowed: ' + clean); return; }
+        try { addDirectory(r.path); toast('Folder allowed: ' + clean); }
+        catch (e) { toast(e.message); }
+      } else if (r.ok === false) {
+        toast(r.msg);
+      }
+      return;
+    }
     const clean = raw.replace(/\/+$/, '');
     if (clean && getAdditionalDirs().includes(clean)) { toast('Already allowed: ' + clean); return; }
     try {
