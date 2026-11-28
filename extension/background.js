@@ -1,4 +1,3 @@
-//extension/background.js
 // Prometheus Chrome driver: WS relay, tab management, CDP trusted input,
 // unthrottled capture ticks, and a full throttle-diagnostics subsystem.
 const AI_HOSTS = ['chat.qwen.ai', 'chat.deepseek.com'];
@@ -445,10 +444,12 @@ const devOpened = new Set();     // tabs we opened (the only ones CDP_CLOSE may 
 const devQueues = new Map();     // tabId -> { events, dropped, timer }
 const devPaused = new Map();     // tabId -> watchdog timer (a dev tab must never stay paused)
 const DEV_PAUSE_MAX_MS = 5000;   // hard backstop: auto-resume any pause the plugin did not end
+const devFetchPaused = new Map();   // tabId -> Map(requestId -> timer): a paused request must never hang the page
+const DEV_FETCH_MAX_MS = 5000;   // hard backstop: auto-continue any Fetch pause the plugin did not end
 const DEV_LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 const DEV_BRIDGE_PORT = '4321';  // Forge itself must never become a surface
 const DEV_BATCH_MS = 200, DEV_BATCH_MAX = 50, DEV_QUEUE_MAX = 400, DEV_EVENT_MAX_CHARS = 100000;
-const DEV_DENY = /^(Storage|DOMStorage|IndexedDB|CacheStorage|Target|Browser|SystemInfo|IO|Fetch|Security)\.|^Network\.\w*Cookie|^DOM\.setFileInputFiles$|^Page\.(getCookies|setDownloadBehavior|close|crash)$/;
+const DEV_DENY = /^(Storage|DOMStorage|IndexedDB|CacheStorage|Target|Browser|SystemInfo|IO|Security)\.|^Network\.\w*Cookie|^DOM\.setFileInputFiles$|^Page\.(getCookies|setDownloadBehavior|close|crash)$/;
 
 function devUrlOk(raw) {
     try {
@@ -458,12 +459,26 @@ function devUrlOk(raw) {
     } catch (e) { return false; }
 }
 
+function devFetchDone(tabId, requestId) {
+    const m = devFetchPaused.get(tabId);
+    if (!m || requestId == null) return;
+    const t = m.get(requestId);
+    if (t) { clearTimeout(t); m.delete(requestId); }
+    if (!m.size) devFetchPaused.delete(tabId);
+}
+function devFetchClear(tabId) {
+    const m = devFetchPaused.get(tabId);
+    if (!m) return;
+    for (const t of m.values()) clearTimeout(t);
+    devFetchPaused.delete(tabId);
+}
 function devClear(tabId) {
     const q = devQueues.get(tabId);
     if (q && q.timer) clearTimeout(q.timer);
     devQueues.delete(tabId);
     const pt = devPaused.get(tabId);
     if (pt) { clearTimeout(pt); devPaused.delete(tabId); }
+    devFetchClear(tabId);
 }
 
 function devFlush(tabId) {
@@ -506,6 +521,21 @@ chrome.debugger.onEvent.addListener((src, method, params) => {
         const pt = devPaused.get(tabId);
         if (pt) { clearTimeout(pt); devPaused.delete(tabId); }
     }
+    // Fetch watchdog (phase 8): a paused request must never hang the page. Whatever armed
+    // the pause gets DEV_FETCH_MAX_MS to fulfill/fail/continue it; after that the extension
+    // continues it itself. Cleared when the plugin's Fetch command lands (see CDP_SEND).
+    if (method === 'Fetch.requestPaused' && params && params.requestId) {
+        let m = devFetchPaused.get(tabId);
+        if (!m) { m = new Map(); devFetchPaused.set(tabId, m); }
+        const rid = params.requestId;
+        if (!m.has(rid)) {
+            m.set(rid, setTimeout(() => {
+                m.delete(rid);
+                chrome.debugger.sendCommand({ tabId }, 'Fetch.continueRequest', { requestId: rid }).catch(() => { });
+                logEvent(tabId, 'devsurface', 'fetch watchdog: auto-continued a request after ' + DEV_FETCH_MAX_MS + 'ms');
+            }, DEV_FETCH_MAX_MS));
+        }
+    }
     // scriptParsed fires for EVERY script on enable and on every load: pure flood here.
     // Sources are fetched on demand with Debugger.getScriptSource, so drop it.
     if (method === 'Debugger.scriptParsed') return;
@@ -527,8 +557,9 @@ chrome.debugger.onEvent.addListener((src, method, params) => {
     if (!q) { q = { events: [], dropped: 0, timer: null }; devQueues.set(tabId, q); }
     if (q.events.length >= DEV_QUEUE_MAX) { q.events.shift(); q.dropped++; }
     q.events.push({ method, params: p });
-    // Debugger.paused flushes at once so the plugin can capture inside the watchdog window.
-    if (q.events.length >= DEV_BATCH_MAX || method === 'Page.frameNavigated' || method === 'Debugger.paused') devFlush(tabId);
+    // Debugger.paused and Fetch.requestPaused flush at once so the plugin can act inside
+    // the watchdog window; a delayed pause event would hang the page or the request.
+    if (q.events.length >= DEV_BATCH_MAX || method === 'Page.frameNavigated' || method === 'Debugger.paused' || method === 'Fetch.requestPaused') devFlush(tabId);
     else if (!q.timer) q.timer = setTimeout(() => devFlush(tabId), DEV_BATCH_MS);
 });
 
@@ -587,6 +618,11 @@ async function handleCdp(msg) {
             if (!/^[A-Z][A-Za-z]+\.[A-Za-z]+$/.test(method) || DEV_DENY.test(method)) return reply(false, 'CDP method refused: ' + method);
             if (method === 'Page.navigate' && !devUrlOk(msg.params && msg.params.url)) return reply(false, 'Refused: navigation target is not allowed.');
             const r = await chrome.debugger.sendCommand({ tabId }, method, msg.params || {});
+            // The plugin ended this Fetch pause (or all of them): disarm the watchdog.
+            if (method === 'Fetch.disable') devFetchClear(tabId);
+            else if (method === 'Fetch.continueRequest' || method === 'Fetch.fulfillRequest' || method === 'Fetch.failRequest') {
+                devFetchDone(tabId, msg.params && msg.params.requestId);
+            }
             return reply(true, r === undefined ? {} : r);
         }
 

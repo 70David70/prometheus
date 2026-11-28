@@ -1,3 +1,4 @@
+// plugins/web-dev/lib/process.js
 'use strict';
 // web_process tool: policy layer over the generic processes service.
 // Only allows scripts that exist in package.json, refuses install commands,

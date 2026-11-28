@@ -828,6 +828,227 @@ async function test(name, fn) {
     await ok('web_close', { tabId: t });
   });
 
+  // ---- phase 8 step 1: isolate web_eval's async path (NO mocks involved) ----
+  await test('web_eval: awaits an already-resolved promise', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    try {
+      const r = await ok('web_eval', { tabId: t, expression: "Promise.resolve('resolved-ok')" });
+      assert(r.ok && r.value === 'resolved-ok', 'expected the resolved string, got: ' + JSON.stringify(r));
+    } finally { try { await call('web_close', { tabId: t }); } catch (e) { } }
+  });
+
+  await test('web_eval: awaits a promise that settles later', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    try {
+      const r = await ok('web_eval', { tabId: t, expression: "new Promise(function (res) { setTimeout(function () { res('later-ok'); }, 300); })" });
+      assert(r.ok && r.value === 'later-ok', 'expected the settled string, got: ' + JSON.stringify(r));
+    } finally { try { await call('web_close', { tabId: t }); } catch (e) { } }
+  });
+
+  await test('web_eval: awaits a real fetch (no mocks)', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    try {
+      const r = await ok('web_eval', { tabId: t, expression: "(async () => { const res = await fetch('/fixture.js'); return 'status:' + res.status; })()" });
+      assert(r.ok && r.value === 'status:200', 'expected status:200, got: ' + JSON.stringify(r));
+    } finally { try { await call('web_close', { tabId: t }); } catch (e) { } }
+  });
+
+  await test('web_act: an async expect is evaluated, not passed vacuously', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    try {
+      const bad = await ok('web_act', { tabId: t, action: 'hover', selector: '#rect', expect: "(async () => { return false; })()" });
+      assert(bad.expect && bad.expect.passed === false, 'a FALSE async expect must fail: ' + JSON.stringify(bad.expect));
+      const good = await ok('web_act', { tabId: t, action: 'hover', selector: '#rect', expect: "(async () => { return true; })()" });
+      assert(good.expect && good.expect.passed === true, 'a TRUE async expect must pass: ' + JSON.stringify(good.expect));
+    } finally { try { await call('web_close', { tabId: t }); } catch (e) { } }
+  });
+
+  // ---- phase 8 step 2: network mocking (web_mock, CDP Fetch domain) ----
+  await test('web_mock: add/list/remove/clear manage the registry', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    try {
+      const m1 = await ok('web_mock', { tabId: t, action: 'add', urlPattern: '*/reg-a', respond: 'fulfill', body: 'a' });
+      const m2 = await ok('web_mock', { tabId: t, action: 'add', urlPattern: '*/reg-b', respond: 'fail' });
+      assert(Number.isInteger(m1.id) && Number.isInteger(m2.id) && m1.id !== m2.id, 'ids: ' + JSON.stringify([m1, m2]));
+      const l = await ok('web_mock', { tabId: t, action: 'list' });
+      assert(l.count === 2, 'count: ' + JSON.stringify(l));
+      const rem = await ok('web_mock', { tabId: t, action: 'remove', id: m1.id });
+      assert(rem.removed === true, 'remove: ' + JSON.stringify(rem));
+      const l2 = await ok('web_mock', { tabId: t, action: 'list' });
+      assert(l2.count === 1 && l2.mocks[0].id === m2.id, 'after remove: ' + JSON.stringify(l2));
+      const c = await ok('web_mock', { tabId: t, action: 'clear' });
+      assert(c.cleared === 1, 'clear: ' + JSON.stringify(c));
+      const l3 = await ok('web_mock', { tabId: t, action: 'list' });
+      assert(l3.count === 0, 'after clear: ' + JSON.stringify(l3));
+    } finally {
+      try { await call('web_mock', { tabId: t, action: 'clear' }); } catch (e) { }
+      try { await call('web_close', { tabId: t }); } catch (e) { }
+    }
+  });
+
+  await test('web_mock: fulfill serves the status and body', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    try {
+      await ok('web_mock', { tabId: t, action: 'add', urlPattern: '*/mock-target', respond: 'fulfill', status: 200, body: 'mocked-body' });
+      const r = await ok('web_eval', { tabId: t, expression: "(async () => { const res = await fetch('/mock-target'); return res.status + '|' + await res.text(); })()" });
+      assert(r.ok && r.value === '200|mocked-body', 'mock not served: ' + JSON.stringify(r));
+    } finally {
+      try { await call('web_mock', { tabId: t, action: 'clear' }); } catch (e) { }
+      try { await call('web_close', { tabId: t }); } catch (e) { }
+    }
+  });
+
+  await test('web_mock: JSON body and custom headers honored', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    try {
+      await ok('web_mock', { tabId: t, action: 'add', urlPattern: '*/api/cart', respond: 'fulfill', status: 201, body: '{"items":3}', headers: { 'content-type': 'application/json', 'x-mock': 'yes' } });
+      const r = await ok('web_eval', { tabId: t, expression: "(async () => { const res = await fetch('/api/cart'); const j = await res.json(); return res.status + '|' + j.items + '|' + res.headers.get('x-mock') + '|' + (res.headers.get('content-type') || ''); })()" });
+      assert(r.ok && /^201\|3\|yes\|application\/json/.test(String(r.value)), 'got: ' + JSON.stringify(r));
+    } finally {
+      try { await call('web_mock', { tabId: t, action: 'clear' }); } catch (e) { }
+      try { await call('web_close', { tabId: t }); } catch (e) { }
+    }
+  });
+
+  await test('web_mock: fail simulates a network error', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    try {
+      await ok('web_mock', { tabId: t, action: 'add', urlPattern: '*/mock-target', respond: 'fail', errorReason: 'ConnectionRefused' });
+      const r = await ok('web_eval', { tabId: t, expression: "(async () => { try { await fetch('/mock-target'); return 'no-error'; } catch (e) { return 'net-error'; } })()" });
+      assert(r.ok && r.value === 'net-error', 'fetch should have failed: ' + JSON.stringify(r));
+    } finally {
+      try { await call('web_mock', { tabId: t, action: 'clear' }); } catch (e) { }
+      try { await call('web_close', { tabId: t }); } catch (e) { }
+    }
+  });
+
+  await test('web_mock: non-matching requests pass through untouched', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    try {
+      await ok('web_mock', { tabId: t, action: 'add', urlPattern: '*/mock-target', respond: 'fulfill', body: 'x' });
+      const r = await ok('web_eval', { tabId: t, expression: "(async () => { const res = await fetch('/fixture.js'); return 'status:' + res.status; })()" });
+      assert(r.ok && r.value === 'status:200', 'fixture.js must pass through: ' + JSON.stringify(r));
+    } finally {
+      try { await call('web_mock', { tabId: t, action: 'clear' }); } catch (e) { }
+      try { await call('web_close', { tabId: t }); } catch (e) { }
+    }
+  });
+
+  await test('web_mock: clear restores the real network', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    try {
+      await ok('web_mock', { tabId: t, action: 'add', urlPattern: '*/fixture.js', respond: 'fulfill', status: 500, body: 'broken' });
+      const before = await ok('web_eval', { tabId: t, expression: "(async () => { const res = await fetch('/fixture.js'); return 'status:' + res.status; })()" });
+      assert(before.ok && before.value === 'status:500', 'mock should have served 500 first: ' + JSON.stringify(before));
+      await ok('web_mock', { tabId: t, action: 'clear' });
+      const after = await ok('web_eval', { tabId: t, expression: "(async () => { const res = await fetch('/fixture.js'); return 'status:' + res.status; })()" });
+      assert(after.ok && after.value === 'status:200', 'network not restored after clear: ' + JSON.stringify(after));
+    } finally {
+      try { await call('web_mock', { tabId: t, action: 'clear' }); } catch (e) { }
+      try { await call('web_close', { tabId: t }); } catch (e) { }
+    }
+  });
+
+  await test('web_mock: cap of 10 mocks and strict pattern validation', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    try {
+      for (let i = 1; i <= 10; i++) {
+        await ok('web_mock', { tabId: t, action: 'add', urlPattern: '*/cap-' + i, respond: 'fulfill', body: 'x' });
+      }
+      const over = await call('web_mock', { tabId: t, action: 'add', urlPattern: '*/cap-11', respond: 'fulfill', body: 'x' });
+      assert(over.success === false && /maximum|cap|limit/i.test(over.error || ''), 'cap not enforced: ' + JSON.stringify(over));
+      await ok('web_mock', { tabId: t, action: 'clear' });
+      const bad = await call('web_mock', { tabId: t, action: 'add', urlPattern: 'http://x/(regex)', respond: 'fulfill' });
+      assert(bad.success === false && /pattern/i.test(bad.error || ''), 'regex pattern accepted: ' + JSON.stringify(bad));
+      const none = await call('web_mock', { tabId: t, action: 'add', respond: 'fulfill' });
+      assert(none.success === false && /pattern/i.test(none.error || ''), 'missing pattern accepted: ' + JSON.stringify(none));
+    } finally {
+      try { await call('web_mock', { tabId: t, action: 'clear' }); } catch (e) { }
+      try { await call('web_close', { tabId: t }); } catch (e) { }
+    }
+  });
+
+  await test('web_mock: interception survives a page reload', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    try {
+      await ok('web_mock', { tabId: t, action: 'add', urlPattern: '*/survive-target', respond: 'fulfill', status: 200, body: 'still-mocked' });
+      await ok('web_reload', { tabId: t });
+      const r = await ok('web_eval', { tabId: t, expression: "(async () => { const res = await fetch('/survive-target'); return res.status + '|' + await res.text(); })()" });
+      assert(r.ok && r.value === '200|still-mocked', 'interception lost after reload: ' + JSON.stringify(r));
+      const l = await ok('web_mock', { tabId: t, action: 'list' });
+      assert(l.count === 1 && l.mocks[0].hits >= 1, 'hits not counted after reload: ' + JSON.stringify(l));
+    } finally {
+      try { await call('web_mock', { tabId: t, action: 'clear' }); } catch (e) { }
+      try { await call('web_close', { tabId: t }); } catch (e) { }
+    }
+  });
+
+  // ---- phase 9: tools must hand off to each other without chore turns ----
+  await test('web_reload: reports ready only after the new document is loaded', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prom-slowdoc-'));
+    fs.writeFileSync(path.join(dir, 'index.html'),
+      '<!doctype html><title>Slow Doc</title><h1>slow</h1>' +
+      '<script>var t = Date.now(); while (Date.now() - t < 700) {} window.__slowDocReady = true;<\/script>');
+    const s = await ok('web_serve', { dir });
+    const o = await ok('web_open', { url: s.url });
+    const t = o.tabId;
+    try {
+      const r = await ok('web_reload', { tabId: t });
+      assert(r.ready === true, 'reload did not report ready: ' + JSON.stringify(r));
+      const v = await ok('web_eval', { tabId: t, expression: 'String(window.__slowDocReady)' });
+      assert(v.ok && v.value === 'true', 'ready:true but the NEW document was not loaded: ' + JSON.stringify(v));
+    } finally {
+      try { await call('web_close', { tabId: t }); } catch (e) { }
+      try { await call('web_serve', { dir, stop: true }); } catch (e) { }
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+    }
+  });
+
+  await test('web_scenario: reload:true resets page state before the flow', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    try {
+      await ok('web_scenario', { tabId: t, steps: [
+        { action: 'click', selector: '#add-item' },
+        { action: 'expect', expression: "document.getElementById('cart-count').textContent === '1'" }
+      ] });
+      const r = await ok('web_scenario', { tabId: t, reload: true, steps: [
+        { action: 'expect', expression: "document.getElementById('cart-count').textContent === '0'" },
+        { action: 'click', selector: '#add-item' },
+        { action: 'expect', expression: "document.getElementById('cart-count').textContent === '1'" }
+      ] });
+      assert(r.reloaded === true, 'no reloaded flag: ' + JSON.stringify(Object.keys(r)));
+      assert(r.passed === true, 'reload:true did not reset state: ' + JSON.stringify(r.steps));
+    } finally { try { await call('web_close', { tabId: t }); } catch (e) { } }
+  });
+
+  await test('web_mock add + web_scenario reload:true batch in ONE call', async () => {
+    const o = await ok('web_open', { url: FIX });
+    const t = o.tabId;
+    try {
+      await ok('web_mock', { tabId: t, action: 'add', urlPattern: '*/batch-target', respond: 'fulfill', status: 200, body: 'batched' });
+      const r = await ok('web_scenario', { tabId: t, reload: true, steps: [
+        { action: 'expect', expression: "(async () => { const res = await fetch('/batch-target'); return (res.status + '|' + await res.text()) === '200|batched'; })()" }
+      ] });
+      assert(r.passed === true, 'mock + reload + test did not work in one call: ' + JSON.stringify(r.steps));
+    } finally {
+      try { await call('web_mock', { tabId: t, action: 'clear' }); } catch (e) { }
+      try { await call('web_close', { tabId: t }); } catch (e) { }
+    }
+  });
+
   await test('allowlist: bridge port refused', async () => {
     const r = await call('web_open', { url: BASE + '/' });
     assert(r.success === false, 'bridge port was allowed');

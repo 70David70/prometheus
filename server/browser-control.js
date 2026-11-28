@@ -11,7 +11,8 @@ const DOMAINS = {
   Runtime: true, Page: true, Log: true, DOM: true, CSS: true,
   Debugger: true, Emulation: true, Accessibility: true,
   Network: ['enable', 'disable', 'getResponseBody', 'setCacheDisabled'],   // no cookie methods
-  Input: ['dispatchMouseEvent', 'dispatchKeyEvent', 'insertText']   // dev-surface interaction (§31 phase 2)
+  Input: ['dispatchMouseEvent', 'dispatchKeyEvent', 'insertText'],   // dev-surface interaction (§31 phase 2)
+  Fetch: ['enable', 'disable', 'continueRequest', 'fulfillRequest', 'failRequest']   // network mocking (§31 phase 8); no auth/body-read methods
 };
 const DENY = new Set(['Page.getCookies', 'Page.setDownloadBehavior', 'Page.close', 'Page.crash', 'DOM.setFileInputFiles']);
 

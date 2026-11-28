@@ -8,6 +8,7 @@ const serve = require('./serve');
 const debug = require('./debug');
 const autoReload = require('./auto-reload');
 const audit = require('./audit');
+const mock = require('./mock');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clamp = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(Math.max(n, lo), hi) : d; };
@@ -27,7 +28,7 @@ function svcOf(registry) {
     hooked = true;
     state.onAttach((s, id) => overlay.ensureOn(s, id));
     state.onAttach((s, id) => debug.ensure(s, id));
-    svc.onSurfaceClosed((id) => { state.drop(id); overlay.drop(id); debug.drop(id); presented.delete(Number(id)); });
+    svc.onSurfaceClosed((id) => { state.drop(id); overlay.drop(id); debug.drop(id); mock.drop(id); presented.delete(Number(id)); });
   }
   return svc;
 }
@@ -73,7 +74,7 @@ function consoleDigest(st, since) {
 async function evalExpect(svc, tabId, expression) {
   let r;
   try {
-    r = await svc.send(tabId, 'Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, replMode: true, timeout: 3000 }, 6000);
+    r = await svc.send(tabId, 'Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, timeout: 3000 }, 6000);
   } catch (e) {
     if (/timed out/i.test(e.message)) { try { await svc.send(tabId, 'Runtime.terminateExecution', {}, 3000); } catch (e2) { } }
     return { passed: false, error: cut(e.message, 200) };
@@ -200,7 +201,7 @@ async function webEval(svc, a) {
   let r;
   try {
     r = await svc.send(tabId, 'Runtime.evaluate', {
-      expression: String(a.expression), returnByValue: true, awaitPromise: true, replMode: true, userGesture: true, timeout: ms
+      expression: String(a.expression), returnByValue: true, awaitPromise: true, userGesture: true, timeout: ms
     }, ms + 3000);
   } catch (e) {
     if (/timed out/i.test(e.message)) { try { await svc.send(tabId, 'Runtime.terminateExecution', {}, 3000); } catch (e2) { } }
@@ -423,6 +424,14 @@ async function webScenario(svc, a) {
   // the Phase 4 Qwen regression: cart count reset between clicks).
   const waitedForAutoReload = await autoReload.settle(tabId, 8000);
   if (waitedForAutoReload) await waitReady(svc, tabId, 8000);
+  let reloaded = false;
+  if (a.reload === true) {
+    state.clear(st);
+    await svc.send(tabId, 'Page.reload', { ignoreCache: false }, 10000);
+    await sleep(300);
+    await waitReady(svc, tabId, 8000);
+    reloaded = true;
+  }
   const stopOnFailure = a.stopOnFailure !== false;
   const name = String(a.name || 'scenario');
   const stepsOut = [];
@@ -486,6 +495,7 @@ async function webScenario(svc, a) {
   }, digest);
   if (allDebugReports.length) out.debugReports = allDebugReports;
   if (waitedForAutoReload) out.waitedForAutoReload = true;
+  if (reloaded) out.reloaded = true;
   return out;
 }
 
@@ -594,6 +604,17 @@ async function webAudit(svc, a) {
   return out;
 }
 
+// ---- phase 8: network mocking (CDP Fetch domain) ----
+async function webMock(svc, a) {
+  const tabId = pickTab(svc, a);
+  await state.ensure(svc, tabId);
+  const action = ['add', 'list', 'remove', 'clear'].includes(a.action) ? a.action : 'list';
+  if (action === 'add') return await mock.add(svc, tabId, a);
+  if (action === 'remove') return await mock.remove(svc, tabId, a.id);
+  if (action === 'clear') return await mock.clear(svc, tabId);
+  return mock.list(tabId);
+}
+
 function register(registry) {
   const reg = (name, description, properties, handler, readOnly) => registry.registerTool('web-dev', {
     name, description, parameters: { type: 'object', properties },
@@ -611,7 +632,7 @@ function register(registry) {
     { tabId, since, only: { type: 'string', enum: ['failed', 'all'] }, limit: { type: 'number' } }, webNetwork, true);
   reg('web_layout', 'Text outline of the page: tag, role, position and size (viewport pixels), text, flags like past-right-edge. mode a11y lists controls missing names/alt; mode styles adds computed styles.',
     { tabId, selector: { type: 'string', description: 'CSS selector of the root (default body).' }, depth: { type: 'number' }, maxNodes: { type: 'number' }, mode: { type: 'string', enum: ['outline', 'a11y', 'styles'] } }, webLayout, true);
-  reg('web_eval', 'Run JavaScript in the page and return the result (top-level await works). Use for reading state or small checks.',
+  reg('web_eval', 'Run JavaScript in the page and return the result. Promises ARE awaited, so wrap async work in an async IIFE: (async () => { const r = await fetch("/api"); return r.status + "|" + await r.text(); })(). A bare top-level "await" is a syntax error here — always wrap. Use for reading state or small checks.',
     { tabId, expression: { type: 'string' }, timeoutMs: { type: 'number' } }, webEval);
   reg('web_screenshot', 'Save a PNG screenshot of the page to disk for the user. Returns the file location.', { tabId }, webScreenshot);
   reg('web_present', 'Move the page into its own window so the user can watch it beside Forge.',
@@ -637,6 +658,7 @@ function register(registry) {
       name: { type: 'string', description: 'Label for the report.' },
       stopOnFailure: { type: 'boolean', description: 'Stop at the first failed step (default true). False collects all failures.' },
       screenshot: { type: 'boolean', description: 'Force a final screenshot even if passed.' },
+      reload: { type: 'boolean', description: 'Reload the page (clearing console/network logs) before starting the flow. Use this to reset state without a separate web_reload turn.' },
       steps: {
         type: 'array',
         description: 'Array of steps. Each: {action: "click"|"type"|"press"|"scroll"|"hover"|"wait"|"expect", selector?, text?, key?, dx?, dy?, clear?, expression?, timeoutMs?}. wait uses selector/text/ready. expect uses expression.',
@@ -647,6 +669,8 @@ function register(registry) {
     { tabId, screenshots: { type: 'boolean', description: 'Save a PNG per viewport for the user.' }, viewports: { type: 'array', description: 'Optional custom list: [{label, width, height, mobile}]. Max 6.', items: { type: 'object' } } }, webResponsive);
   reg('web_audit', 'One quality gate for the page: responsive overflow sweep + accessibility (accessible names, labels, heading order, target sizes, alt) + console errors / failed requests + load timings. Returns prioritized findings (HIGH/MEDIUM/LOW); passed=true only when there are zero HIGH findings. Run it before calling a UI done. Bounded scans; a failed scan is reported, never hidden.',
     { tabId }, webAudit, true);
+  reg('web_mock', 'Mock network requests on the page (CDP Fetch). add: urlPattern (a URL glob like "*/api/cart"; * = any characters, ? = one character; NOT a regex), respond "fulfill" (status, body, headers) or "fail" (errorReason, e.g. ConnectionRefused / TimedOut / Failed). list / remove (id) / clear. Max 10 per page. Non-matching requests pass through untouched; clear restores the real network. Use it to test loading, error and empty states without a backend.',
+    { tabId, action: { type: 'string', enum: ['add', 'list', 'remove', 'clear'] }, urlPattern: { type: 'string', description: 'URL glob, e.g. "*/api/cart" (* = any chars, ? = one char).' }, respond: { type: 'string', enum: ['fulfill', 'fail'] }, status: { type: 'number', description: 'HTTP status for fulfill (default 200).' }, body: { type: 'string', description: 'Response body for fulfill.' }, headers: { type: 'object', description: 'Response headers for fulfill, e.g. {"content-type":"application/json"}.' }, errorReason: { type: 'string', description: 'For fail: ConnectionRefused, TimedOut, Failed, AccessDenied, ...' }, id: { type: 'number', description: 'Mock id (for remove).' } }, webMock);
 }
 
 module.exports = { register };

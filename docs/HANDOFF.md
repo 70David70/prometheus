@@ -517,7 +517,12 @@ RESOLVED (kept so nobody re-proposes the old theory):
   reminder now say "EITHER a FILES block OR a FIND/REPLACE patch, never both for the same file in one
   reply". Verified via /preview. Weak models may still slip; watch (§24.6, §31.13).
 - Instant reload detection: IMPLEMENTED in extension/background.js (inflight/suspect maps,
-  LOST_GRACE_MS 3000, synthesized failed RESPONSE_SCRAPED 'capture-lost'). End to end UNVERIFIED.
+LOST_GRACE_MS 3000, synthesized failed RESPONSE_SCRAPED 'capture-lost'). End to end UNVERIFIED.
+- web_eval / evalExpect returned {} for any Promise (replMode:true made Chrome ignore awaitPromise;
+a 2x2 diagnostic isolated replMode, timeout was irrelevant). evalExpect also passed async expects
+VACUOUSLY ({} is truthy). FIXED by removing replMode from both; async work uses an async IIFE.
+4 tests added; suite 68/68 (2026-11-28). Trade-off: let/const redeclaration across calls no longer
+works (var / globalThis.x still do); no test or call site relied on it.
 
 OPEN:
 P2 git-auto-commit (plugins/git-auto-commit/client.js): chat rows showed "git commit ... (exit
@@ -690,8 +695,8 @@ C. Tests (last results)
    - node tests/bridge.test.js          22 tests, needs the server running. 22/22.
    - forge/tests.html                   open http://127.0.0.1:4321/tests.html. Parser/state logic
                                         only. 26/26 (includes FILE-hint stripping).
-   - node plugins/web-dev/test/run.js   64 tests, needs the app + extension running (Node 18+). 64/64
-(2026-11-28). Contents in §31.6.
+   - node plugins/web-dev/test/run.js   68 tests, needs the app + extension running (Node 18+). 68/68
+(2026-11-28, after the replMode fix; 7 web_mock tests pending Phase 8). Contents in §31.6.
    - node scripts/ws-probe.js           end-to-end over the WS hub; prints "CAPTURE complete N chars".
    - There is NO chrome-driver test yet (§9 NEXT).
 
@@ -1556,7 +1561,9 @@ web_project_info (phase 6, project-info.js), web_process (phase 7, process.js).
 - web_viewport: device metrics override; polls up to 1.2 s until layout width matches; returns the
   snapshot plus a note about a missing viewport meta (mobile falls back to a 980px layout).
 - web_wait_for: selector | text | ready, bounded. web_eval: Runtime.evaluate with a timeout (default
-  5 s), then Runtime.terminateExecution if hung; replMode (top-level await, redeclared let/const).
+5 s), then Runtime.terminateExecution if hung; awaitPromise:true, returnByValue:true. replMode was
+REMOVED (2026-11-28): it made Chrome ignore awaitPromise and return the Promise object as {}. Async
+work must be wrapped in an async IIFE; a bare top-level await is now an explicit syntax error.
 - web_serve (lib/serve.js): static server per folder on loopback, first free port from 4323
   (WEBDEV_SERVE_PORT), never the bridge or fixture port; refuses dotfiles, '..', symlink escapes,
   listings, a filesystem root, the home folder and the Prometheus config folder; no-store; idempotent
@@ -1616,7 +1623,9 @@ project_info broken package.json fails explicitly; web_process start/stop fixtur
 web_process reuse; web_process list; web_process unknown script refused; web_process dangerous
 script body refused; web_process npm install refused; web_process max-3 cap enforced; web_process
 output cursor semantics (returns new text once, then empty); web_scenario malformed expect step
-explains how to fix it; allowlist bridge port; allowlist https.
+explains how to fix it; web_eval awaits an already-resolved promise; web_eval awaits a promise that
+settles later; web_eval awaits a real fetch (no mocks); web_act async expect is evaluated, not passed
+vacuously; allowlist bridge port; allowlist https.
 Not covered: web_open `dir`, WEBDEV_AUTORELOAD=0 / AUTOPRESENT=0 / AUTOTRAP=0, audit/responsive
 screenshots:true path, patch+audit batching race (§10 P3).
 Phase history (all VERIFIED): Phase 0 probe chain + patch regression; Phase 1 observe tools;
