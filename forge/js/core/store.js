@@ -1,4 +1,4 @@
-// forge/js/store.js
+// forge/js/core/store.js
 import { map, listenKeys } from 'nanostores';
 import { setMany, getMany, delMany, clear } from 'idb-keyval';
 

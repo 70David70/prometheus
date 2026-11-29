@@ -1,3 +1,4 @@
+/* forge/css/panels.css */
 /* ====== Settings ====== */
 .modal-content.wide { max-width: 900px; width: 94%; }
 .set-layout { display: grid; grid-template-columns: 170px 1fr; gap: 22px; min-height: 440px; }

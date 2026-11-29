@@ -511,22 +511,131 @@ export function showApprovalGate(parsed) {
 
   const list = document.createElement("ul");
   list.className = "action-list";
-  for (const [tag, text] of items.slice(0, 40)) {
+
+  // Helper to create a safe code block for file previews
+  const makeCodeBlock = (code) => {
+    const pre = document.createElement("pre");
+    pre.className = "gate-code";
+    const codeEl = document.createElement("code");
+    codeEl.textContent = code; // textContent is safe for untrusted AI output
+    pre.appendChild(codeEl);
+    return pre;
+  };
+
+  // Helper to create a unified diff view for patches
+  const makeDiffBlock = (find, replace) => {
+    const pre = document.createElement("pre");
+    pre.className = "gate-diff";
+    const delLine = document.createElement("div");
+    delLine.className = "diff-del";
+    delLine.textContent = "- " + find.replace(/\n/g, "\n- ");
+    const addLine = document.createElement("div");
+    addLine.className = "diff-add";
+    addLine.textContent = "+ " + replace.replace(/\n/g, "\n+ ");
+    pre.append(delLine, addLine);
+    return pre;
+  };
+
+  let itemCount = 0;
+  const MAX_ITEMS = 40;
+
+  // 1. File Writes (Collapsible preview)
+  (parsed.files || []).forEach(f => {
+    if (itemCount >= MAX_ITEMS) return;
+    itemCount++;
     const li = document.createElement("li");
+    li.className = "gate-item";
+    const head = document.createElement("div");
+    head.className = "gate-item-head";
     const t = document.createElement("span");
     t.className = "action-tag";
-    t.textContent = tag;
+    t.textContent = "write";
     const v = document.createElement("span");
-    v.textContent = text;
-    li.appendChild(t);
-    li.appendChild(v);
+    v.className = "gate-path";
+    v.textContent = fullPath(f.filename);
+    head.append(t, v);
+    li.appendChild(head);
+    
+    const details = document.createElement("details");
+    details.className = "gate-details";
+    const summary = document.createElement("summary");
+    summary.textContent = "Preview file (" + f.code.length + " chars)";
+    details.appendChild(summary);
+    details.appendChild(makeCodeBlock(f.code));
+    li.appendChild(details);
     list.appendChild(li);
-  }
-  if (items.length > 40) {
+  });
+
+  // 2. Patches (Open by default, shows red/green diff)
+  (parsed.patches || []).forEach(p => {
+    if (itemCount >= MAX_ITEMS) return;
+    itemCount++;
     const li = document.createElement("li");
-    li.textContent = "… and " + (items.length - 40) + " more";
+    li.className = "gate-item";
+    const head = document.createElement("div");
+    head.className = "gate-item-head";
+    const t = document.createElement("span");
+    t.className = "action-tag";
+    t.textContent = "patch";
+    const v = document.createElement("span");
+    v.className = "gate-path";
+    v.textContent = fullPath(p.path);
+    head.append(t, v);
+    li.appendChild(head);
+    
+    const details = document.createElement("details");
+    details.className = "gate-details";
+    details.open = true; 
+    const summary = document.createElement("summary");
+    summary.textContent = "View changes";
+    details.appendChild(summary);
+    details.appendChild(makeDiffBlock(p.find, p.replace));
+    li.appendChild(details);
+    list.appendChild(li);
+  });
+
+  // 3. Tool Calls (Simple list)
+  toolCalls.forEach(tc => {
+    if (itemCount >= MAX_ITEMS) return;
+    itemCount++;
+    const argsStr = (tc.arguments && Object.keys(tc.arguments).length)
+      ? ' ' + JSON.stringify(tc.arguments).slice(0, 120)
+      : '';
+    const li = document.createElement("li");
+    li.className = "gate-item-simple";
+    const t = document.createElement("span");
+    t.className = "action-tag";
+    t.textContent = "tool";
+    const v = document.createElement("span");
+    v.className = "gate-path";
+    v.textContent = tc.name + argsStr;
+    li.append(t, v);
+    list.appendChild(li);
+  });
+
+  // 4. Commands (Simple list)
+  (parsed.commands || []).forEach(c => {
+    if (itemCount >= MAX_ITEMS) return;
+    itemCount++;
+    const li = document.createElement("li");
+    li.className = "gate-item-simple";
+    const t = document.createElement("span");
+    t.className = "action-tag";
+    t.textContent = "run";
+    const v = document.createElement("span");
+    v.className = "gate-path";
+    v.textContent = typeof c === "object" ? c.text : c;
+    li.append(t, v);
+    list.appendChild(li);
+  });
+
+  if (itemCount >= MAX_ITEMS) {
+    const li = document.createElement("li");
+    li.className = "gate-item-simple hint";
+    li.textContent = "… and more actions";
     list.appendChild(li);
   }
+
   gate.appendChild(list);
 
   const askLabel = document.createElement("label");

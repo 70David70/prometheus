@@ -1,3 +1,4 @@
+// forge/js/core/safety.js
 // Safety classifier for permission system (Phase 18)
 // Evaluates actions for danger level in auto mode
 
