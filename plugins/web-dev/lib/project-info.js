@@ -114,6 +114,7 @@ function projectInfo(a) {
   const pm = pkg ? packageManager(real, pkg) : null;
   const build = pickBuild(real, fw);
   const buildCommand = scripts.build ? (pm || 'npm') + ' run build' : null;
+  const devScript = scripts.dev ? 'dev' : (scripts.start ? 'start' : (scripts.serve ? 'serve' : null));
   const built = build.exists && build.indexHtml;
   let serveDir = null;
   if (built) serveDir = build.dir;
@@ -124,6 +125,7 @@ function projectInfo(a) {
   if (!pkg && !fw) add('Plain static folder: no build step. web_serve this dir, then web_open.');
   if (fw && fw.server) add('This is a Node backend (' + fw.id + '), not a static site. web_serve serves files only; it cannot run the server.');
   if (built) add('serveDir is the build output. It can be stale: rebuild after editing source, or the page shows old code.');
+  if (devScript && nodeModules && !built) add('A "' + devScript + '" script exists: start it with web_process {action:"start", dir, script:"' + devScript + '"}, then web_open the url it returns (hot reload comes from that dev server).');
   if (fw && !fw.server && !built) {
     add('Source needs a build first. web_serve serves raw files: it does not run a dev server, compile TS/JSX or resolve bare npm imports.' +
       (buildCommand ? ' Ask the user to run "' + buildCommand + '", then serve ' + (build.expected || 'the build folder') + '/.' : ''));
@@ -142,6 +144,7 @@ function projectInfo(a) {
     rootIndexHtml: rootIndexHtml,
     scripts: scripts,
     buildCommand: buildCommand,
+    devScript: devScript,
     build: build,
     serveDir: serveDir,
     notes: notes

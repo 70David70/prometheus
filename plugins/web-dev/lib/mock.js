@@ -49,6 +49,7 @@ function validateHeaders(raw) {
   const out = {};
   for (const k of keys) {
     if (!/^[A-Za-z0-9!#$%&'*+.^_|~-]+$/.test(k)) throw new Error('Invalid header name: ' + cut(k, 60));
+    if (/^(content-length|transfer-encoding)$/i.test(k)) continue;   // the browser computes these; a wrong value breaks the response
     const v = String(raw[k]);
     if (/[\r\n]/.test(v)) throw new Error('Header value for "' + cut(k, 40) + '" must not contain line breaks.');
     out[k] = v;
@@ -96,6 +97,8 @@ function onPause(svc, tabId, e, p) {
   if (mock.body && !headers.some((h) => h.name.toLowerCase() === 'content-type')) {
     headers.push({ name: 'content-type', value: 'text/plain; charset=utf-8' });
   }
+  // A fulfilled cross-origin response without CORS headers is rejected by the browser, which would fake a network error.
+  if (!headers.some((h) => h.name.toLowerCase() === 'access-control-allow-origin')) headers.push({ name: 'access-control-allow-origin', value: '*' });
   const params = { requestId, responseCode: mock.status, responseHeaders: headers };
   if (mock.body) params.body = Buffer.from(mock.body, 'utf8').toString('base64');
   svc.send(tabId, 'Fetch.fulfillRequest', params, 5000).catch(fallback);

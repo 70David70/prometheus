@@ -1049,6 +1049,79 @@ async function test(name, fn) {
     }
   });
 
+    await test('web_wait_for: sleepMs is a real pause', async () => {
+    const o = await ok('web_open', { url: FIX });
+    try {
+      const t0 = Date.now();
+      const r = await ok('web_wait_for', { tabId: o.tabId, sleepMs: 600 });
+      assert(r.mode === 'sleep' && Date.now() - t0 >= 550, 'did not sleep: ' + JSON.stringify(r));
+    } finally { try { await call('web_close', { tabId: o.tabId }); } catch (e) { } }
+  });
+
+  await test('web_act: a click on a covered element is refused, not faked', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prom-covered-'));
+    fs.writeFileSync(path.join(dir, 'index.html'),
+      '<!doctype html><title>Covered</title><button id="b">b</button><div id="veil" style="position:fixed;inset:0;background:rgba(0,0,0,.1)"></div>');
+    const s = await ok('web_serve', { dir });
+    const o = await ok('web_open', { url: s.url });
+    try {
+      const r = await call('web_act', { tabId: o.tabId, action: 'click', selector: '#b' });
+      assert(r.success === false && /covered by <div#veil>/.test(r.error || ''), 'covered click not refused: ' + JSON.stringify(r));
+    } finally {
+      try { await call('web_close', { tabId: o.tabId }); } catch (e) { }
+      try { await call('web_serve', { dir, stop: true }); } catch (e) { }
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+    }
+  });
+
+  await test('web_serve: /sub redirects to /sub/; spa:true serves index for client routes', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prom-spa-'));
+    fs.mkdirSync(path.join(dir, 'sub'));
+    fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><title>Root</title>root-page');
+    fs.writeFileSync(path.join(dir, 'sub', 'index.html'), '<!doctype html><title>Sub</title>sub-page');
+    const s = await ok('web_serve', { dir });
+    try {
+      const red = await fetch(s.url + 'sub', { redirect: 'manual' });
+      assert(red.status === 301 && /\/sub\/$/.test(red.headers.get('location') || ''), 'redirect: ' + red.status);
+      assert((await fetch(s.url + 'route/x')).status === 404, 'unknown route should 404 without spa');
+      await ok('web_serve', { dir, spa: true });
+      const spa = await fetch(s.url + 'route/x');
+      assert(spa.status === 200 && (await spa.text()).includes('root-page'), 'spa fallback missing');
+    } finally {
+      try { await call('web_serve', { dir, stop: true }); } catch (e) { }
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+    }
+  });
+
+  await test('web_scenario: too many steps refused; unhandled rejection fails the flow', async () => {
+    const o = await ok('web_open', { url: FIX });
+    try {
+      const many = await call('web_scenario', { tabId: o.tabId, steps: new Array(61).fill({ action: 'expect', expression: 'true' }) });
+      assert(many.success === false && /steps/i.test(many.error || ''), 'step cap missing: ' + JSON.stringify(many));
+      const r = await ok('web_scenario', { tabId: o.tabId, steps: [
+        { action: 'expect', expression: '(setTimeout(function(){ Promise.reject(new Error("fixture-unhandled")); }, 0), true)' },
+        { action: 'wait', sleepMs: 500 }
+      ] });
+      assert(r.passed === false && r.uncaughtExceptions && /fixture-unhandled/.test(r.uncaughtExceptions.join(' ')), 'rejection ignored: ' + JSON.stringify(r));
+    } finally { try { await call('web_close', { tabId: o.tabId }); } catch (e) { } }
+  });
+
+  await test('web_process: localhost URL with ANSI-coloured port is detected and verified', async () => {
+    const dir = makeProcDir('proc-ansi', { serve: 'node server.js' });
+    fs.writeFileSync(path.join(dir, 'server.js'),
+      "const http = require('http');\n" +
+      "const s = http.createServer((q, r) => { r.writeHead(200); r.end('ansi-ok'); });\n" +
+      "s.listen(0, () => { console.log('  Local:   http://localhost:\\x1b[1m' + s.address().port + '\\x1b[22m/'); });\n");
+    const r = await ok('web_process', { dir, action: 'start', script: 'serve' });
+    try {
+      assert(/^http:\/\/localhost:\d+\/$/.test(r.url || ''), 'url: ' + JSON.stringify(r));
+      assert(r.ready === true, 'not verified as answering: ' + JSON.stringify(r));
+    } finally {
+      try { await ok('web_process', { action: 'stop', pid: r.pid }); } catch (e) { }
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+    }
+  });
+
   await test('allowlist: bridge port refused', async () => {
     const r = await call('web_open', { url: BASE + '/' });
     assert(r.success === false, 'bridge port was allowed');

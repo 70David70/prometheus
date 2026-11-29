@@ -22,7 +22,6 @@ const DANGEROUS_COMMANDS = [
 // Tools that are read-only and always allowed
 const READ_ONLY_TOOLS = [
   'repo_map', 'search_code', 'find_symbol', 'read_code', 'check_syntax',
-  'web_project_info', 'web_eval', 'web_layout', 'web_console', 'web_network',
   'read_file', 'read_text_file', 'read_media_file', 'read_multiple_files',
   'list_allowed_directories', 'list_directory_with_sizes', 'directory_tree',
   'search_files'

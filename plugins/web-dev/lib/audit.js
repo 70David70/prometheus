@@ -19,7 +19,7 @@ function pageOffenders() {
     return s;
   }
   function walk(el) {
-    if (out.offenders.length >= 8 || ++visits > 4000 || Date.now() - t0 > 250) { truncated = true; return; }
+    if (out.offenders.length >= 40 || ++visits > 4000 || Date.now() - t0 > 250) { truncated = true; return; }   // collect many, THEN sort widest-first
     if (SKIP[el.tagName] || el.id === '__prometheus_overlay') return;
     if (el.tagName === 'HTML' || el.tagName === 'BODY') {
       for (var i = 0; i < el.children.length; i++) walk(el.children[i]);
@@ -27,10 +27,12 @@ function pageOffenders() {
     }
     var cs = getComputedStyle(el);
     if (cs.display === 'none') return;
+    if (cs.position === 'fixed') return;   // fixed elements cannot create scrollable page overflow
     var r = el.getBoundingClientRect();
     if (r.width > 0 && r.right > lw + 1) {
       out.offenders.push({ el: label(el), width: Math.round(r.width), right: Math.round(r.right) });
     }
+    if (cs.overflowX !== 'visible' && r.right <= lw + 1) return;   // a scroll/clip container hides its children's overflow
     for (var j = 0; j < el.children.length; j++) walk(el.children[j]);
   }
   walk(de);
@@ -96,12 +98,17 @@ function pageAudit() {
     var isControl = tag === 'BUTTON' || (tag === 'A' && el.hasAttribute('href')) || role === 'button';
     if (isControl && !nameOf(el)) add('HIGH', label(el) + ' has no accessible name');
     if (isField && !hasLabel(el)) add('MEDIUM', label(el) + ' has no label');
-    if ((isControl || isField) && r.width > 0 && r.height > 0 && (r.width < 24 || r.height < 24)) {
+    var inlineLink = tag === 'A' && cs.display === 'inline';   // WCAG 2.2 exempts links inside running text
+    if ((isControl || isField) && !inlineLink && r.width > 0 && r.height > 0 && (r.width < 24 || r.height < 24)) {
       add('MEDIUM', label(el) + ' is a tiny click target (' + Math.round(r.width) + 'x' + Math.round(r.height) + ')');
     }
     if (tag === 'IMG' && !el.hasAttribute('alt') && el.getAttribute('aria-hidden') !== 'true') add('LOW', label(el) + ' missing alt');
     for (var i = 0; i < el.children.length; i++) walk(el.children[i]);
   }
+  var rootEl = document.documentElement;
+  if (!(rootEl.getAttribute('lang') || '').trim()) add('MEDIUM', 'document has no lang attribute on <html>');
+  if (!(document.title || '').trim()) add('MEDIUM', 'document has no <title>');
+  if (!document.querySelector('meta[name="viewport"]')) add('MEDIUM', 'no <meta name="viewport"> (mobile browsers fall back to a 980px layout)');
   walk(document.documentElement);
   var perf = {};
   try {

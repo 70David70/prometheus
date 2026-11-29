@@ -32,6 +32,9 @@ const DANGEROUS_PATTERNS = [
 ];
 
 const INSTALL_VERBS = ['install', 'i', 'add', 'ci'];
+const ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]/g;
+const URL_RE = /https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)(?:\/[^\s]*)?/;
+const BLOCKED_PORTS = new Set([Number(process.env.QWEN_BRIDGE_PORT) || 4321, Number(process.env.WEBDEV_FIXTURE_PORT) || 4322]);
 
 function checkDangerous(command) {
   for (const d of DANGEROUS_PATTERNS) {
@@ -91,31 +94,42 @@ async function processStart(svc, a) {
 
   const procs = svc;
   const existing = procs.list().find((p) => p.command === command && p.dir === dir);
-  if (existing) {
+  if (existing && existing.alive) {
     const out = await waitForUrl(procs, existing.pid);
     return Object.assign({ reused: true }, existing, out);
   }
+  if (existing) procs.stop(existing.pid);   // it exited: drop the dead entry so a fresh start is allowed
 
   const started = procs.start(command, dir, script);
   const out = await waitForUrl(procs, started.pid);
   return Object.assign(started, out);
 }
 
+async function answers(url) {   // any HTTP answer means the server is up
+  try { await fetch(url, { signal: AbortSignal.timeout(1500) }); return true; } catch (e) { return false; }
+}
+
 async function waitForUrl(procs, pid) {
   const deadline = Date.now() + 30000;
-  let cursor = 0;
+  let cursor = 0, seen = '', candidate = null;
   while (Date.now() < deadline) {
     const o = procs.output(pid, cursor);
     cursor = o.cursor;
-    const m = o.text.match(/http:\/\/127\.0\.0\.1:(\d+)\//);
-    if (m) {
-      const port = Number(m[1]);
-      if (port === 4321 || port === 4322) continue;
-      return { url: m[0], port };
+    seen = (seen + o.text.replace(ANSI, '')).slice(-4000);   // Vite/Next colour the port: strip codes first
+    if (!candidate) {
+      const m = seen.match(URL_RE);
+      if (m && !BLOCKED_PORTS.has(Number(m[1]))) {
+        try { candidate = { url: new URL(m[0]).origin + '/', port: Number(m[1]) }; } catch (e) { }
+      }
+    }
+    if (candidate && await answers(candidate.url)) return Object.assign({ ready: true }, candidate);
+    if (!o.alive && o.text === '') {
+      return { url: null, exited: true, note: 'The process exited before it printed a reachable URL.', tail: seen.slice(-800) };
     }
     await new Promise((r) => setTimeout(r, 300));
   }
-  return { url: null, note: 'No URL detected in output after 30 s. The process is still running.' };
+  if (candidate) return Object.assign({ ready: false, note: 'A URL was printed but is not answering yet. The process is still running.' }, candidate);
+  return { url: null, note: 'No URL detected in output after 30 s. The process is still running.', tail: seen.slice(-800) };
 }
 
 async function processList(svc) {
@@ -125,7 +139,8 @@ async function processList(svc) {
 async function processOutput(svc, a) {
   const pid = Number(a && a.pid);
   const cursor = Number(a && a.cursor) || 0;
-  return svc.output(pid, cursor);
+  const o = svc.output(pid, cursor);
+  return Object.assign({}, o, { text: String(o.text || '').replace(ANSI, '') });   // cursor counts raw characters
 }
 
 async function processStop(svc, a) {

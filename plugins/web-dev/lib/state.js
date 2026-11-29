@@ -103,4 +103,8 @@ function drop(tabId) {
 
 function note(tabId, text) { const st = states.get(Number(tabId)); if (st) pushCon(st, 'info', text, '', 'marker'); }
 
-module.exports = { ensure, clear, drop, note, onAttach: (fn) => attachHooks.push(fn), get: (id) => states.get(Number(id)) };
+// Chrome logs "[network] Failed to load resource" as a console error for every failed request; the request is already in
+// the network buffer, so counting both reports one problem twice.
+const isNetNoise = (e) => e.kind === 'browser' && /^\[network\]/i.test(e.text);
+
+module.exports = { ensure, clear, drop, note, isNetNoise, onAttach: (fn) => attachHooks.push(fn), get: (id) => states.get(Number(id)) };

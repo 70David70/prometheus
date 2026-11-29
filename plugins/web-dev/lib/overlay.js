@@ -179,10 +179,10 @@ function drop(tabId) { tabs.delete(Number(tabId)); disabled.delete(Number(tabId)
 
 // Glide the cursor to a viewport point, then ripple (used by web_overlay test and, later, web_act).
 async function point(svc, tabId, x, y) {
-  await svc.send(tabId, 'Runtime.evaluate', {
+  const r = await svc.send(tabId, 'Runtime.evaluate', {
     expression: 'window.__prometheusOverlay ? window.__prometheusOverlay.point(' + Number(x) + ',' + Number(y) + ') : false', returnByValue: true
   }, 4000);
-  await sleep(650);
+  if (r && r.result && r.result.value === true) await sleep(650);   // only wait when something was actually drawn
 }
 
 module.exports = { ensureOn, remove, setConfig, turnOff, status, drop, point, ID };

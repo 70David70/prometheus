@@ -45,19 +45,9 @@ function pickTab(svc, a) {
   throw new Error('Several pages are open; pass tabId. Open: ' + s.map((x) => x.tabId + ' ' + x.url).join(' | '));
 }
 
-async function evalValue(svc, tabId, expression) {
-  const r = await svc.send(tabId, 'Runtime.evaluate', { expression, returnByValue: true }, 5000);
-  if (r.exceptionDetails) throw new Error('eval failed');
-  return r.result ? r.result.value : undefined;
-}
-async function waitReady(svc, tabId, ms) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    try { if ((await evalValue(svc, tabId, 'document.readyState')) === 'complete') return true; } catch (e) { }
-    await sleep(150);
-  }
-  return false;
-}
+const { evalValue, waitReady, reloadAndWait } = require('./page');
+const MAX_STEPS = 60;
+const SCENARIO_BUDGET_MS = 90000;
 
 // ---- phase 2.5: push snapshots in tool results instead of extra fetch turns ----
 async function snapshot(svc, tabId) {
@@ -65,7 +55,7 @@ async function snapshot(svc, tabId) {
   catch (e) { return { error: cut(e.message, 120) }; }
 }
 function consoleDigest(st, since) {
-  const errs = st.con.filter((e) => e.seq > since && e.level === 'error');
+  const errs = st.con.filter((e) => e.seq > since && e.level === 'error' && !state.isNetNoise(e));
   const failed = st.net.filter((e) => e.seq > since && (e.failed || (e.status != null && e.status >= 400)));
   const lines = errs.slice(0, 3).map((e) => cut(e.text, 160) + (e.loc ? ' @' + e.loc : ''));
   for (const f of failed) { if (lines.length >= 3) break; lines.push(f.method + ' ' + (f.status == null ? 'FAILED' : f.status) + ' ' + f.url); }
@@ -106,15 +96,16 @@ async function webOpen(svc, a) {
     if (same) tabId = same.tabId; else { tabId = (await svc.open(a.url)).tabId; isNew = true; }
   } else throw new Error('Pass url (open a page) or tabId (attach to a tab that is already open).');
   if (!Number.isInteger(tabId)) throw new Error('tabId must be a number.');
-  const st = await state.ensure(svc, tabId);
+  let st;
+  try { st = await state.ensure(svc, tabId); }
+  catch (e) { if (isNew) { try { await svc.close(tabId); } catch (e2) { } } throw e; }   // do not leak the tab we just opened
+  let ready;
   if (isNew) {
     // Attaching happens after loading starts, so reload once to capture the whole network log.
     await sleep(400);
     state.clear(st);
-    await svc.send(tabId, 'Page.reload', { ignoreCache: true }, 10000);
-    await sleep(300);
-  }
-  const ready = await waitReady(svc, tabId, 8000);
+    ready = await reloadAndWait(svc, tabId, { ignoreCache: true });
+  } else ready = await waitReady(svc, tabId, 8000);
   // Auto-present BEFORE the snapshot so the snapshot describes the window the user sees.
   let presentInfo = {};
   if (AUTOPRESENT && viaUrl) {
@@ -231,6 +222,7 @@ async function webPresent(svc, a) {
   const tabId = pickTab(svc, a);
   await state.ensure(svc, tabId);
   const r = await svc.present(tabId, { width: a.width, height: a.height });
+  presented.set(tabId, r && r.windowId);   // so a later web_open does not present (and move) it again
   return { tabId, windowId: r && r.windowId, note: 'The page is now in its own window. On Wayland the position may be ignored; drag it beside Forge once.' };
 }
 
@@ -245,9 +237,7 @@ async function webReload(svc, a) {
   const tabId = pickTab(svc, a);
   const st = await state.ensure(svc, tabId);
   state.clear(st);   // the logs start fresh for the new load
-  await svc.send(tabId, 'Page.reload', { ignoreCache: a.hard === true }, 10000);
-  await sleep(300);
-  const ready = await waitReady(svc, tabId, 8000);
+  const ready = await reloadAndWait(svc, tabId, { ignoreCache: a.hard === true });
   return Object.assign({ tabId, ready, note: 'Console and network logs were cleared before the reload.' }, await debug.digest(svc, tabId));
 }
 
@@ -284,7 +274,10 @@ const KEYMAP = {
 async function targetPoint(svc, tabId, selector) {
   const expr = '(function(){var e=document.querySelector(' + JSON.stringify(String(selector)) + ');if(!e)return null;' +
     'e.scrollIntoView({block:"center",inline:"center"});var r=e.getBoundingClientRect();' +
-    'return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2),w:Math.round(r.width),h:Math.round(r.height)};})()';
+    'var x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height/2);' +
+    'var h=document.elementFromPoint(x,y),cover="";' +
+    'if(h&&!(e.contains(h)||h.contains(e)||(h.closest&&h.closest("label")&&h.closest("label").contains(e)))){cover=h.tagName.toLowerCase()+(h.id?"#"+h.id:"");}' +
+    'return {x:x,y:y,w:Math.round(r.width),h:Math.round(r.height),covered:cover};})()';
   const r = await svc.send(tabId, 'Runtime.evaluate', { expression: expr, returnByValue: true }, 5000);
   if (r.exceptionDetails) throw new Error('Bad selector: ' + cut(JSON.stringify(r.exceptionDetails), 160));
   const v = r.result && r.result.value;
@@ -315,6 +308,8 @@ async function webAct(svc, a) {
   } else {
     if (!a.selector) throw new Error('Pass selector for ' + action + '.');
     const pt = await targetPoint(svc, tabId, a.selector);
+    if (!(pt.w > 0 && pt.h > 0)) throw new Error(a.selector + ' has zero size (hidden or collapsed); a user could not ' + action + ' it.');
+    if (pt.covered && action !== 'hover') throw new Error('The ' + action + ' point of ' + a.selector + ' is covered by <' + pt.covered + '>, so a real user could not do it. Close the overlay/modal or scroll first.');
     await overlay.point(svc, tabId, pt.x, pt.y);   // visible glide + ripple before the action
     if (action === 'hover') { await mouse(svc, tabId, 'mouseMoved', pt.x, pt.y); out = { tabId, action, selector: a.selector, at: pt }; }
     else if (action === 'click') {
@@ -344,10 +339,16 @@ async function webAct(svc, a) {
 async function webWaitFor(svc, a) {
   const tabId = pickTab(svc, a);
   await state.ensure(svc, tabId);
+  if (a.sleepMs != null && !a.selector && !a.text && !a.gone) {   // an explicit, bounded pause
+    const s = clamp(a.sleepMs, 0, 10000, 0);
+    await sleep(s);
+    return { tabId, satisfied: true, mode: 'sleep', sleptMs: s };
+  }
   const ms = clamp(a.timeoutMs, 500, 30000, 8000);
   const end = Date.now() + ms;
-  const mode = a.selector ? 'selector' : a.text ? 'text' : 'ready';
-  const expr = mode === 'selector' ? '!!document.querySelector(' + JSON.stringify(String(a.selector)) + ')'
+  const mode = a.gone ? 'gone' : a.selector ? 'selector' : a.text ? 'text' : 'ready';
+  const expr = mode === 'gone' ? '!document.querySelector(' + JSON.stringify(String(a.gone)) + ')'
+    : mode === 'selector' ? '!!document.querySelector(' + JSON.stringify(String(a.selector)) + ')'
     : mode === 'text' ? '!!(document.body && document.body.innerText.includes(' + JSON.stringify(String(a.text)) + '))'
     : 'document.readyState === "complete"';
   while (Date.now() < end) {
@@ -419,6 +420,7 @@ async function webScenario(svc, a) {
   const tabId = pickTab(svc, a);
   const st = await state.ensure(svc, tabId);
   if (!Array.isArray(a.steps) || !a.steps.length) throw new Error('Pass steps: a non-empty array of actions.');
+  if (a.steps.length > MAX_STEPS) throw new Error('Too many steps (' + a.steps.length + '; max ' + MAX_STEPS + '). Split the flow into several web_scenario calls.');
   // A patch batched in the same reply schedules an auto-reload (400 ms debounce). Let it
   // land BEFORE the flow starts, or it would reset page state mid-scenario (observed in
   // the Phase 4 Qwen regression: cart count reset between clicks).
@@ -427,12 +429,11 @@ async function webScenario(svc, a) {
   let reloaded = false;
   if (a.reload === true) {
     state.clear(st);
-    await svc.send(tabId, 'Page.reload', { ignoreCache: false }, 10000);
-    await sleep(300);
-    await waitReady(svc, tabId, 8000);
+    await reloadAndWait(svc, tabId, { ignoreCache: false });   // confirms the document actually swapped
     reloaded = true;
   }
   const stopOnFailure = a.stopOnFailure !== false;
+  const budgetMs = clamp(a.budgetMs, 5000, 180000, SCENARIO_BUDGET_MS);
   const name = String(a.name || 'scenario');
   const stepsOut = [];
   let passed = true, failedAt = null;
@@ -441,6 +442,11 @@ async function webScenario(svc, a) {
   const allDebugReports = [];
 
   for (let i = 0; i < a.steps.length; i++) {
+    if (Date.now() - startAll > budgetMs) {
+      stepsOut.push({ index: i, action: String((a.steps[i] || {}).action || ''), ok: false, durationMs: 0, error: 'scenario time budget exceeded (' + budgetMs + ' ms); remaining steps skipped' });
+      passed = false; if (failedAt === null) failedAt = i;
+      break;
+    }
     const step = a.steps[i] || {};
     const action = String(step.action || '');
     const t0 = Date.now();
@@ -481,6 +487,9 @@ async function webScenario(svc, a) {
   if (finalDbg.debugReports) allDebugReports.push(...finalDbg.debugReports);
   const lateCrash = allDebugReports.find((x) => x.reason === 'exception' || x.exception);
   if (lateCrash && passed) { passed = false; if (failedAt === null) failedAt = Math.max(0, stepsOut.length - 1); }
+  // Unhandled promise rejections and async throws arrive as Runtime.exceptionThrown but not always as a pause report.
+  const uncaught = st.con.filter((e) => e.seq > since && e.kind === 'exception');
+  if (uncaught.length && passed) { passed = false; if (failedAt === null) failedAt = Math.max(0, stepsOut.length - 1); }
   let screenshot = null;
   if (!passed || a.screenshot === true) {
     try {
@@ -496,6 +505,7 @@ async function webScenario(svc, a) {
   if (allDebugReports.length) out.debugReports = allDebugReports;
   if (waitedForAutoReload) out.waitedForAutoReload = true;
   if (reloaded) out.reloaded = true;
+  if (uncaught.length) out.uncaughtExceptions = uncaught.slice(0, 3).map((e) => cut(e.text, 160));
   return out;
 }
 
@@ -546,6 +556,7 @@ async function viewportSweep(svc, tabId, list, wantShots) {
 async function webResponsive(svc, a) {
   const tabId = pickTab(svc, a);
   await state.ensure(svc, tabId);
+  await autoReload.settle(tabId, 8000);   // same patch+test race as web_scenario
   const list = Array.isArray(a.viewports) && a.viewports.length ? a.viewports.slice(0, 6) : DEFAULT_VIEWPORTS;
   let sweep, restored = false;
   try { sweep = await viewportSweep(svc, tabId, list, a.screenshots === true); }
@@ -555,6 +566,7 @@ async function webResponsive(svc, a) {
 async function webAudit(svc, a) {
   const tabId = pickTab(svc, a);
   const st = await state.ensure(svc, tabId);
+  await autoReload.settle(tabId, 8000);
   let sweep, restored = false;
   try { sweep = await viewportSweep(svc, tabId, DEFAULT_VIEWPORTS, false); }
   finally { restored = await restoreViewport(svc, tabId); }
@@ -572,7 +584,7 @@ async function webAudit(svc, a) {
     }
   }
   for (const f of scan.findings) findings.push(f);
-  const errs = st.con.filter((e) => e.level === 'error');
+  const errs = st.con.filter((e) => e.level === 'error' && !state.isNetNoise(e));
   const failed = st.net.filter((e) => e.failed || (e.status != null && e.status >= 400));
   for (const e of errs.slice(0, 5)) {
     findings.push({ severity: e.kind === 'exception' ? 'HIGH' : 'MEDIUM', text: (e.kind === 'exception' ? 'uncaught exception: ' : 'console error: ') + cut(e.text, 160) });
@@ -626,7 +638,8 @@ function register(registry) {
 
   reg('web_tabs', 'List the localhost pages that can be inspected (tabId, url, title, attached).', {}, webTabs, true);
   reg('web_open', 'Open a localhost page. Pass url (http://...) OR dir (an absolute path already served by web_serve) OR tabId. Pages opened by url/dir are auto-presented in their own window (once per tab; takes keyboard focus on Wayland; WEBDEV_AUTOPRESENT=0 disables), so you do not need web_present just to show it. Returns tabId PLUS a first snapshot (nodes, text length, console errors, failed requests, overflow) and an empty-page warning — do NOT call web_console/web_layout just to confirm the page loaded. Batch web_serve and web_open in ONE reply by passing the dir to both; stop only if a result surprises you.',
-    { url: { type: 'string' }, dir: { type: 'string', description: 'Absolute path of a folder already served by web_serve.' }, tabId: { type: 'number', description: 'Attach to this existing tab instead of opening a new one.' } }, webOpen);  reg('web_console', 'Read the page console: logs, warnings, errors, uncaught exceptions, CSP/CORS messages. Cursor-based.',
+    { url: { type: 'string' }, dir: { type: 'string', description: 'Absolute path of a folder already served by web_serve.' }, tabId: { type: 'number', description: 'Attach to this existing tab instead of opening a new one.' } }, webOpen);
+  reg('web_console', 'Read the page console: logs, warnings, errors, uncaught exceptions, CSP/CORS messages. Cursor-based.',
     { tabId, since, level: { type: 'string', enum: ['all', 'warn', 'error'] }, limit: { type: 'number' } }, webConsole, true);
   reg('web_network', 'Read network requests of the page. Default only failed (status 400+ or blocked).',
     { tabId, since, only: { type: 'string', enum: ['failed', 'all'] }, limit: { type: 'number' } }, webNetwork, true);
@@ -644,8 +657,8 @@ function register(registry) {
     { tabId, action: { type: 'string', enum: ['on', 'off', 'status', 'test'] }, highlight: { type: 'boolean' }, cursor: { type: 'boolean' }, selector: { type: 'string' } }, webOverlay);
   reg('web_act', 'Interact with the page to TEST behavior: click, type, press, scroll, hover. NOT for building (build by writing files). Returns a post-action snapshot: activeElement, body classes and NEW console errors. Pass expect (a JS expression that must be truthy) to act-and-assert in ONE call. Batch the whole test sequence — act, expect, viewport, layout — in ONE reply; stop only if a result surprises you.',
     { tabId, action: { type: 'string', enum: ['click', 'type', 'press', 'scroll', 'hover'] }, selector: { type: 'string', description: 'CSS selector of the target (click/type/hover).' }, text: { type: 'string', description: 'Text to type.' }, clear: { type: 'boolean', description: 'Clear the field before typing.' }, key: { type: 'string', description: 'Key for press: Enter, Tab, Escape, Backspace, Delete, ArrowUp/Down/Left/Right, Home, End, Space.' }, dx: { type: 'number' }, dy: { type: 'number' }, expect: { type: 'string', description: 'Optional JS expression checked after the action; must evaluate truthy, e.g. document.querySelector("#out").textContent.includes("Saved")' } }, webAct);
-  reg('web_wait_for', 'Wait until a selector exists, text appears, or the page is ready. Bounded timeout; returns satisfied true/false.',
-    { tabId, selector: { type: 'string' }, text: { type: 'string' }, timeoutMs: { type: 'number' } }, webWaitFor, true);
+  reg('web_wait_for', 'Wait until a selector exists (selector), text appears (text), a selector disappears (gone), or the page is ready (none of them). sleepMs alone is a real pause (max 10000). timeoutMs only bounds the waiting; with no condition it does NOT sleep. Returns satisfied true/false.',
+    { tabId, selector: { type: 'string' }, text: { type: 'string' }, gone: { type: 'string', description: 'CSS selector that must disappear.' }, sleepMs: { type: 'number' }, timeoutMs: { type: 'number' } }, webWaitFor, true);
   reg('web_viewport', 'Emulate a device viewport (e.g. mobile 390x844) to test responsive layout. Returns the layout/overflow snapshot directly — call web_layout only for element detail. reset:true restores.',
     { tabId, width: { type: 'number' }, height: { type: 'number' }, mobile: { type: 'boolean' }, reset: { type: 'boolean' } }, webViewport);
   reg('web_debug', 'Debugger for the page: arm an exception trap or breakpoints, status, clear, resume. Pauses are NEVER interactive: each pause is auto-captured (reason, stack frames with source, local variables, page snapshot, console/network tail) and auto-resumed within ~1 s; the report is pushed into the next tool result, so you usually do NOT need this tool at all — uncaught exceptions are trapped automatically on open. Use it for breakpoints on logic bugs (url + line, or a breakpoints array to arm several in ONE call), or to re-arm after the flood guard trips. Every result includes current status and any new reports.',
@@ -661,7 +674,7 @@ function register(registry) {
       reload: { type: 'boolean', description: 'Reload the page (clearing console/network logs) before starting the flow. Use this to reset state without a separate web_reload turn.' },
       steps: {
         type: 'array',
-        description: 'Array of steps. Each: {action: "click"|"type"|"press"|"scroll"|"hover"|"wait"|"expect", selector?, text?, key?, dx?, dy?, clear?, expression?, timeoutMs?}. wait uses selector/text/ready. expect uses expression.',
+        description: 'Array of steps. Each: {action: "click"|"type"|"press"|"scroll"|"hover"|"wait"|"expect", selector?, text?, key?, dx?, dy?, clear?, expression?, timeoutMs?}. wait uses selector, text, gone (a selector that must disappear), sleepMs (a real pause), or with none of them only checks the page is ready (it is NOT a sleep). expect uses expression.',
         items: { type: 'object' }
       }
     }, webScenario);

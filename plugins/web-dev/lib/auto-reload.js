@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const state = require('./state');
 const serve = require('./serve');
+const { reloadAndWait } = require('./page');
 
 const ENABLED = process.env.WEBDEV_AUTORELOAD !== '0';
 const DEBOUNCE_MS = 400;
@@ -26,7 +27,7 @@ async function reload(svc, tabId, why) {
     const st = state.get(tabId);
     if (st) state.clear(st);
     try { await svc.send(tabId, 'Debugger.resume', {}, 2000); } catch (e) { }   // never reload a paused tab
-    await svc.send(tabId, 'Page.reload', { ignoreCache: true }, 10000);
+    await reloadAndWait(svc, tabId, { ignoreCache: true });   // `reloading` now stays set until the NEW document is complete
     state.note(tabId, 'auto-reloaded after file write: ' + why);
     console.log('[web-dev] auto-reloaded tab ' + tabId + ' after write: ' + why);
   } catch (e) {

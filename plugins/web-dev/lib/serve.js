@@ -59,7 +59,7 @@ function hasIndex(real) {
   try { return fs.statSync(path.join(real, 'index.html')).isFile(); } catch (e) { return false; }
 }
 
-function handler(rootReal) {
+function handler(rootReal, cfg) {
   return (req, res) => {
     try {
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end('method not allowed'); return; }
@@ -71,7 +71,17 @@ function handler(rootReal) {
       let abs = path.join(rootReal, ...parts);
       let st = null;
       try { st = fs.statSync(abs); } catch (e) { }
-      if (st && st.isDirectory()) { abs = path.join(abs, 'index.html'); try { st = fs.statSync(abs); } catch (e) { st = null; } }
+      if (st && st.isDirectory()) {
+        const rawPath = String(req.url || '/').split('?')[0];
+        if (!rawPath.endsWith('/')) {   // /sub -> /sub/ so relative URLs inside the page resolve
+          const qs = String(req.url).includes('?') ? '?' + String(req.url).split('?').slice(1).join('?') : '';
+          res.writeHead(301, { Location: rawPath + '/' + qs }); res.end(); return;
+        }
+        abs = path.join(abs, 'index.html'); try { st = fs.statSync(abs); } catch (e) { st = null; }
+      }
+      if ((!st || !st.isFile()) && cfg && cfg.spa && !path.extname(parts[parts.length - 1] || '')) {   // client-side routes
+        abs = path.join(rootReal, 'index.html'); try { st = fs.statSync(abs); } catch (e) { st = null; }
+      }
       if (!st || !st.isFile()) { res.writeHead(404); res.end('not found'); return; }
       const realFile = fs.realpathSync(abs);
       const rel = path.relative(rootReal, realFile);
@@ -100,12 +110,12 @@ function listen(server, port) {
   });
 }
 
-async function start(rootReal, wantPort) {
+async function start(rootReal, wantPort, cfg) {
   const tries = wantPort ? 1 : PORT_TRIES;
   let port = wantPort || FIRST_PORT;
   for (let i = 0; i < tries; i++, port++) {
     if (port === BRIDGE_PORT || port === FIXTURE_PORT) continue;   // explicit requests are refused in webServe
-    const server = http.createServer(handler(rootReal));
+    const server = http.createServer(handler(rootReal, cfg));
     try { await listen(server, port); }
     catch (e) {
       try { server.close(() => { }); } catch (e2) { }   // callback required: no stray 'error' event
@@ -114,7 +124,7 @@ async function start(rootReal, wantPort) {
     }
     server.unref();
     server.on('error', (e) => console.warn('[web-dev] serve error on port ' + port + ':', e.message));
-    const entry = { port, server, url: 'http://127.0.0.1:' + port + '/', dir: rootReal };
+    const entry = { port, server, url: 'http://127.0.0.1:' + port + '/', dir: rootReal, cfg };
     servers.set(rootReal, entry);
     return entry;
   }
@@ -140,10 +150,11 @@ async function webServe(a) {
     return { dir: v.real, stopped: true, port: existing.port };
   }
   if (existing) {
+    if (a.spa === true) existing.cfg.spa = true;
     if (wantPort && wantPort !== existing.port) throw new Error('Already serving this folder on port ' + existing.port + '. Call with stop:true first to move it.');
     return { dir: v.real, url: existing.url, port: existing.port, reused: true, indexHtml: hasIndex(v.real), note: 'Already serving this folder. Open the url with web_open.' };
   }
-  const entry = await start(v.real, wantPort);
+  const entry = await start(v.real, wantPort, { spa: a.spa === true });
   const idx = hasIndex(v.real);
   return {
     dir: v.real, url: entry.url, port: entry.port, reused: false, indexHtml: idx,
@@ -161,7 +172,8 @@ function register(registry) {
       properties: {
         dir: { type: 'string', description: 'Absolute path of the folder to serve (the project root, or its build output folder).' },
         port: { type: 'number', description: 'Optional fixed port. Default: first free from 4323. Never the bridge port.' },
-        stop: { type: 'boolean', description: 'Stop serving this folder.' }
+        stop: { type: 'boolean', description: 'Stop serving this folder.' },
+        spa: { type: 'boolean', description: 'Single-page app: unknown extension-less paths (client-side routes) serve index.html instead of 404.' }
       }
     },
     annotations: { readOnlyHint: false }
