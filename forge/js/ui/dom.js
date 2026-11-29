@@ -82,6 +82,7 @@ export function updateLoopStatus(text) {
 // Replacement for window.prompt(), which Electron does not support.
 // Renders the shared #askDialog from index.html as a modal.
 // Returns the entered string, or null if the user cancels.
+let askPending = null;
 export function askUser(label, defaultValue = '') {
   return new Promise((resolve) => {
     const dialog = $('askDialog');
@@ -90,7 +91,8 @@ export function askUser(label, defaultValue = '') {
     const okBtn = $('askDialogOkBtn');
     const cancelBtn = $('askDialogCancelBtn');
 
-    if (dialog.open) dialog.close();
+    if (dialog.open) { dialog.close(); if (askPending) askPending(null); }   // never leave the earlier caller waiting forever
+    askPending = resolve;
     labelEl.textContent = label;
     input.value = defaultValue;
 

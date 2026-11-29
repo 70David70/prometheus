@@ -163,12 +163,12 @@ function buildConnection(pane, a) {
 }
 
 function buildProject(pane, a) {
-  head(pane, 'Project folder', 'Prometheus needs the same folder twice: a path to run commands in, and a linked folder it may write files to.');
+  head(pane, 'Project folder', 'The folder where commands run and files are written. Normally set by "Open folder…" in the sidebar.');
   const show = pillCard(pane);
   const refresh = () => {
-    const n = a.folderName();
-    n ? show('ok', 'Linked: ' + n, 'Writing files is allowed.')
-      : show('warn', 'Folder not linked', 'The browser forgets this permission every launch. Click "Link folder" once per launch.');
+    const p = String(($('projectPath') || {}).value || '').trim();
+    p ? show('ok', 'Ready: ' + (p.split('/').filter(Boolean).pop() || p), 'Commands run and files are written in ' + p + '. Linking the browser folder is only a fallback.')
+      : show('warn', 'No folder set', 'Pick the project folder (sidebar: Open folder…) or type the path below.');
   };
   refresh();
   const pathInput = fieldRow(pane, { title: 'Path for commands', desc: 'Absolute path, e.g. /home/you/projects/my-app', legacyId: 'projectPath' });
@@ -182,8 +182,8 @@ function buildPermissions(pane) {
   head(pane, 'Permissions', 'Extra folders the AI may read and write, besides the project folder. Dangerous commands are always blocked.');
   segRow(pane, {
     title: 'Permission mode',
-    desc: 'Manual: ask before touching a folder that is not allowed yet. Auto: refuse it until you add the folder first.',
-    options: [['manual', 'Manual'], ['auto', 'Auto']],
+    desc: 'Ask me: a card appears when the AI wants to write outside the allowed folders, and Allow remembers the folder. Allowed folders only: such writes are refused until you add the folder here.',
+    options: [['manual', 'Ask me'], ['auto', 'Allowed folders only']],
     get: () => getPermissionMode(),
     set: (v) => setPermissionMode(v)
   });

@@ -82,6 +82,9 @@ export async function readFileSpec(spec, cwd) {
   const end = m[4] ? Number(m[4]) : (m[3] ? Number(m[3]) + 80 : undefined);
   await getTools();
   touchFile(p);
+  // Absolute path outside the project (Phase 18): code tools refuse it, the bridge /read honours the allowed folders. Ranges are ignored there.
+  const rootDir = String(cwd || '').replace(/\/+$/, '');
+  if (p.startsWith('/') && rootDir && p !== rootDir && !p.startsWith(rootDir + '/')) return fetchFileContent(p, cwd);
   if (!hasTool('read_code')) return fetchFileContent(p, cwd);   // old behaviour
   try {
     const text = await callTool('read_code', { cwd, path: p, start, end, symbol, numbers: false, maxLines: getContextSettings().readFileLines });

@@ -6,6 +6,7 @@
 import { repoMap, focusList, hasTool } from './retrieval.js';
 import { logDelta, dropLatestIfDup } from './log.js';
 import { stripGenerated } from '../core/prometheus-md.js';
+import { getAdditionalDirs } from '../core/permissions.js';
 
 const registry = new Map();
 export function registerSection(def) {
@@ -154,7 +155,8 @@ registerSection({
     if (!list.length) return '';
     return [
       'REGISTERED TOOLS: call them with tool_calls in the MACHINE BLOCK, e.g. {"name": "search_code", "arguments": {"pattern": "login"}}. They run automatically and the results come back in my next message. Do not call them through any built-in function-calling feature of your chat site; only write them as JSON inside the MACHINE BLOCK. Prefer them over shell commands. "?" marks optional arguments; cwd is filled in for you. Code tools take paths relative to the project root; filesystem tools need ABSOLUTE paths. CRITICAL: Never use filesystem write/edit tools for files inside the project root; always use the native FILES or FIND/REPLACE blocks for those. Use filesystem tools only as a fallback when a native write to an allowed outside folder is refused.',
-      ...list.map((t) => '- ' + signature(t) + ' — ' + firstSentence(t.description))
+      ...list.map((t) => '- ' + signature(t) + ' — ' + firstSentence(t.description)),
+      ...(getAdditionalDirs().length ? ['', 'ALLOWED OUTSIDE FOLDERS (absolute paths you may read and write with native FILES / FIND/REPLACE blocks and read_files):', ...getAdditionalDirs().map((d) => '- ' + d)] : [])
     ].join('\n');
   }
 });

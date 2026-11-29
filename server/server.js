@@ -54,6 +54,7 @@ const DANGEROUS_PATTERNS = [
   { re: /\/dev\/(sd[a-z]|nvme|hd[a-z]|disk|mmcblk|xvd)/i, why: 'raw block device' },
   { re: /\/etc\/(passwd|shadow|sudoers|hosts)\b/i, why: 'critical system file' },
   { re: /\/boot\//i, why: 'boot partition' },
+  { re: /(\.ssh\b|\.gnupg\b|\.aws\b|\.netrc\b|id_(rsa|ed25519|ecdsa)\b|qwen-cockpit|\.prometheus-chrome|\.config\/google-chrome)/i, why: 'secrets or the Prometheus profile' },
   { re: /\bkill(all)?\s+(-\w+\s+)*1\b/i, why: 'kill PID 1 (init)' },
   { re: /:\(\)\s*\{/, why: 'fork bomb' },
   { re: /\b(curl|wget)\b[^|]*\|\s*(ba|z|da)?sh/i, why: 'piping remote script into a shell' },
@@ -115,6 +116,9 @@ function validateCommand(raw) {
   }
   if (command.indexOf('$(') !== -1) {
     return { ok: false, reason: 'Command substitution is not allowed.' };
+  }
+  if (command.indexOf('||') !== -1) {
+    return { ok: false, reason: 'Chaining with || is blocked. Run separate commands.' };
   }
   const segments = command.split('|').map(s => s.trim()).filter(Boolean);
   if (!segments.length) return { ok: false, reason: 'Empty command.' };
@@ -689,6 +693,7 @@ app.post('/run', async (request, reply) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        runningJobs.delete(jobId);
         broadcast('command_complete', { jobId: jobId, code: -1, error: err.message });
         resolve(reply.code(500).send({ error: err.message, jobId: jobId }));
       });

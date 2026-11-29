@@ -3,11 +3,8 @@
 import { bridgeSettings } from './bridge.js';
 
 export function initWsTransport() {
-  if (/Electron/.test(navigator.userAgent)) return;
-
   let sock = null;
   let retryTimer = null;
-  let wired = false;
 
   const post = (p) => window.postMessage(Object.assign({ type: 'TO_COCKPIT' }, p), '*');
 
@@ -34,30 +31,37 @@ export function initWsTransport() {
 
     const s = new WebSocket('ws://127.0.0.1:4321/agent-ws?token=' + encodeURIComponent(token));
     sock = s;
-    s.onopen = () => { if (sock === s) post({ action: 'TRANSPORT_READY', version: '2.1-chrome' }); };
+    let wasOpen = false;
+    s.onopen = () => { if (sock === s) { wasOpen = true; post({ action: 'TRANSPORT_READY', version: '2.1-chrome' }); } };
     s.onmessage = (e) => {
       if (sock !== s) return;
       let m; try { m = JSON.parse(e.data); } catch (err) { return; }
       if (m.action === 'WS_HELLO') return;
       post(m);
     };
-    s.onclose = () => { if (sock !== s) return; sock = null; scheduleRetry(); };
+    s.onclose = () => {
+      if (sock !== s) return;
+      sock = null;
+      if (wasOpen) post({ action: 'TRANSPORT_DOWN' });
+      scheduleRetry();
+    };
     s.onerror = () => { };
   }
 
-  if (!wired) {
-    wired = true;
-    window.addEventListener('message', (e) => {
-      if (e.source !== window) return;
-      const d = e.data;
-      if (!d || d.type !== 'FROM_COCKPIT') return;
-      if (sock && sock.readyState === 1) sock.send(JSON.stringify(d));
-    });
-    window.addEventListener('bridge-authenticated', () => {
-  // Only reconnect if we don't already have a live socket
-  if (!sock || sock.readyState !== 1) { teardown(); connect(); }
-});
-    window.addEventListener('pagehide', teardown);
-  }
+  window.addEventListener('message', (e) => {
+    if (e.source !== window) return;
+    const d = e.data;
+    if (!d || d.type !== 'FROM_COCKPIT') return;
+    if (sock && sock.readyState === 1) { sock.send(JSON.stringify(d)); return; }
+    // Never drop a send silently: the UI would wait for a reply that cannot come.
+    if (d.action === 'SEND_PROMPT') {
+      post({ action: 'SEND_RESULT', ok: false, requestId: d.requestId,
+        error: 'Not connected to the bridge. Check the token in Settings → Connection.' });
+    }
+  });
+  window.addEventListener('bridge-authenticated', () => {
+    if (!sock || sock.readyState !== 1) { teardown(); connect(); }
+  });
+  window.addEventListener('pagehide', teardown);
   connect();
 }

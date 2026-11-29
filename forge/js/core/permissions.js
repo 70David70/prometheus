@@ -59,7 +59,7 @@ export function setPermissionMode(mode) {
  */
 export function getAdditionalDirs() {
   const settings = loadSettings();
-  return settings.additionalDirectories || [];
+  return (settings.additionalDirectories || []).slice();
 }
 
 /**
@@ -110,7 +110,7 @@ export function removeDirectory(dir) {
 export function getAllowedDirs() {
   const projectPath = document.getElementById('projectPath')?.value?.trim() || '';
   const additional = getAdditionalDirs();
-  return [projectPath, ...additional].filter(Boolean);
+  return [projectPath.replace(/\/+$/, ''), ...additional].filter(Boolean);   // a trailing slash made every in-project absolute path look outside
 }
 
 /**
@@ -130,25 +130,4 @@ export function isPathAllowed(path) {
     }
   }
   return false;
-}
-
-/**
- * Request permission for an action (shows modal in manual mode)
- * @param {object} action - {type, path?, command?, toolName?}
- * @param {string} reason - why permission is needed
- * @returns {Promise<boolean>}
- */
-export async function requestPermission(action, reason) {
-  // In auto mode, the caller should have already classified this
-  // This function is for manual mode or explicit approval
-  const mode = getPermissionMode();
-  
-  if (mode === 'auto') {
-    // Auto mode: trust the classifier
-    return true;
-  }
-
-  // Manual mode: show the approval gate (existing mechanism in loop.js)
-  // The caller will handle showing the gate
-  return false; // Defer to approval gate
 }

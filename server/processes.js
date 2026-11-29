@@ -96,7 +96,7 @@ function reapOrphans() {
 }
 
 function start(command, dir, script) {
-  if (processes.size >= MAX_PROCESSES) {
+  if ([...processes.values()].filter((p) => p.alive).length >= MAX_PROCESSES) {
     throw new Error('Maximum ' + MAX_PROCESSES + ' managed processes already running. Stop one first.');
   }
   let child;
@@ -151,13 +151,18 @@ function list() {
 function output(pid, cursor) {
   const p = processes.get(pid);
   if (!p) throw new Error('No such process: ' + pid);
-  const seen = Math.max(0, Number(cursor) || 0);
-  const all = p.head + p.tail;
-  if (seen >= all.length) {
-    return { pid, text: '', cursor: all.length, dropped: 0, alive: p.alive };
+  // cursor = absolute character offset. head covers [0, head.length), tail covers the last tail.length chars.
+  const total = p.bytes;
+  const tailStart = total - p.tail.length;
+  let seen = Math.max(0, Number(cursor) || 0);
+  if (seen >= total) return { pid, text: '', cursor: total, dropped: 0, alive: p.alive };
+  let dropped = 0, text;
+  if (seen < p.head.length) {
+    text = p.head.slice(seen, seen + READ_MAX);
+  } else {
+    if (seen < tailStart) { dropped = tailStart - seen; seen = tailStart; }   // slid out of the tail window
+    text = p.tail.slice(seen - tailStart, seen - tailStart + READ_MAX);
   }
-  const text = all.slice(seen, seen + READ_MAX);
-  const dropped = all.length > seen + READ_MAX ? all.length - (seen + READ_MAX) : 0;
   return { pid, text, cursor: seen + text.length, dropped, alive: p.alive };
 }
 
@@ -165,9 +170,7 @@ function stop(pid) {
   const p = processes.get(pid);
   if (!p) return { stopped: false, reason: 'not found' };
   signal(pid, 'SIGINT');
-  setTimeout(() => {
-    if (processes.has(pid)) killTree(pid);
-  }, 2000);
+  setTimeout(() => killTree(pid), 2000);   // always escalate; the entry is deleted below
   processes.delete(pid);
   syncPidfile();
   return { stopped: true, pid };

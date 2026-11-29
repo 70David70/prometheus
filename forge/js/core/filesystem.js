@@ -359,6 +359,7 @@ export async function writeAllFiles(parsed) {
   const fail = [];
 
   for (const file of parsed.files) {
+    if (file.isFallback) { fail.push(file.filename + ": no file path was given for this block, not written"); continue; }
     try {
       await writeFileByPath(file.filename, file.code);
       ok.push(file.filename);

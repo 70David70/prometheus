@@ -105,7 +105,7 @@
           </div>
 
           <div class="chat-input-box" id="chatInputBox">
-            <textarea id="chatInput" placeholder="Ask Prometheus to build something…   (Enter to send, Shift+Enter for a new line)"></textarea>
+            <textarea id="chatInput" dir="auto" placeholder="Ask Prometheus to build something…   (Enter to send, Shift+Enter for a new line)"></textarea>
 
             <div class="chat-input-controls">
               <div class="chat-input-tools">
@@ -426,15 +426,14 @@
 
   <!-- Prometheus: replacement for window.prompt(), which Electron does not support. -->
   <dialog id="askDialog"
-    style="background: #0e1730; color: #e5eefc; border: 1px solid #28406b; border-radius: 8px; padding: 20px; min-width: 320px; max-width: 480px; font-family: inherit;">
+    style="background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border-light); border-radius: 12px; padding: 20px; min-width: 320px; max-width: 480px; font-family: inherit;">
     <label id="askDialogLabel"
       style="display: block; font-size: 14px; font-weight: bold; margin-bottom: 10px;">Enter value</label>
     <input id="askDialogInput" type="text"
-      style="display: block; width: 100%; box-sizing: border-box; padding: 8px; background: #071021; color: #e5eefc; border: 1px solid #28406b; border-radius: 6px; font-size: 14px;" />
+      style="display: block; width: 100%; box-sizing: border-box; padding: 8px; background: var(--bg-input); color: var(--text-primary); border: 1px solid var(--border-light); border-radius: 6px; font-size: 14px;" />
     <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px;">
       <button id="askDialogCancelBtn" type="button" style="padding: 6px 14px;">Cancel</button>
-      <button id="askDialogOkBtn" type="button"
-        style="padding: 6px 14px; background: #1d4ed8; border-color: #3b82f6;">OK</button>
+      <button id="askDialogOkBtn" type="button" class="btn-primary" style="padding: 6px 14px;">OK</button>
     </div>
   </dialog>
 </body>

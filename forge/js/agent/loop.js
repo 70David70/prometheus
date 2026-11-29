@@ -538,6 +538,7 @@ export function showApprovalGate(parsed) {
 
   let itemCount = 0;
   const MAX_ITEMS = 40;
+  const PREVIEW_MAX = 20000;   // characters shown per preview; the real action is unchanged
 
   // 1. File Writes (Collapsible preview)
   (parsed.files || []).forEach(f => {
@@ -559,9 +560,9 @@ export function showApprovalGate(parsed) {
     const details = document.createElement("details");
     details.className = "gate-details";
     const summary = document.createElement("summary");
-    summary.textContent = "Preview file (" + f.code.length + " chars)";
+    summary.textContent = "Preview file (" + f.code.length + " chars" + (f.code.length > PREVIEW_MAX ? ", first " + PREVIEW_MAX + " shown" : "") + ")";
     details.appendChild(summary);
-    details.appendChild(makeCodeBlock(f.code));
+    details.appendChild(makeCodeBlock(f.code.slice(0, PREVIEW_MAX)));
     li.appendChild(details);
     list.appendChild(li);
   });
@@ -589,7 +590,7 @@ export function showApprovalGate(parsed) {
     const summary = document.createElement("summary");
     summary.textContent = "View changes";
     details.appendChild(summary);
-    details.appendChild(makeDiffBlock(p.find, p.replace));
+    details.appendChild(makeDiffBlock(p.find.slice(0, PREVIEW_MAX), p.replace.slice(0, PREVIEW_MAX)));
     li.appendChild(details);
     list.appendChild(li);
   });

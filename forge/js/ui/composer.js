@@ -45,7 +45,6 @@ export function setupComposer(commands) {
     history = history.slice(-50);
     try { localStorage.setItem(HIST_KEY, JSON.stringify(history)); } catch (e) { }
     hIdx = -1;
-    input.value = input.value; // no-op, keeps the box as the caller left it
     try { localStorage.removeItem(activeKey); } catch (e) { }
   }
 
@@ -105,6 +104,7 @@ export function setupComposer(commands) {
 
   // Capture phase: runs before the Enter handler that sends the message.
   input.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
     const open = menu.classList.contains('open') && items.length;
     if (open) {
       if (e.key === 'ArrowDown') { e.preventDefault(); e.stopImmediatePropagation(); idx = (idx + 1) % items.length; updateMenu(); return; }

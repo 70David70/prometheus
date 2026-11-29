@@ -35,7 +35,6 @@ import { initWsTransport } from './agent/ws-transport.js';
 import { listThemes, applyTheme } from '../themes/index.js';
 import { setupPalette } from './ui/palette.js';
 import { initContext, commitPrompt, resetChat, noteReply, forceFullNext } from './context/index.js';
-import { setupFolderPanel } from './ui/folder-panel.js';
 import { setupChatSearch } from './ui/chat-search.js';
 import { setupComposer } from './ui/composer.js';
 import { setupContextMeter } from './ui/context-meter.js';
@@ -545,8 +544,10 @@ async function refreshFileTree() {
         const lines = String(data.tree || '').split('\n').filter(l => l.trim());
         for (const line of lines.slice(0, 1500)) {
             const row = document.createElement('div');
+            const depth = Math.floor(line.match(/^ */)[0].length / 2);   // the tree uses 2 spaces per level
             row.className = 'tree-line' + (/\/\s*$/.test(line) ? ' dir' : '');
-            row.textContent = line; // textContent: file names are untrusted
+            row.style.paddingLeft = (10 + depth * 14) + 'px';
+            row.textContent = line.trim(); // textContent: file names are untrusted
             box.appendChild(row);
         }
         if (lines.length > 1500 || data.truncated) {
@@ -713,7 +714,7 @@ function setupChatInput() {
         });
 
         input.addEventListener('keydown', async (e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
                 e.preventDefault();
                 await sendChatInput();
             }
@@ -805,17 +806,13 @@ async function sendChatInput() {
         workspaceStore.setKey('task', typed);
         scheduleSave();
     } else {
-        lastUserDisplayText = workspaceStore.get().task || '';
+        toast('Type a message first.');   // an empty Enter used to resend a stale prompt
+        return;
     }
 
     // Build the real prompt from the existing prompt system.
-    let promptText = '';
-    if (typed) {
-        await loadProjectTree({ silent: true });   // the old Build button did this; keep the manifest fresh
-        promptText = await buildPrompt();
-    } else {
-        promptText = $("promptOut").value || await buildPrompt();
-    }
+    await loadProjectTree({ silent: true });   // keep the manifest fresh
+    const promptText = await buildPrompt();
 
     const sent = await sendPromptGuarded(promptText);
 
@@ -1381,7 +1378,7 @@ function trackSessionState(state, reason) {
         const how = document.createElement('p');
         how.className = 'hint';
         how.style.margin = '0';
-        how.textContent = 'Click the Main tab at the very top to open the AI page, do what it asks (for example pick one of two replies), then come back. Prometheus continues by itself.';
+        how.textContent = 'Switch to the AI site\'s Chrome tab, do what it asks (for example pick one of two replies), then come back to Forge. Prometheus continues by itself.';
         card.append(title, why, how);
         host.insertBefore(card, host.firstChild);
     }
@@ -1714,14 +1711,14 @@ window.CockpitAPI.on('toolExecuted', (data) => {
   pushChatEvent('tool', name + ' ' + argsStr, resultStr, data.ok !== false);
 });
 window.CockpitAPI.on('commandExecuted', (data) => {
-  if (!loopState.enabled) toast('Command finished. Press "Report results" to send the output to the AI.');
-  const status = (data.result.code === 0 || data.result.interactive) ? '✅' : '❌';
-  addActivity('command', `Command ${status}`, `$ ${data.command}`);
-  {
-    const r = data.result || {};
-    const out = r.interactive ? String(r.brief || '') : ((r.stdout || '') + (r.stderr ? '\n' + r.stderr : '')).trim();
-    pushChatEvent('command', data.command + (r.interactive ? '   (stopped automatically)' : '   (exit ' + r.code + ')'), out.slice(-1500), r.interactive || r.code === 0);
-  }
+  const r = (data && data.result) || {};
+  const notRun = r.code === undefined && !r.interactive;   // blocked/rejected: the server never ran it
+  if (!loopState.enabled) toast(notRun ? 'Command not run: ' + (r.error || 'unknown reason') : 'Command finished. Press "Report results" to send the output to the AI.');
+  const ok = !!r.interactive || r.code === 0;
+  addActivity('command', `Command ${ok ? '✅' : '❌'}`, `$ ${data.command}`);
+  const out = r.interactive ? String(r.brief || '') : (notRun ? String(r.error || '') : ((r.stdout || '') + (r.stderr ? '\n' + r.stderr : '')).trim());
+  const tag = r.interactive ? '   (stopped automatically)' : (notRun ? '   (not run)' : '   (exit ' + r.code + ')');
+  pushChatEvent('command', data.command + tag, out.slice(-1500), ok);
 });
 // -------------------------------------------------------------------
 
@@ -1836,7 +1833,7 @@ function showPasteReplyCard(prefill) {
     const hint = document.createElement('p');
     hint.className = 'hint';
     hint.style.margin = '0 0 8px';
-    hint.textContent = 'Click the Main tab at the very top to open the AI page, copy the full answer, paste it here, then continue. Prometheus will treat it as the reply.';
+    hint.textContent = 'Switch to the AI site\'s Chrome tab, copy the full answer, paste it here, then continue. Prometheus will treat it as the reply.';
     card.appendChild(hint);
 
     const ta = document.createElement('textarea');
@@ -2380,6 +2377,7 @@ function setupChatScroll() {
 
 function setupShortcuts() {
     document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { const m = $('activeModal'); if (m) m.remove(); }
         if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
         const k = e.key.toLowerCase();
         if (k === 'b') { e.preventDefault(); const b = $('btnToggleLeft'); if (b) b.click(); }
@@ -3248,6 +3246,14 @@ window.addEventListener('message', (event) => {
         pingTransport();
     }
 
+    if (d.action === 'TRANSPORT_DOWN') {
+        setTransport('Transport: bridge connection lost, reconnecting…', '#f87171');
+        if (pendingRequestId) {
+            abandonPendingRequest('bridge connection lost', { skipCancel: true });
+            toast('Lost the connection to the bridge. Paste the reply by hand if the AI finished.');
+        }
+    }
+
     if (d.action === 'PING_RESULT') {
         if (Array.isArray(d.providers)) {
             availableProviders = d.providers;
@@ -3321,6 +3327,7 @@ window.addEventListener('message', (event) => {
             // block now; user-pasted code outside the markers is untouched.
             clearRequestedFilesBlock();
         } else {
+            lastUserDisplayText = '';
             setTransport('Transport: ' + (d.error || 'send failed'), '#f87171');
             toast('Send failed: ' + (d.error || 'unknown'));
             themeEmit('error');
@@ -3400,10 +3407,6 @@ window.addEventListener('message', (event) => {
             scheduleSave();
         }
 
-        $("aiResponse").scrollIntoView({
-            behavior: "smooth",
-            block: "center"
-        });
 
         if (lastCaptureStatus !== "complete" || !capturedText.trim()) {
             showPasteReplyCard(capturedText);
@@ -3694,6 +3697,8 @@ async function sendPromptGuarded(promptText, opts = {}) {
         }
     }
 
+    const staleGate = $('loopApprovalGate');
+    if (staleGate) staleGate.remove();   // actions from an older reply must not run after a new prompt
     if (opts.remember !== false) lastSentPrompt = promptText;
     let outgoing = promptText;
     if (freshSessionTabs.has(selectedTabId) &&

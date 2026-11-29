@@ -150,13 +150,3 @@
 
 .banner-ask { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; margin: 4px 0 10px; }
 .loop-banner .banner-ask { margin: 0; }
-
-.folder-panel { margin: 6px 12px 8px; padding: 10px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--bg-input); display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
-.fp-top { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
-.fp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.folder-panel input { width: 100%; font-size: 12px; }
-.fp-btns { display: flex; gap: 6px; }
-.fp-btns button { flex: 1; padding: 5px 8px; font-size: 12px; }
-.fp-msg { font-size: 12px; color: var(--text-muted); line-height: 1.4; word-break: break-word; }
-.fp-msg.ok { color: var(--accent-green); }
-.fp-msg.bad { color: var(--accent-red); }
