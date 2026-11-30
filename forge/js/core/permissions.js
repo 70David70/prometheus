@@ -1,3 +1,4 @@
+//forge/js/core/permissions.js
 // Permission manager for Phase 18
 // Tracks allowed directories and permission mode
 

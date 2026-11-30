@@ -15,6 +15,8 @@ const crypto = require('crypto');
 const { loadPlugins } = require('./plugin-loader');
 const { CapabilityRegistry } = require('./plugin-registry');
 const { WebSocketServer } = require('ws');
+const { isWindows, findBash, killTree: killTreeById } = require('./platform');
+const BASH = findBash();   // Git Bash on Windows; null on POSIX
 
 const PORT = process.env.QWEN_BRIDGE_PORT ? Number(process.env.QWEN_BRIDGE_PORT) : 4321;
 const registry = new CapabilityRegistry();
@@ -542,8 +544,17 @@ app.post('/run', async (request, reply) => {
     const isPosix = process.platform !== 'win32';
     let child;
     try {
-      // detached = own process group on POSIX, so the whole tree can be killed.
-      child = spawn(v.command, { shell: true, cwd: c.cwd, detached: isPosix });
+      if (isPosix) {
+        // detached = own process group on POSIX, so the whole tree can be killed.
+        child = spawn(v.command, { shell: true, cwd: c.cwd, detached: true });
+      } else {
+        // Windows: run the SAME POSIX commands through Git Bash (ls, cat, grep, pipes).
+        if (!BASH) {
+          resolve(reply.code(500).send({ error: 'Git for Windows is required to run commands (bash.exe not found). Install it from https://git-scm.com/download/win, then restart Prometheus.' }));
+          return;
+        }
+        child = spawn(BASH, ['-c', v.command], { cwd: c.cwd, detached: false, windowsHide: true });
+      }
     } catch (e) {
       resolve(reply.code(500).send({ error: 'Spawn failed: ' + e.message }));
       return;
@@ -605,10 +616,7 @@ app.post('/run', async (request, reply) => {
       broadcast('command_output', { jobId, stream, chunk: text });
     }
 
-    const killTree = () => {
-      try { if (isPosix && child.pid) process.kill(-child.pid, 'SIGKILL'); else if (child.pid) child.kill('SIGKILL'); }
-      catch (e) { try { child.kill('SIGKILL'); } catch (e2) { /* already gone */ } }
-    };
+    const killTree = () => { if (child.pid) killTreeById(child.pid); };
     const timer = setTimeout(() => { timedOut = true; killTree(); }, 120000);
 
     // ---- interactive-program detector ----
@@ -619,7 +627,7 @@ app.post('/run', async (request, reply) => {
         chunk: '\n[Prometheus: this program redraws the screen continuously. Stopped automatically — same as pressing Stop.]\n' });
       // Same path the Stop button uses: SIGINT to the group, then SIGKILL.
       relayCut = true;   // nothing more goes to the live terminal
-      try { if (isPosix && child.pid) process.kill(-child.pid, 'SIGINT'); else if (child.pid) child.kill('SIGINT'); } catch (e) { }
+      try { if (isPosix && child.pid) process.kill(-child.pid, 'SIGINT'); else if (child.pid) killTreeById(child.pid); } catch (e) { }
       escalate = setTimeout(killTree, 250);
     }
     function checkInteractive() {
@@ -720,7 +728,8 @@ app.post('/run/:jobId/signal', async (request, reply) => {
       // Send signal to the process group to catch shell and children
       process.kill(-child.pid, signal);
     } else if (child.pid) {
-      child.kill(signal);
+      // Windows has no graceful Ctrl+C for a detached tree: force-kill the tree.
+      killTreeById(child.pid);
     } else {
       return reply.code(500).send({ error: 'Child process PID not available.' });
     }

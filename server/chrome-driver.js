@@ -1,3 +1,4 @@
+// server/chrome-driver.js
 'use strict';
 // Chrome driver: same message contract as server/chrome-driver.js, but the
 // "view" is a real Chrome tab driven by the extension over the WS hub.

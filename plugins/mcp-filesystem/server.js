@@ -39,7 +39,7 @@ module.exports = {
         console.log(`[MCP Filesystem] Starting MCP server for: ${dirs.join(", ")}`);
 
         const transport = new StdioClientTransport({
-            command: "npx",
+            command: process.platform === 'win32' ? 'npx.cmd' : 'npx',
             args: ["-y", "@modelcontextprotocol/server-filesystem", ...dirs],
         });
         const client = new Client({ name: "prometheus-mcp-client", version: "1.0.0" }, { capabilities: {} });

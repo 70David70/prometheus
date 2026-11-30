@@ -1,3 +1,4 @@
+// server/processes
 'use strict';
 // Generic managed process service. Mechanism only; policy lives in plugins.
 // Spawns detached processes, captures output, provides cursor-based reading,

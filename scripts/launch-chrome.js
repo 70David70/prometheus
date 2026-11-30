@@ -1,9 +1,11 @@
+// scripts/launch-chrome.js
 // One command: build the extension bundle, start the bridge, then real Chrome
 // hardened against background throttling. Ctrl+C stops both.
 const { spawn } = require('child_process');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const { findChrome } = require('../server/platform');
 const root = path.join(__dirname, '..');
 
 // 1. ALWAYS rebuild the content bundle from agent-page/ + providers/.
@@ -32,9 +34,7 @@ bridge.on('exit', () => stop(0));
 process.on('SIGINT', () => stop(0));
 process.on('SIGTERM', () => stop(0));
 
-const chromeBin = process.platform === 'linux' ? 'google-chrome-stable'
-  : process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-  : 'chrome.exe';
+const chromeBin = findChrome();
 
 function start() {
   const startedAt = Date.now();
@@ -57,7 +57,7 @@ function start() {
       console.error('[launch] with this profile, so it handed off to the existing window and the');
       console.error('[launch] anti-throttle flags were NOT applied.');
       console.error('[launch] Quit Chrome completely (every window), then run this again.');
-      console.error('[launch] Check with: pgrep -af prometheus-chrome');
+      console.error('[launch] Check with: ' + (process.platform === 'win32' ? 'tasklist | findstr chrome' : 'pgrep -af prometheus-chrome'));
       console.error('');
     }
     stop(0);

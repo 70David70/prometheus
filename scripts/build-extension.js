@@ -1,3 +1,4 @@
+// scripts/build-extension.js
 'use strict';
 // Builds extension/ai-bundle.js from agent-page/ + providers/.
 // No Electron shim: inside a real Chrome extension, chrome.runtime IS the real API.
