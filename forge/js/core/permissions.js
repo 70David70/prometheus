@@ -69,7 +69,8 @@ export function getAdditionalDirs() {
  * Add a directory to the allowed list
  * @param {string} dir - absolute path
  */
-export function addDirectory(dir) {
+// Shared validation for an additional directory (read-only or write).
+function validateDirInput(dir) {
   const raw = typeof dir === 'string' ? dir.trim() : '';
   if (!raw) {
     throw new Error('Invalid directory path');
@@ -84,6 +85,11 @@ export function addDirectory(dir) {
   if (normalizePath(clean).split('/').includes('..')) {
     throw new Error('Paths containing ".." are not allowed.');
   }
+  return clean;
+}
+
+export function addDirectory(dir) {
+  const clean = validateDirInput(dir);
   const settings = loadSettings();
   if (!settings.additionalDirectories) {
     settings.additionalDirectories = [];
@@ -134,4 +140,54 @@ export function isPathAllowed(path) {
     }
   }
   return false;
+}
+
+// ---------- B3: read-only directory consents ----------
+// A read consent grants READ access only — it never grants write access.
+// Write access still implies read (a folder you may write to you may read),
+// which is exactly the pre-B3 behaviour, so no migration of stored data is needed.
+
+export function getReadDirs() {
+  const settings = loadSettings();
+  return (settings.readDirectories || []).slice();
+}
+
+export function addReadDir(dir) {
+  const clean = validateDirInput(dir);
+  const settings = loadSettings();
+  if (!settings.readDirectories) {
+    settings.readDirectories = [];
+  }
+  if (!settings.readDirectories.includes(clean)) {
+    settings.readDirectories.push(clean);
+    saveSettings(settings);
+  }
+}
+
+export function removeReadDir(dir) {
+  const settings = loadSettings();
+  if (settings.readDirectories) {
+    settings.readDirectories = settings.readDirectories.filter(d => d !== dir);
+    saveSettings(settings);
+  }
+}
+
+// Read access = project root + read-only consents + write consents (write implies read).
+export function isReadAllowed(path) {
+  if (!path || typeof path !== 'string') return false;
+  if (!isAbsolutePath(path)) return true;
+  const projectPath = document.getElementById('projectPath')?.value?.trim() || '';
+  const dirs = [stripTrailingSlash(projectPath), ...getReadDirs().map(stripTrailingSlash), ...getAdditionalDirs().map(stripTrailingSlash)].filter(Boolean);
+  for (const dir of dirs) {
+    if (pathInside(path, dir)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The folder list to send with a READ request: read-only consents + write consents.
+// (A WRITE request still sends only getAdditionalDirs(), so read access never widens write.)
+export function getReadAccessDirs() {
+  return [...new Set([...getReadDirs(), ...getAdditionalDirs()])];
 }

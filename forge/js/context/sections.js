@@ -6,7 +6,7 @@
 import { repoMap, focusList, hasTool } from './retrieval.js';
 import { logDelta, dropLatestIfDup } from './log.js';
 import { stripGenerated } from '../core/prometheus-md.js';
-import { getAdditionalDirs } from '../core/permissions.js';
+import { getAdditionalDirs, getReadDirs } from '../core/permissions.js';
 
 const registry = new Map();
 export function registerSection(def) {
@@ -154,10 +154,13 @@ registerSection({
     const smart = ctx.tools.some((t) => t.name === 'search_code');
     const list = ctx.tools.filter((t) => !/DEPRECATED/i.test(t.description || '') && !(smart && hidden.includes(t.name)));
     if (!list.length) return '';
+    const writeDirs = getAdditionalDirs();
+    const readOnlyDirs = getReadDirs().filter((d) => !writeDirs.includes(d));
     return [
       'REGISTERED TOOLS: call them with tool_calls in the MACHINE BLOCK, e.g. {"name": "search_code", "arguments": {"pattern": "login"}}. They run automatically and the results come back in my next message. Do not call them through any built-in function-calling feature of your chat site; only write them as JSON inside the MACHINE BLOCK. Prefer them over shell commands. "?" marks optional arguments; cwd is filled in for you. Code tools take paths relative to the project root; filesystem tools need ABSOLUTE paths. CRITICAL: Never use filesystem write/edit tools for files inside the project root; always use the native FILES or FIND/REPLACE blocks for those. Use filesystem tools only as a fallback when a native write to an allowed outside folder is refused.',
       ...list.map((t) => '- ' + signature(t) + ' — ' + firstSentence(t.description)),
-      ...(getAdditionalDirs().length ? ['', 'ALLOWED OUTSIDE FOLDERS (absolute paths you may read and write with native FILES / FIND/REPLACE blocks and read_files):', ...getAdditionalDirs().map((d) => '- ' + d)] : [])
+      ...(writeDirs.length ? ['', 'ALLOWED OUTSIDE FOLDERS — READ AND WRITE (absolute paths; native FILES / FIND/REPLACE blocks and read_files):', ...writeDirs.map((d) => '- ' + d)] : []),
+      ...(readOnlyDirs.length ? ['', 'READ-ONLY OUTSIDE FOLDERS (absolute paths; read_files only — do NOT write here, a write asks for separate permission):', ...readOnlyDirs.map((d) => '- ' + d)] : [])
     ].join('\n');
   }
 });

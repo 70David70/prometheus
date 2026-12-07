@@ -3,7 +3,7 @@ import { $ } from './dom.js';
 import { listThemes, applyTheme, currentThemeId } from '../../themes/index.js';
 import { getPrefs, setPref } from './prefs.js';
 import { getContextSettings, setContextSetting } from '../context/settings.js';
-import { getAdditionalDirs, addDirectory, removeDirectory, getPermissionMode, setPermissionMode } from '../core/permissions.js';
+import { getAdditionalDirs, addDirectory, removeDirectory, getPermissionMode, setPermissionMode, getReadDirs, removeReadDir } from '../core/permissions.js';
 import { pickFolderForPermission } from '../agent/bridge.js';
 
 const el = (tag, cls, text) => {
@@ -180,43 +180,63 @@ function buildProject(pane, a) {
 }
 
 function buildPermissions(pane) {
-  head(pane, 'Permissions', 'Extra folders the AI may read and write, besides the project folder. Dangerous commands are always blocked.');
+  head(pane, 'Permissions', 'Extra folders the AI may access besides the project. Read & write folders allow both; read-only folders allow reads only. Dangerous commands are always blocked.');
   segRow(pane, {
     title: 'Permission mode',
-    desc: 'Ask me: a card appears when the AI wants to write outside the allowed folders, and Allow remembers the folder. Allowed folders only: such writes are refused until you add the folder here.',
+    desc: 'Ask me: a card appears when the AI wants to read or write outside the allowed folders, and Allow remembers the folder (a read consent is read-only). Allowed folders only: such access is refused until you add the folder here.',
     options: [['manual', 'Ask me'], ['auto', 'Allowed folders only']],
     get: () => getPermissionMode(),
     set: (v) => setPermissionMode(v)
   });
 
+  const dirRow = (dir, onRemove) => {
+    const r = el('div', 'set-row');
+    const text = el('div', 'set-text');
+    const t = el('div', 'set-title', dir);
+    t.style.wordBreak = 'break-all';
+    text.append(t);
+    const ctrl = el('div', 'set-ctrl');
+    const b = el('button', 'danger', 'Remove');
+    b.addEventListener('click', onRemove);
+    ctrl.append(b);
+    r.append(text, ctrl);
+    return r;
+  };
+
+  const writeLabel = el('div', 'set-title', 'Read & write folders');
+  writeLabel.style.margin = '10px 0 4px';
+  pane.append(writeLabel);
   const listHost = el('div');
   pane.append(listHost);
+  const readLabel = el('div', 'set-title', 'Read-only folders');
+  readLabel.style.margin = '14px 0 4px';
+  pane.append(readLabel);
+  const readListHost = el('div');
+  pane.append(readListHost);
+
   const renderList = () => {
     listHost.textContent = '';
     const dirs = getAdditionalDirs();
     if (!dirs.length) {
-      const p = el('p', 'set-desc', 'No extra folders yet. The AI can only read and write inside the project folder.');
+      const p = el('p', 'set-desc', 'No read & write folders yet. The AI can only write inside the project folder.');
       p.style.margin = '0 0 6px';
       listHost.append(p);
-      return;
+    } else {
+      for (const dir of dirs) listHost.append(dirRow(dir, () => { removeDirectory(dir); renderList(); }));
     }
-    for (const dir of dirs) {
-      const r = el('div', 'set-row');
-      const text = el('div', 'set-text');
-      const t = el('div', 'set-title', dir);
-      t.style.wordBreak = 'break-all';
-      text.append(t);
-      const ctrl = el('div', 'set-ctrl');
-      const b = el('button', 'danger', 'Remove');
-      b.addEventListener('click', () => { removeDirectory(dir); renderList(); });
-      ctrl.append(b);
-      r.append(text, ctrl);
-      listHost.append(r);
+    readListHost.textContent = '';
+    const rdirs = getReadDirs().filter((d) => !dirs.includes(d));
+    if (!rdirs.length) {
+      const p = el('p', 'set-desc', 'No read-only folders yet. Allowing a read outside the project adds one here.');
+      p.style.margin = '0 0 6px';
+      readListHost.append(p);
+    } else {
+      for (const dir of rdirs) readListHost.append(dirRow(dir, () => { removeReadDir(dir); renderList(); }));
     }
   };
   renderList();
 
-  const { ctrl, status } = row(pane, 'Add a folder', 'Pick a folder or type a full path, e.g. /home/you/notes.');
+  const { ctrl, status } = row(pane, 'Add a read & write folder', 'Pick a folder or type a full path. This grants read AND write; read-only folders are added by the read consent card.');
   ctrl.classList.add('wide');
   const input = el('input');
   input.type = 'text';

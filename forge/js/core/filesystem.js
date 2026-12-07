@@ -6,7 +6,7 @@
 
 import { $, toast, downloadText } from '../ui/dom.js';
 import { bridgeSettings, bridgeHeaders } from '../agent/bridge.js';
-import { getAdditionalDirs } from './permissions.js';
+import { getAdditionalDirs, getReadAccessDirs } from './permissions.js';
 import { isAbsolutePath, normalizePath, stripTrailingSlash, pathInside } from './paths.js';
 
 let projectDirHandle = null;
@@ -179,7 +179,7 @@ async function bridgeRead(path) {
     const parts = raw.split("/").filter(Boolean);
     if (parts.some(p => p === "..")) throw new Error("Unsafe path containing '..'.");
     sendPath = raw;
-    extra = getAdditionalDirs();
+    extra = getReadAccessDirs();
   } else {
     sendPath = splitSafePath(path).join("/");
   }

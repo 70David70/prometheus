@@ -1,7 +1,7 @@
 # PROMETHEUS — ENGINEERING HANDOFF
 
-**Revision:** 43  
-**Last updated:** 2026-12-07  
+**Revision:** 46  
+**Last updated:** 2026-12-08  
 **Status:** Active development  
 **Repository:** `qwen-manual-Harness`
 
@@ -43,6 +43,7 @@ Prometheus is a general workbench. It is not installed inside the project being 
 | Browser-control self-test | `web_cdp_probe` passed in the Windows test run |
 | Harness findings F-004/F-005/F-006 | Fixed and verified 2026-12-08 on Windows; see §10 |
 | Windows client-side path validation W2 | Verified 2026-12-08 on Windows (client checks, read path, display, server hardening); Linux smoke test pending |
+| B3 read/write consent separation | Verified 2026-12-08 on Windows: read-only consents, shared consent card, prompt + Settings updates, auto-mode consistency; see §10 |
 | GitHub updater | Designed; not implemented |
 | PowerShell terminal | Planned; not implemented |
 | Multi-agent/swarm mode | Planned; not implemented |
@@ -53,10 +54,7 @@ The Windows harness capability test campaign being complete does not mean Promet
 
 The following is the project structure recorded by the previous handoff. Generated and runtime files are identified separately.
 
-```text
 qwen-manual-Harness/
-├── .github/
-│   └── FUNDING.yml
 ├── agent-page/
 │   ├── content-chat.js       # AI response capture and action execution
 │   ├── dock-manager.js       # Provider project-sidebar automation
@@ -65,56 +63,87 @@ qwen-manual-Harness/
 │   ├── HANDOFF.md            # This handoff
 │   └── STRUCTURE.md          # Detailed architecture notes
 ├── extension/
-│   ├── manifest.json
-│   ├── background.js         # MV3 service worker, tabs, CDP, message routing
-│   ├── ai-bundle.js          # Generated bundle; do not edit directly
+│   ├── diagnostics/          # Diagnostics page, probe, and timing worker
+│   │   ├── diag-probe.js
+│   │   ├── diag-worker.js
+│   │   ├── diagnostics.css
+│   │   ├── diagnostics.html
+│   │   └── diagnostics.js
 │   ├── offscreen/            # Clipboard support
-│   └── diagnostics/          # Diagnostics page and timing worker
+│   │   ├── offscreen.html
+│   │   └── offscreen.js
+│   ├── ai-bundle.js          # Generated bundle; do not edit directly
+│   ├── background.js         # MV3 service worker, tabs, CDP, message routing
+│   └── manifest.json
 ├── forge/
-│   ├── index.html
-│   ├── tests.html            # Frontend tests
 │   ├── css/                  # style.css, codex.css, panels.css
-│   ├── themes/
-│   └── js/
-│       ├── main.js
-│       ├── agent/             # bridge, loop, transports
-│       ├── context/           # Prompt sections, templates, budget, retrieval
-│       ├── core/              # State, parser, permissions, safety, filesystem, paths
-│       └── ui/                # Drawer, settings, tools modal, preferences
+│   ├── js/
+│   │   ├── agent/            # bridge.js, loop.js, transport.js, ws-transport.js
+│   │   ├── context/          # budget.js, chat-state.js, index.js, log.js, retrieval.js, sections.js, settings.js, templates.js
+│   │   ├── core/             # filesystem.js, parser.js, paths.js, permissions.js, prometheus-md.js, prompts.js, safety.js, state.js, store.js
+│   │   ├── ui/               # chat-search.js, composer.js, consent.js, context-meter.js, dom.js, drawer.js, palette.js, prefs.js, settings.js, tools-modal.js
+│   │   └── main.js
+│   ├── themes/               # _kit.js, index.js; theme dirs: _template/, aurora/, ember/, light/, midnight/, nord/, sakura/, terminal/
+│   ├── index.html
+│   └── tests.html            # Frontend tests (50 tests as of 2026-12-08)
 ├── installer/
-│   ├── build.ps1
 │   ├── launcher.cs           # Native Windows launcher
 │   └── setup.iss             # Inno Setup installer definition
 ├── plugins/
 │   ├── code-intel/
+│   │   ├── lib/              # checkers.js, languages.js, project.js, symbols.js, tools.js, walk.js
+│   │   ├── plugin.json
+│   │   └── server.js
+│   ├── example-tool/         # Example plugin (plugin.json + server.js)
+│   │   ├── plugin.json
+│   │   └── server.js
 │   ├── git-auto-commit/
+│   │   ├── client.js
+│   │   └── plugin.json
 │   ├── mcp-filesystem/
+│   │   ├── package.json
+│   │   ├── package-lock.json
+│   │   ├── plugin.json
+│   │   └── server.js
 │   └── web-dev/
+│       ├── lib/              # audit.js, auto-reload.js, debug.js, layout.js, mock.js, overlay.js, page.js, process.js, project-info.js, serve.js, shots.js, state.js, tools.js
+│       ├── test/
+│       │   └── run.js
+│       ├── fixture.html
+│       ├── fixture.js
+│       ├── plugin.json
+│       └── server.js
 ├── providers/
-│   ├── qwen/
-│   └── deepseek/
+│   ├── deepseek/             # adapter.js, dom-hooks.js, metadata.js
+│   └── qwen/                 # adapter.js, dom-hooks.js, metadata.js
 ├── scripts/
-│   ├── launch-chrome.js
 │   ├── build-extension.js
-│   ├── build-windows.js
+│   ├── build-windows.js      # Replaces the old installer/build.ps1
+│   ├── check-forge-imports.js  # Referenced by §14 reload map
 │   ├── install-deps.js
+│   ├── launch-chrome.js
 │   └── ws-probe.js
 ├── server/
-│   ├── server.js             # Fastify bridge and HTTP/WebSocket routes
-│   ├── chrome-driver.js      # Agent registry and browser command routing
-│   ├── platform.js           # Chrome/Bash discovery and process-tree helpers
 │   ├── browser-control.js    # Generic local browser-control service
-│   ├── processes.js          # Managed process service
+│   ├── chrome-driver.js      # Agent registry and browser command routing
+│   ├── package.json
+│   ├── package-lock.json
+│   ├── platform.js           # Chrome/Bash discovery and process-tree helpers
 │   ├── plugin-loader.js
 │   ├── plugin-registry.js
-│   └── package.json
+│   ├── processes.js          # Managed process service
+│   ├── providers.js          # Provider list consumed by chrome-driver
+│   └── server.js             # Fastify bridge and HTTP/WebSocket routes
 ├── tests/
 │   └── bridge.test.js
+├── ideas.txt                 # Project ideas / notes
+├── LICENSE
 ├── package.json
+├── package-lock.json
 ├── prometheus.exe            # Generated Windows launcher, when built
 ├── prometheus.log            # Runtime log, created by launcher
+├── README.md
 └── token.txt                 # Runtime copy of the bridge token, created by launcher
-```
 
 `extension/ai-bundle.js` is generated by `scripts/build-extension.js`. The Windows executable, log, and token copy are generated/runtime files, not source modules.
 
@@ -322,8 +351,8 @@ The recorded bridge routes include:
 
 - `/write` and `/read` are limited to the project root and user-approved additional directories.
 - The server revalidates additional directories and retains path traversal, `.git`, symlink, dot-file, and size checks.
-- The permission preference is stored under `prometheus-permissions` with `manual` or `auto` mode and an `additionalDirectories` list.
-- Manual mode requests approval for out-of-project writes and patches; auto mode only permits configured folders. Dangerous commands remain blocked in both modes. Out-of-project reads are refused unless the folder is pre-allowed — there is no consent card for reads (design decision recorded 2026-12-08); the AI can ask the user to allow the folder.
+- The permission preference is stored under `prometheus-permissions` with `manual` or `auto` mode, an `additionalDirectories` list (read & write folders), and a `readDirectories` list (read-only folders, added by B3).
+- Manual mode requests approval for out-of-project writes, patches, and reads; auto mode only permits configured folders and shows no consent cards. Dangerous commands remain blocked in both modes. B3 (2026-12-08, superseding the earlier refuse-only read decision): a write/patch consent remembers the folder in the write list; a read consent remembers it in the read-only list and never grants write access. Write access implies read access. Read requests send the union of read-only and write folders; write requests send only the write list. The server validates each route's list independently (no server change was needed for B3).
 - Windows client-side absolute-path recognition (W2) is implemented and verified on Windows 2026-12-08; see §10. Linux smoke test pending.
 
 ## 9. Plugins and browser-control tools
@@ -360,7 +389,7 @@ The previous Rev42 handoff recorded these suite results:
 | Suite | Recorded result | Note |
 |---|---:|---|
 | Bridge (`node tests/bridge.test.js`) | 33/33 | Re-run 2026-12-08 on Windows after W2 server hardening |
-| Forge (`forge/tests.html`) | 47/47 | Re-run 2026-12-08 on Windows after W2 (6 new path tests) |
+| Forge (`forge/tests.html`) | 50/50 | Re-run 2026-12-08 on Windows after B3 (3 new read-consent tests, on top of 6 W2 path tests) |
 | Web-dev (`node plugins/web-dev/test/run.js`) | 79/79 | Recorded as verified in Rev42; Rev41 had an earlier pre-run note |
 
 The 2026-12-07 Windows harness capability run below did not execute these three application test suites. Its browser-control check was `web_cdp_probe`.
@@ -439,9 +468,26 @@ The capability test campaign is marked **DONE** in `PROMETHEUS.md` and `HARNESS_
 
 **Verification (Windows, `test ai run` workspace):** Forge suite 47/47 (6 new path tests); bridge suite 33/33 after server restart. Live: an outside write to a non-allowed folder raised the consent card; Allow & remember wrote to the real outside folder with no project nesting; Refuse produced a permission-denied report. An outside read from an allowed folder succeeded via `read_files`; an outside read from a non-allowed folder was refused by the server with a clear reason. The approval card shows clean Windows separators.
 
-**Design notes:** out-of-project reads are refused unless the folder is pre-allowed — there is no consent card for reads (only writes/patches ask). The AI can ask the user to allow the folder (`/add-dir`). Drive-letter paths on Linux are now refused instead of silently redirected into the project (safer). POSIX case-sensitivity and boundary checks are preserved. Rare edge: POSIX filenames containing literal backslashes are separator-normalised in the write path (pre-existing behaviour).
+**Design notes:** out-of-project reads were refused unless the folder was pre-allowed — no consent card for reads at this point (superseded by B3 below: reads now ask in manual mode). The AI can ask the user to allow the folder (`/add-dir`). Drive-letter paths on Linux are now refused instead of silently redirected into the project (safer). POSIX case-sensitivity and boundary checks are preserved. Rare edge: POSIX filenames containing literal backslashes are separator-normalised in the write path (pre-existing behaviour).
 
-**Pending:** Linux smoke test (47/47, 33/33, one relative write + one in-project read) on the Arch machine.
+**Pending:** Linux smoke test (50/50 Forge, 33/33 bridge, one relative write + one in-project read, one outside-read consent) on the Arch machine.
+
+### B3 — read/write consent separation — 2026-12-08
+
+**Decision (user chose B3):** out-of-project reads get their own consent card. A read consent grants READ access only and never grants write access. Write access still implies read (pre-B3 behaviour), so no stored-data migration was needed. This supersedes the Rev45 "refuse-only reads, no read card" decision.
+
+**Change (client-only; the server already validates read and write folder lists per route):**
+- `permissions.js`: shared `validateDirInput`; new read-only store `readDirectories` with `getReadDirs`/`addReadDir`/`removeReadDir`; `isReadAllowed` (project + read-only + write folders); `getReadAccessDirs` (union sent with read requests). Write list (`additionalDirectories`) unchanged.
+- New `forge/js/ui/consent.js`: the consent card extracted from `loop.js` so the write path and read path share it without a circular import. Write/patch variant remembers the write list; read variant is labelled read-only and remembers the read-only list.
+- `loop.js`: imports the shared card (write/patch behaviour unchanged).
+- `bridge.js`: `loadRequestedFiles` asks a read-only consent for outside reads in manual mode only; refused reads are reported as "user refused read consent". `fetchFileContent` sends `getReadAccessDirs()`.
+- `filesystem.js`: `bridgeRead` sends `getReadAccessDirs()`; `bridgeWrite` still sends the write list only.
+- `sections.js`: the prompt advertises "ALLOWED OUTSIDE FOLDERS — READ AND WRITE" and "READ-ONLY OUTSIDE FOLDERS" separately (a folder in both lists shows only as read & write).
+- `settings.js`: Permissions shows two lists (read & write, read-only) with Remove for each; the manual Add row is labelled read & write.
+
+**Verification (Windows, `test ai run` workspace):** Forge suite 50/50 (3 new B3 tests: read-only consent grants read not write; write consent implies read; read-access union). Live: write-consent regression passed; an outside read raised the read-only card, Allow loaded the file, and a subsequent write to the same folder still raised a separate write card (read did not grant write); Settings lists and removes read-only folders; the prompt shows both folder categories; in auto mode an outside read is refused with no card, while manual mode asks.
+
+**Known limitations (recorded, not fixed):** allowed folders must already exist on disk — the server refuses a non-existent allowed folder, and one stale non-existent entry blocks all outside writes until it is created or removed (this caused a false "refused" report during testing; the fix was creating the folder). Settings has no manual "add read-only folder" button (the read card adds them). Test artifacts on the Desktop: `w2-outside`, `w2-step2`, `w2-read`, `w2-auto` (safe to delete; remove their permission entries too).
 
 ## 11. Open items and planned work
 
@@ -527,6 +573,9 @@ Open `http://127.0.0.1:4321/tests.html` for the Forge frontend tests.
 
 ## 15. Revision history
 
+- **Rev46 — 2026-12-08:** B3 read/write consent separation implemented and verified on Windows (read-only store, shared consent card, read gate + routing, prompt + Settings updates, auto-mode consistency); supersedes the Rev45 refuse-only read decision; Forge suite now 50/50; corrected the stale Rev43 header; GitHub updater next.
+- **Rev47 — 2026-12-08:** corrected §3 tree against the real project tree (added `plugins/example-tool/`, `scripts/check-forge-imports.js`, `server/providers.js`, `server/package-lock.json`, root `LICENSE`/`README.md`/`package-lock.json`/`ideas.txt`; removed stale `.github/FUNDING.yml` and `installer/build.ps1`; expanded diagnostics, offscreen, themes, plugins, and providers subdirectories); brought the header (revision/date) in line with the body.
+- **Rev46 — 2026-12-08:** B3 read/write consent separation implemented and verified on Windows (read-only store, shared consent card, read gate + routing, prompt + Settings updates, auto-mode consistency); supersedes the Rev45 refuse-only read decision; Forge suite now 50/50; GitHub updater next.
 - **Rev45 — 2026-12-08:** W2 implemented and verified on Windows (paths.js helper; permissions/safety/filesystem/bridge/retrieval/loop wired; server validateAdditionalDirs hardening); recorded the out-of-project read refuse-only design decision; Forge suite now 47/47; GitHub updater next.
 - **Rev44 — 2026-12-08:** F-004/F-005 fixed and verified on Windows; F-006 cause confirmed in source and removed; recorded the deterministic verify-reporting test and W2 display/path observations; W2 is next.
 - **Rev43 — 2026-12-07:** consolidated the handoff; corrected the revision date; recorded the Windows harness capability test; recorded Qwen send-button and docking as working; removed the obsolete Qwen blockers and duplicate issue/review/next-session sections.

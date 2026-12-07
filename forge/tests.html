@@ -35,7 +35,7 @@
     import { trimText, fitToBudget, estimateTokens } from './js/context/budget.js';
     import { logDelta, dropLatestIfDup } from './js/context/log.js';
     import { classifyAction } from './js/core/safety.js';
-    import { getPermissionMode, setPermissionMode, getAdditionalDirs, addDirectory, removeDirectory, isPathAllowed } from './js/core/permissions.js';
+    import { getPermissionMode, setPermissionMode, getAdditionalDirs, addDirectory, removeDirectory, isPathAllowed, getReadDirs, addReadDir, removeReadDir, isReadAllowed, getReadAccessDirs } from './js/core/permissions.js';
     import { isAbsolutePath, normalizePath, stripTrailingSlash, isDriveRoot, pathInside } from './js/core/paths.js';
 
     const output = document.getElementById('output');
@@ -535,6 +535,63 @@
       assert(outside.allowed === false, JSON.stringify(outside));
       const rel = classifyAction({ type: 'write', path: 'app.js' }, ['C:\\Users\\Picka\\proj']);
       assert(rel.allowed === true, JSON.stringify(rel));
+    });
+
+    // ── Read-only consents (B3) ──────────────────────────────────
+    section('Permissions — read-only consents (B3)');
+
+    await test('B3: a read-only consent grants read but never write', () => {
+      const PERM_KEY = 'prometheus-permissions';
+      const before = localStorage.getItem(PERM_KEY);
+      const RD = '/tmp/b3-read-' + Date.now();
+      try {
+        addReadDir(RD);
+        assert(getReadDirs().includes(RD), 'read dir missing from read list');
+        assert(!getAdditionalDirs().includes(RD), 'read consent leaked into the write list');
+        assert(isReadAllowed(RD + '/f.txt') === true, 'read not allowed in read-only dir');
+        assert(isPathAllowed(RD + '/f.txt') === false, 'read consent granted WRITE access');
+        assert(getReadAccessDirs().includes(RD), 'read-access union missing the read dir');
+      } finally {
+        removeReadDir(RD);
+        if (before === null) localStorage.removeItem(PERM_KEY);
+        else localStorage.setItem(PERM_KEY, before);
+      }
+    });
+
+    await test('B3: a write consent still implies read (legacy behaviour preserved)', () => {
+      const PERM_KEY = 'prometheus-permissions';
+      const before = localStorage.getItem(PERM_KEY);
+      const WD = '/tmp/b3-write-' + Date.now();
+      try {
+        addDirectory(WD);
+        assert(isPathAllowed(WD + '/f.txt') === true, 'write not allowed in write dir');
+        assert(isReadAllowed(WD + '/f.txt') === true, 'write access should imply read');
+        assert(!getReadDirs().includes(WD), 'write consent polluted the read-only list');
+      } finally {
+        removeDirectory(WD);
+        if (before === null) localStorage.removeItem(PERM_KEY);
+        else localStorage.setItem(PERM_KEY, before);
+      }
+    });
+
+    await test('B3: the read-access list unions read-only and write consents', () => {
+      const PERM_KEY = 'prometheus-permissions';
+      const before = localStorage.getItem(PERM_KEY);
+      const RD = '/tmp/b3-u-read-' + Date.now();
+      const WD = '/tmp/b3-u-write-' + Date.now();
+      try {
+        addReadDir(RD);
+        addDirectory(WD);
+        const union = getReadAccessDirs();
+        assert(union.includes(RD), 'union missing read dir');
+        assert(union.includes(WD), 'union missing write dir');
+        assert(union.filter(d => d === RD).length === 1, 'union duplicates the read dir');
+      } finally {
+        removeReadDir(RD);
+        removeDirectory(WD);
+        if (before === null) localStorage.removeItem(PERM_KEY);
+        else localStorage.setItem(PERM_KEY, before);
+      }
     });
 
     const total = passed + failed;

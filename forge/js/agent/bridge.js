@@ -6,8 +6,9 @@
 import { $, toast, askUser } from '../ui/dom.js';
 import { scheduleSave } from '../core/state.js';
 import { workspaceStore } from '../core/store.js';
-import { getAdditionalDirs } from '../core/permissions.js';
+import { getAdditionalDirs, isReadAllowed, getReadAccessDirs, getPermissionMode } from '../core/permissions.js';
 import { isAbsolutePath, normalizePath, stripTrailingSlash, pathInside } from '../core/paths.js';
+import { askOutsidePermission } from '../ui/consent.js';
 
 const SETTINGS_KEY = "qwen-cockpit-settings";
 
@@ -568,7 +569,7 @@ export async function fetchFileContent(path, cwd) {
     const root = stripTrailingSlash(cwd);
     const body = { path: path, cwd: cwd };
     if (isAbsolutePath(raw) && root && !pathInside(raw, root)) {
-        body.additionalDirectories = getAdditionalDirs();
+        body.additionalDirectories = getReadAccessDirs();
     }
     const res = await fetch(bridgeSettings.url + "/read", {
         method: "POST",
@@ -622,7 +623,22 @@ export async function loadRequestedFiles(paths) {
 
     toast("Loading requested files...");
 
+    // B3: out-of-project reads need a read-only consent first (never grants write).
+    const cwdRoot = stripTrailingSlash(cwd);
+    const refusedReads = new Set();
     for (const p of toLoad) {
+        if (getPermissionMode() === 'manual' && isAbsolutePath(p) && cwdRoot && !pathInside(p, cwdRoot) && !isReadAllowed(p)) {
+            const ok = await askOutsidePermission('read', p);
+            if (!ok) refusedReads.add(p);
+        }
+    }
+
+    for (const p of toLoad) {
+        if (refusedReads.has(p)) {
+            blocks.push("// FILE: " + p + "\n// ERROR: could not read — user refused the out-of-project read consent");
+            failures.push(p + ": user refused read consent");
+            continue;
+        }
         const result = fileReader ? await fileReader(p, cwd) : await fetchFileContent(p, cwd);
 
         if (!result.ok) {
