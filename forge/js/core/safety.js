@@ -2,6 +2,8 @@
 // Safety classifier for permission system (Phase 18)
 // Evaluates actions for danger level in auto mode
 
+import { isAbsolutePath, pathInside } from './paths.js';
+
 // Commands that ALWAYS require approval, even in auto mode
 const DANGEROUS_COMMANDS = [
   { re: /\brm\s+(-\w+\s+)*-\w*r/i, why: 'recursive rm' },
@@ -63,13 +65,14 @@ export function classifyAction(action, allowedDirs) {
   // File writes/patches: check if path is in allowed directories
   if ((action.type === 'write' || action.type === 'patch') && action.path) {
     const path = String(action.path);
-    // A path without a leading "/" is project-relative: filesystem.js always
-    // writes it inside the project folder, so it is inside the allowed area.
-    if (!path.startsWith('/')) {
+    // A path that is neither POSIX-absolute (/...) nor Windows-absolute (C:\...)
+    // is project-relative: filesystem.js always writes it inside the project
+    // folder, so it is inside the allowed area.
+    if (!isAbsolutePath(path)) {
       return { allowed: true, reason: 'Inside project (relative path)', danger: 'low' };
     }
     for (const dir of allowedDirs || []) {
-      if (path.startsWith(dir + '/') || path === dir) {
+      if (pathInside(path, dir)) {
         return { allowed: true, reason: 'Inside allowed directory', danger: 'low' };
       }
     }

@@ -41,8 +41,8 @@ Prometheus is a general workbench. It is not installed inside the project being 
 | Qwen project docking | Working; user confirmed in the latest regression test |
 | Windows harness capability test | Complete; detailed results are in `HARNESS_TEST_REPORT.txt` |
 | Browser-control self-test | `web_cdp_probe` passed in the Windows test run |
-| Harness findings F-004/F-005 | Recorded; no fix is reported in the latest run |
-| Windows client-side path validation W2 | Planned; not started |
+| Harness findings F-004/F-005/F-006 | Fixed and verified 2026-12-08 on Windows; see §10 |
+| Windows client-side path validation W2 | Verified 2026-12-08 on Windows (client checks, read path, display, server hardening); Linux smoke test pending |
 | GitHub updater | Designed; not implemented |
 | PowerShell terminal | Planned; not implemented |
 | Multi-agent/swarm mode | Planned; not implemented |
@@ -79,7 +79,7 @@ qwen-manual-Harness/
 │       ├── main.js
 │       ├── agent/             # bridge, loop, transports
 │       ├── context/           # Prompt sections, templates, budget, retrieval
-│       ├── core/              # State, parser, permissions, safety, filesystem
+│       ├── core/              # State, parser, permissions, safety, filesystem, paths
 │       └── ui/                # Drawer, settings, tools modal, preferences
 ├── installer/
 │   ├── build.ps1
@@ -323,8 +323,8 @@ The recorded bridge routes include:
 - `/write` and `/read` are limited to the project root and user-approved additional directories.
 - The server revalidates additional directories and retains path traversal, `.git`, symlink, dot-file, and size checks.
 - The permission preference is stored under `prometheus-permissions` with `manual` or `auto` mode and an `additionalDirectories` list.
-- Manual mode requests approval for out-of-project writes; auto mode only permits configured folders. Dangerous commands remain blocked in both modes.
-- Windows client-side absolute-path recognition is the subject of W2; it is not yet implemented.
+- Manual mode requests approval for out-of-project writes and patches; auto mode only permits configured folders. Dangerous commands remain blocked in both modes. Out-of-project reads are refused unless the folder is pre-allowed — there is no consent card for reads (design decision recorded 2026-12-08); the AI can ask the user to allow the folder.
+- Windows client-side absolute-path recognition (W2) is implemented and verified on Windows 2026-12-08; see §10. Linux smoke test pending.
 
 ## 9. Plugins and browser-control tools
 
@@ -359,8 +359,8 @@ The previous Rev42 handoff recorded these suite results:
 
 | Suite | Recorded result | Note |
 |---|---:|---|
-| Bridge (`node tests/bridge.test.js`) | 33/33 | Carried forward from the previous handoff |
-| Forge (`forge/tests.html`) | 41/41 | Carried forward from the previous handoff |
+| Bridge (`node tests/bridge.test.js`) | 33/33 | Re-run 2026-12-08 on Windows after W2 server hardening |
+| Forge (`forge/tests.html`) | 47/47 | Re-run 2026-12-08 on Windows after W2 (6 new path tests) |
 | Web-dev (`node plugins/web-dev/test/run.js`) | 79/79 | Recorded as verified in Rev42; Rev41 had an earlier pre-run note |
 
 The 2026-12-07 Windows harness capability run below did not execute these three application test suites. Its browser-control check was `web_cdp_probe`.
@@ -396,9 +396,9 @@ The run systematically probed the environment, file operations, code tools, patc
 | F-001 | Resolved by design/documentation | `cmd`, PowerShell, PowerShell cmdlets, and `py` are not in the command whitelist. Commands in this Windows harness run through MSYS2 Git Bash; the command environment is documented in `sections.js`. |
 | F-002 | Resolved by design/documentation | Git Bash uses POSIX `/c/...` paths while Node reports Windows `C:\...` paths. The bridge is recorded as normalizing paths internally. |
 | F-003 | Environment fact | Python is not installed in the test environment; `python` is the Microsoft Store alias. Node v26.13.1 is available and was used for scripts. |
-| F-004 | Confirmed, not fixed in this run | A verify failure adds `AI DIAGNOSIS HINTS` to the reported STDERR field even when the process's actual stderr is empty. The positive verify control had empty STDERR. |
-| F-005 | Confirmed, not fixed in this run | A verify mismatch still marks the action FAILED when `(expect failure)` is present; the action report did not identify which annotation failed. |
-| F-006 | Low-confidence / unverified | One negative test appeared to mirror stdout into STDERR. Later isolation showed verify-failure diagnostics in STDERR; direct stdout duplication was not confirmed. |
+| F-004 | Fixed and verified 2026-12-08 | STDERR now carries only the process's real stderr. Forge's hints moved to a labelled `FORGE NOTES` section. Verified with the deterministic paste-reply test below. |
+| F-005 | Fixed and verified 2026-12-08 | Failed commands now report a `CHECKS` section naming each annotation's result (exit-code vs verify). Pass/fail semantics unchanged: expect-failure + verify-mismatch is still FAILED, correctly. |
+| F-006 | Cause confirmed in source and removed 2026-12-08 | The old `summarizeError()` fell back to stdout when stderr was empty (`stderr || stdout`), printing stdout under STDERR. Replaced by hints-only `diagnosisHints()`. Verified: stdout appears only under STDOUT. |
 
 **Additional observations:**
 
@@ -407,7 +407,7 @@ The run systematically probed the environment, file operations, code tools, patc
 - Native text writes produced LF line endings. The patch test used LF matching; CRLF-file patching was not tested.
 - `get_system_time` agreed with the Node clock and reported timezone. The `Z` suffix represented UTC.
 - `search_code` truncates long displayed matches with an ellipsis; the underlying file content was read separately.
-- The test run showed a successful patch and positive command-verification paths; negative verification behaviour is recorded in F-004/F-005.
+- The test run showed a successful patch and positive command-verification paths; the negative-verification findings F-004/F-005 were fixed on 2026-12-08 (below).
 
 **Uncompleted edge-case tests:**
 
@@ -415,14 +415,40 @@ The run systematically probed the environment, file operations, code tools, patc
 - Operator-filter behaviour for `&&`, `|`, and `>`; the current command rules prevented direct tests.
 - Shell statelessness by testing `cd` persistence and the 120-second process-tree kill.
 
-The capability test campaign is marked **DONE** in `PROMETHEUS.md` and `HARNESS_TEST_REPORT.txt`. The three edge cases above remain untested, and F-004/F-005 remain recorded findings.
+The capability test campaign is marked **DONE** in `PROMETHEUS.md` and `HARNESS_TEST_REPORT.txt`. The three edge cases above remain untested. F-004/F-005/F-006 were resolved on 2026-12-08 (next subsection).
+
+### Verify-reporting fix — 2026-12-08
+
+**Change:** `forge/js/agent/loop.js` only. `loopRunCommands` records `exitOk` and `ran` per result; `summarizeError` replaced by hints-only `diagnosisHints`; the command report now shows real stderr only, a `CHECKS (which annotation failed)` section on failure, and a labelled `FORGE NOTES` section for Forge's hints. Failed-command output uses the configured output-lines clipping instead of a hard 40-line tail. Circuit breaker, permissions, and pass/fail semantics unchanged.
+
+**Verification (Windows, `C:\Users\Picka\Desktop\test ai run`):** Forge suite re-run 41/41. Deterministic paste-reply test wrote `verify_probe.js` (prints one line, exits 3) and ran three annotated commands:
+
+1. Plain run → FAILED; `CHECKS: exit-code check [exit 0]: FAILED (got 3)`; STDERR `(empty)`.
+2. `(expect failure) (verify "hello from probe")` → success; combined-label parsing confirmed.
+3. `(expect failure) (verify "NOT_PRESENT_XYZ")` → FAILED; `CHECKS: exit-code PASSED (got 3)`, `verify FAILED`; STDERR `(empty)`.
+
+"hello from probe" appeared only under STDOUT in all three (F-006 removed). The report matched the predicted output exactly.
+
+**Not yet exercised:** the `FORGE NOTES` branch live (no hint pattern matched the probe output); a Linux re-run (the change is platform-independent).
+
+**W2 observations from the same test:** the approval-gate display joins `root + '/' + relative`, producing mixed separators on Windows (display-only; the write succeeded). `askOutsidePermission` extracts the parent folder with `lastIndexOf("/")`, which mishandles backslash-only paths. Both were addressed in W2 (below).
+
+### W2 — Windows client-side path validation — 2026-12-08
+
+**Change:** new pure helper module `forge/js/core/paths.js` (`isAbsolutePath`, `normalizePath`, `stripTrailingSlash`, `isDriveRoot`, `pathInside`). Wired into `permissions.js` (addDirectory accepts drive-letter paths and refuses drive roots; isPathAllowed/getAllowedDirs are separator- and case-aware for drive paths), `safety.js` (classifyAction), `filesystem.js` (bridgeWrite/bridgeRead outside detection — Windows absolute paths are no longer silently rewritten into project-relative paths), `bridge.js` (fetchFileContent attaches allowed folders for Windows outside reads), `retrieval.js` (prepareToolArgs/readFileSpec), and `loop.js` (askOutsidePermission folder extraction; approval-card display joins with the root's native separator). Server: `validateAdditionalDirs` now checks `..` on separator-normalised text and refuses the home folder by resolved path, closing a backslash-`..` bypass found by source review (not live-exploited).
+
+**Verification (Windows, `test ai run` workspace):** Forge suite 47/47 (6 new path tests); bridge suite 33/33 after server restart. Live: an outside write to a non-allowed folder raised the consent card; Allow & remember wrote to the real outside folder with no project nesting; Refuse produced a permission-denied report. An outside read from an allowed folder succeeded via `read_files`; an outside read from a non-allowed folder was refused by the server with a clear reason. The approval card shows clean Windows separators.
+
+**Design notes:** out-of-project reads are refused unless the folder is pre-allowed — there is no consent card for reads (only writes/patches ask). The AI can ask the user to allow the folder (`/add-dir`). Drive-letter paths on Linux are now refused instead of silently redirected into the project (safer). POSIX case-sensitivity and boundary checks are preserved. Rare edge: POSIX filenames containing literal backslashes are separator-normalised in the write path (pre-existing behaviour).
+
+**Pending:** Linux smoke test (47/47, 33/33, one relative write + one in-project read) on the Arch machine.
 
 ## 11. Open items and planned work
 
 The previous roadmap is retained here once, in execution order. Completed Qwen send-button and docking work is no longer listed as a blocker.
 
-1. **F-004/F-005:** Address the verify-failure reporting behaviour recorded in the harness report. Rev42 associated the planned reporting change with `forge/js/agent/loop.js`; no implementation or fix verification is recorded in the latest test run.
-2. **W2 — Windows client-side path validation:** update the client-side path checks in `forge/js/core/permissions.js`, `safety.js`, `filesystem.js`, `forge/js/agent/bridge.js`, and `forge/js/context/retrieval.js` to recognise Windows absolute paths. Test both `C:\...` and POSIX `/...` paths.
+1. **F-004/F-005 — DONE (2026-12-08):** verify-failure reporting fixed in `forge/js/agent/loop.js` and verified on Windows; F-006's cause was confirmed and removed in the same change. See §10. W2 is now the next item.
+2. **W2 — DONE (2026-12-08):** Windows client-side path validation implemented and verified on Windows (client checks, read path, approval-card display, server `validateAdditionalDirs` hardening). See §10. Linux smoke test pending. The GitHub updater is now the next item.
 3. **GitHub updater:** implement the previously documented design using `scripts/update-check.js` and Settings integration. The design compares a GitHub release manifest and file hashes. It is not implemented.
 4. **PowerShell terminal:** implement the previously documented terminal option in the workspace drawer, with shell selection and bridge integration. It is not implemented.
 5. **Swarm / multi-agent mode:** continue from the recorded agent registry and provider-picker work. Multi-agent orchestration, worker prompts, and account pooling are not complete.
@@ -501,6 +527,8 @@ Open `http://127.0.0.1:4321/tests.html` for the Forge frontend tests.
 
 ## 15. Revision history
 
+- **Rev45 — 2026-12-08:** W2 implemented and verified on Windows (paths.js helper; permissions/safety/filesystem/bridge/retrieval/loop wired; server validateAdditionalDirs hardening); recorded the out-of-project read refuse-only design decision; Forge suite now 47/47; GitHub updater next.
+- **Rev44 — 2026-12-08:** F-004/F-005 fixed and verified on Windows; F-006 cause confirmed in source and removed; recorded the deterministic verify-reporting test and W2 display/path observations; W2 is next.
 - **Rev43 — 2026-12-07:** consolidated the handoff; corrected the revision date; recorded the Windows harness capability test; recorded Qwen send-button and docking as working; removed the obsolete Qwen blockers and duplicate issue/review/next-session sections.
 - **Rev42 — 2026-12-07:** documented Windows W1 launcher, Git Bash execution, native launcher, and installer. The previous file incorrectly showed a 2024 date and listed Qwen send/dock as blockers; both are superseded by the latest user regression confirmation.
 - **Rev41 — 2026-11-28:** recorded the Chrome-only architecture, web-dev/core reliability changes, permissions, and existing implementation details.

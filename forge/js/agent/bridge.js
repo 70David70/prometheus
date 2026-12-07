@@ -7,6 +7,7 @@ import { $, toast, askUser } from '../ui/dom.js';
 import { scheduleSave } from '../core/state.js';
 import { workspaceStore } from '../core/store.js';
 import { getAdditionalDirs } from '../core/permissions.js';
+import { isAbsolutePath, normalizePath, stripTrailingSlash, pathInside } from '../core/paths.js';
 
 const SETTINGS_KEY = "qwen-cockpit-settings";
 
@@ -563,10 +564,10 @@ export async function pickFolderForPermission() {
 
 export async function fetchFileContent(path, cwd) {
     // Phase 18: an absolute path outside the project needs the allowed-folders list.
-    const raw = String(path || "").trim();
-    const root = String(cwd || "").trim().replace(/\/+$/, "");
+    const raw = normalizePath(path);
+    const root = stripTrailingSlash(cwd);
     const body = { path: path, cwd: cwd };
-    if (raw.startsWith("/") && root && raw !== root && !raw.startsWith(root + "/")) {
+    if (isAbsolutePath(raw) && root && !pathInside(raw, root)) {
         body.additionalDirectories = getAdditionalDirs();
     }
     const res = await fetch(bridgeSettings.url + "/read", {

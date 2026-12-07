@@ -3,6 +3,7 @@
 import { fetchTools, executeTool, fetchFileContent } from '../agent/bridge.js';
 import { workspaceStore } from '../core/store.js';
 import { getContextSettings } from './settings.js';
+import { isAbsolutePath, stripTrailingSlash, pathInside } from '../core/paths.js';
 
 let toolsCache = { at: 0, list: [] };
 export async function getTools(force) {
@@ -65,9 +66,9 @@ export async function prepareToolArgs(name, args) {
   }
   // Tools without a cwd (the filesystem server) need absolute paths: resolve relative ones against the project root.
   if (t && t.parameters && t.parameters.properties && !('cwd' in t.parameters.properties)) {
-    const root = String(workspaceStore.get().projectPath || '').trim().replace(/\/+$/, '');
+    const root = stripTrailingSlash(workspaceStore.get().projectPath || '');
     if (root) for (const k of ['path', 'source', 'destination']) {
-      if (typeof a[k] === 'string' && a[k] && !a[k].startsWith('/')) a[k] = root + '/' + a[k].replace(/^\.\//, '');
+      if (typeof a[k] === 'string' && a[k] && !isAbsolutePath(a[k])) a[k] = root + '/' + a[k].replace(/^\.\//, '');
     }
   }
   return a;
@@ -83,8 +84,8 @@ export async function readFileSpec(spec, cwd) {
   await getTools();
   touchFile(p);
   // Absolute path outside the project (Phase 18): code tools refuse it, the bridge /read honours the allowed folders. Ranges are ignored there.
-  const rootDir = String(cwd || '').replace(/\/+$/, '');
-  if (p.startsWith('/') && rootDir && p !== rootDir && !p.startsWith(rootDir + '/')) return fetchFileContent(p, cwd);
+  const rootDir = stripTrailingSlash(cwd || '');
+  if (isAbsolutePath(p) && rootDir && !pathInside(p, rootDir)) return fetchFileContent(p, cwd);
   if (!hasTool('read_code')) return fetchFileContent(p, cwd);   // old behaviour
   try {
     const text = await callTool('read_code', { cwd, path: p, start, end, symbol, numbers: false, maxLines: getContextSettings().readFileLines });

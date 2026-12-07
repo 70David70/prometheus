@@ -154,15 +154,19 @@ function validateAdditionalDirs(raw) {
   if (!Array.isArray(raw)) return { ok: false, reason: 'additionalDirectories must be an array of absolute paths.' };
   if (raw.length > 20) return { ok: false, reason: 'Too many additional directories (max 20).' };
   const cfg = path.join(os.homedir(), '.config', 'qwen-cockpit');
+  let homeReal = os.homedir();
+  try { homeReal = fs.realpathSync(homeReal); } catch (e) { }
   const dirs = [];
   for (const entry of raw) {
     const s = String(entry || '').trim().replace(/[\\/]+$/, '') || '/';
     if (!path.isAbsolute(s)) return { ok: false, reason: 'additionalDirectories entries must be absolute paths: ' + entry };
-    if (s.split('/').includes('..')) return { ok: false, reason: 'additionalDirectories entries may not contain "..".' };
+    // W2: check ".." on separator-normalised text so backslash paths cannot slip past.
+    if (s.replace(/\\/g, '/').split('/').includes('..')) return { ok: false, reason: 'additionalDirectories entries may not contain "..".' };
     if (s === path.parse(s).root) return { ok: false, reason: 'A filesystem root cannot be an additional directory.' };
-    if (s === os.homedir()) return { ok: false, reason: 'The home folder cannot be an additional directory.' };
     let real;
     try { real = fs.realpathSync(s); } catch (e) { return { ok: false, reason: 'Additional directory does not exist: ' + s }; }
+    // W2: compare resolved paths so separator/case/symlink variants of home are refused too.
+    if (real === homeReal) return { ok: false, reason: 'The home folder cannot be an additional directory.' };
     if (real === cfg || real.startsWith(cfg + path.sep)) return { ok: false, reason: 'The Prometheus config folder cannot be an additional directory.' };
     let st;
     try { st = fs.statSync(real); } catch (e) { return { ok: false, reason: 'Additional directory does not exist: ' + s }; }

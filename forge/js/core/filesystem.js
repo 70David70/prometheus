@@ -7,6 +7,7 @@
 import { $, toast, downloadText } from '../ui/dom.js';
 import { bridgeSettings, bridgeHeaders } from '../agent/bridge.js';
 import { getAdditionalDirs } from './permissions.js';
+import { isAbsolutePath, normalizePath, stripTrailingSlash, pathInside } from './paths.js';
 
 let projectDirHandle = null;
 
@@ -127,10 +128,12 @@ async function bridgeWrite(path, content) {
   if (!cwd) return null;
   // An absolute path OUTSIDE the project root is sent as-is, together with the
   // folders the user allowed; the server re-validates both (Phase 18). Every
-  // other path keeps the old project-relative behaviour.
-  const raw = String(path || "").trim().replace(/\\/g, "/");
-  const root = cwd.replace(/\/+$/, "");
-  const outside = raw.startsWith("/") && raw !== root && !raw.startsWith(root + "/");
+  // other path keeps the old project-relative behaviour. W2: Windows absolute
+  // paths (C:\...) count as absolute, so they are no longer silently rewritten
+  // into project-relative paths.
+  const raw = normalizePath(path);
+  const root = stripTrailingSlash(cwd);
+  const outside = isAbsolutePath(raw) && !pathInside(raw, root);
   let sendPath;
   let extra = null;
   if (outside) {
@@ -166,9 +169,10 @@ async function bridgeRead(path) {
   if (!cwd) return null;
   // Phase 18: an absolute path OUTSIDE the project root is sent as-is with the
   // allowed folders; the server re-validates. Everything else stays project-relative.
-  const raw = String(path || "").trim().replace(/\\/g, "/");
-  const root = cwd.replace(/\/+$/, "");
-  const outside = raw.startsWith("/") && raw !== root && !raw.startsWith(root + "/");
+  // W2: Windows absolute paths count as absolute too.
+  const raw = normalizePath(path);
+  const root = stripTrailingSlash(cwd);
+  const outside = isAbsolutePath(raw) && !pathInside(raw, root);
   let sendPath;
   let extra = null;
   if (outside) {

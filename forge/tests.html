@@ -36,6 +36,7 @@
     import { logDelta, dropLatestIfDup } from './js/context/log.js';
     import { classifyAction } from './js/core/safety.js';
     import { getPermissionMode, setPermissionMode, getAdditionalDirs, addDirectory, removeDirectory, isPathAllowed } from './js/core/permissions.js';
+    import { isAbsolutePath, normalizePath, stripTrailingSlash, isDriveRoot, pathInside } from './js/core/paths.js';
 
     const output = document.getElementById('output');
     const summary = document.getElementById('summary');
@@ -478,6 +479,62 @@
         removeDirectory(TEST_DIR);
         removeDirectory(TEST_DIR + '/');
       }
+    });
+
+    // ── Path helpers (W2) ────────────────────────────────────────
+    section('Paths — Windows & POSIX (W2)');
+
+    await test('isAbsolutePath recognises POSIX, drive-letter and UNC paths', () => {
+      assert(isAbsolutePath('/home/x') === true, 'posix');
+      assert(isAbsolutePath('C:\\Users\\Picka') === true, 'win backslash');
+      assert(isAbsolutePath('C:/Users/Picka') === true, 'win slash');
+      assert(isAbsolutePath('\\\\server\\share\\x') === true, 'unc');
+      assert(isAbsolutePath('app.js') === false, 'relative');
+      assert(isAbsolutePath('src/main.js') === false, 'relative nested');
+      assert(isAbsolutePath('') === false, 'empty');
+    });
+
+    await test('pathInside matches Windows paths across separator styles and case', () => {
+      const dir = 'C:\\Users\\Picka\\Desktop\\test ai run';
+      assert(pathInside('C:\\Users\\Picka\\Desktop\\test ai run\\a.js', dir) === true, 'backslash inside');
+      assert(pathInside('C:/users/picka/desktop/test ai run/a.js', dir) === true, 'slash+case inside');
+      assert(pathInside(dir, dir) === true, 'equal');
+      assert(pathInside('C:\\Users\\Picka\\Desktop\\test ai run-evil\\a.js', dir) === false, 'sibling prefix');
+      assert(pathInside('C:\\Windows\\system32\\x.dll', dir) === false, 'outside');
+    });
+
+    await test('pathInside keeps POSIX case sensitivity and boundaries', () => {
+      assert(pathInside('/home/x/proj/a.js', '/home/x/proj') === true, 'inside');
+      assert(pathInside('/home/x/proj-evil/a.js', '/home/x/proj') === false, 'sibling');
+      assert(pathInside('/Home/x/proj/a.js', '/home/x/proj') === false, 'posix case');
+    });
+
+    await test('drive roots are recognised; trailing separators strip cleanly', () => {
+      assert(isDriveRoot('C:\\') === true, 'C:\\');
+      assert(isDriveRoot('C:/') === true, 'C:/');
+      assert(isDriveRoot('C:\\Users') === false, 'not root');
+      assert(stripTrailingSlash('C:\\Users\\Picka\\') === 'C:/Users/Picka', 'win trailing');
+      assert(stripTrailingSlash('/home/x/') === '/home/x', 'posix trailing');
+    });
+
+    await test('addDirectory accepts a Windows folder; isPathAllowed enforces it', () => {
+      const TEST_DIR = 'C:\\Users\\Picka\\w2-test-' + Date.now();
+      try {
+        addDirectory(TEST_DIR);
+        assert(isPathAllowed(TEST_DIR + '\\x.js') === true, 'inside win dir refused');
+        assert(isPathAllowed('C:\\Windows\\system32\\x.dll') === false, 'outside win dir allowed');
+      } finally {
+        removeDirectory(stripTrailingSlash(TEST_DIR));
+      }
+    });
+
+    await test('classifyAction treats Windows absolute paths as absolute', () => {
+      const inside = classifyAction({ type: 'write', path: 'C:\\Users\\Picka\\proj\\a.js' }, ['C:\\Users\\Picka\\proj']);
+      assert(inside.allowed === true, JSON.stringify(inside));
+      const outside = classifyAction({ type: 'write', path: 'C:\\Windows\\x.dll' }, ['C:\\Users\\Picka\\proj']);
+      assert(outside.allowed === false, JSON.stringify(outside));
+      const rel = classifyAction({ type: 'write', path: 'app.js' }, ['C:\\Users\\Picka\\proj']);
+      assert(rel.allowed === true, JSON.stringify(rel));
     });
 
     const total = passed + failed;

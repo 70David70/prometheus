@@ -2,6 +2,8 @@
 // Permission manager for Phase 18
 // Tracks allowed directories and permission mode
 
+import { isAbsolutePath, normalizePath, stripTrailingSlash, isDriveRoot, pathInside } from './paths.js';
+
 const SETTINGS_KEY = 'prometheus-permissions';
 
 let cachedSettings = null;
@@ -72,14 +74,14 @@ export function addDirectory(dir) {
   if (!raw) {
     throw new Error('Invalid directory path');
   }
-  if (!raw.startsWith('/')) {
-    throw new Error('Use a full path starting with / (example: /home/you/notes).');
+  if (!isAbsolutePath(raw)) {
+    throw new Error('Use a full path starting with / (example: /home/you/notes) or a drive letter (example: C:\\Users\\you\\notes).');
   }
-  const clean = raw.replace(/\/+$/, '');
-  if (!clean) {
-    throw new Error('The whole filesystem (/) cannot be added.');
+  const clean = stripTrailingSlash(raw);
+  if (!clean || isDriveRoot(clean)) {
+    throw new Error('The whole filesystem (/) or a whole drive (C:\\) cannot be added.');
   }
-  if (clean.split('/').includes('..')) {
+  if (normalizePath(clean).split('/').includes('..')) {
     throw new Error('Paths containing ".." are not allowed.');
   }
   const settings = loadSettings();
@@ -111,7 +113,7 @@ export function removeDirectory(dir) {
 export function getAllowedDirs() {
   const projectPath = document.getElementById('projectPath')?.value?.trim() || '';
   const additional = getAdditionalDirs();
-  return [projectPath.replace(/\/+$/, ''), ...additional].filter(Boolean);   // a trailing slash made every in-project absolute path look outside
+  return [stripTrailingSlash(projectPath), ...additional.map(stripTrailingSlash)].filter(Boolean);   // a trailing slash made every in-project absolute path look outside
 }
 
 /**
@@ -121,12 +123,13 @@ export function getAllowedDirs() {
  */
 export function isPathAllowed(path) {
   if (!path || typeof path !== 'string') return false;
-  // A path without a leading "/" is project-relative: filesystem.js always
-  // writes it inside the project folder (bridge root or linked folder).
-  if (!path.startsWith('/')) return true;
+  // A path that is neither POSIX-absolute (/...) nor Windows-absolute (C:\...)
+  // is project-relative: filesystem.js always writes it inside the project
+  // folder (bridge root or linked folder).
+  if (!isAbsolutePath(path)) return true;
   const allowed = getAllowedDirs();
   for (const dir of allowed) {
-    if (path.startsWith(dir + '/') || path === dir) {
+    if (pathInside(path, dir)) {
       return true;
     }
   }

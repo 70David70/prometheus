@@ -11,6 +11,7 @@ import { executeTool } from './bridge.js';
 import { sendPrompt } from './transport.js';
 import { classifyAction } from '../core/safety.js';
 import { getPermissionMode, isPathAllowed, getAllowedDirs, addDirectory } from '../core/permissions.js';
+import { isAbsolutePath } from '../core/paths.js';
 import { clipOutput, clipToolResult, clipLogEntry } from '../context/budget.js';
 import { getContextSettings } from '../context/settings.js';
 import { prepareToolArgs, runDiagnostics, touchFile } from '../context/retrieval.js';
@@ -65,7 +66,8 @@ function askOutsidePermission(kind, fullPath) {
     const host = $("chatActionHost") || $("checklist");
     const old = $("permissionPromptCard");
     if (old) old.remove();
-    const dir = fullPath.slice(0, fullPath.lastIndexOf("/"));
+    const cut = Math.max(fullPath.lastIndexOf("/"), fullPath.lastIndexOf("\\"));
+    const dir = cut > 0 ? fullPath.slice(0, cut) : "";
     const card = document.createElement("div");
     card.className = "action-card";
     card.id = "permissionPromptCard";
@@ -258,16 +260,14 @@ async function loopRunCommands(commands) {
     const failed = blocked || (res.error !== undefined && res.code === undefined);
 
     let ok = false;
+    let exitOk = false;   // F-005: did the exit code match the expectation?
     let verifyFailed = false;
     const interactive = !failed && res.interactive === true;
     if (interactive) {
       ok = true;   // stopped on purpose: a verified run, not a failure
     } else if (!failed) {
-      if (expect === -1) {
-        ok = res.code !== 0;
-      } else {
-        ok = res.code === expect;
-      }
+      exitOk = expect === -1 ? res.code !== 0 : res.code === expect;
+      ok = exitOk;
 
       // Output verification
       if (ok && verify) {
@@ -286,6 +286,8 @@ async function loopRunCommands(commands) {
       brief: String(res.brief || ''),
       expected: expect,
       verify: verify,
+      exitOk: exitOk,
+      ran: !failed && !interactive,
       verifyFailed: verifyFailed,
       stdout: res.stdout || "",
       stderr: res.stderr || res.error || "",
@@ -327,28 +329,23 @@ async function loopExecuteTools(toolCalls) {
   return { ok: results.every(r => r.ok), results };
 }
 
-function summarizeError(stdout, stderr) {
-  const err = (stderr || stdout || "").trim();
-  if (!err) return "(empty)";
-
-  const lines = err.split("\n");
+// F-004/F-006: Forge's own analysis of a failed command. Returns hint lines,
+// or '' when nothing matched. It never returns process output — STDOUT and
+// STDERR are reported separately, so hints must not masquerade as stderr.
+function diagnosisHints(stdout, stderr) {
+  const text = ((stderr || "") + "\n" + (stdout || "")).trim();
+  if (!text) return "";
   const hints = [];
 
-  if (/command not found/i.test(err)) hints.push("Command not found. Check if it's installed or in the PATH.");
-  if (/no such file or directory|ENOENT/i.test(err)) hints.push("File or directory not found. Verify the path or create it first.");
-  if (/syntaxerror|syntax error|error:/i.test(err)) hints.push("Syntax or compile error. Fix the code based on the line number below.");
-  if (/permission denied/i.test(err)) hints.push("Permission denied. Check file permissions.");
-  if (/timeout/i.test(err)) hints.push("Command timed out. It might be stuck in an infinite loop or waiting for input.");
-  if (/module not found/i.test(err)) hints.push("Missing dependency. Install the required module/package.");
-  if (/test(s)? failed|assertionerror|expected|received|assert/i.test(err)) hints.push("Test failed. Read the assertion error to see what the code produced vs what was expected.");
+  if (/command not found/i.test(text)) hints.push("Command not found. Check if it's installed or in the PATH.");
+  if (/no such file or directory|ENOENT/i.test(text)) hints.push("File or directory not found. Verify the path or create it first.");
+  if (/syntaxerror|syntax error|error:/i.test(text)) hints.push("Syntax or compile error. Fix the code based on the reported line number.");
+  if (/permission denied/i.test(text)) hints.push("Permission denied. Check file permissions.");
+  if (/timeout/i.test(text)) hints.push("Command timed out. It might be stuck in an infinite loop or waiting for input.");
+  if (/module not found/i.test(text)) hints.push("Missing dependency. Install the required module/package.");
+  if (/test(s)? failed|assertionerror|expected|received|assert/i.test(text)) hints.push("Test failed. Read the assertion error to see what the code produced vs what was expected.");
 
-  // Limit output to last 40 lines to avoid flooding the AI's context window
-  const truncated = lines.slice(-40).join("\n");
-
-  if (hints.length > 0) {
-    return "🤖 AI DIAGNOSIS HINTS:\n- " + hints.join("\n- ") + "\n\nTRUNCATED ERROR OUTPUT (last 40 lines):\n" + truncated;
-  }
-  return truncated;
+  return hints.length ? "- " + hints.join("\n- ") : "";
 }
 
 export async function executeLoopActions(parsed) {
@@ -417,19 +414,35 @@ export async function executeLoopActions(parsed) {
       }
       const clipOpts = { lines: getContextSettings().outputLines };
       const output = clipOutput(r.stdout, clipOpts) || "(empty)";
-      const errOutput = r.ok ? (clipOutput(r.stderr, clipOpts) || "(empty)") : summarizeError(r.stdout, r.stderr);
+      // F-004/F-006: STDERR shows only the process's real stderr, never hints or stdout.
+      const errOutput = clipOutput(r.stderr, clipOpts) || "(empty)";
       const expectStr = (r.expected !== undefined && r.expected !== 0) ? ` (expected: ${r.expected === -1 ? 'failure' : r.expected})` : "";
       const verifyStr = r.verify ? ` (verify: "${r.verify}")` : "";
 
-      let finalStderr = errOutput;
-      if (!r.ok && r.verifyFailed) {
-        finalStderr = "🤖 AI DIAGNOSIS HINTS:\n- Verification failed. The output did not contain the expected string: \"" + r.verify + "\"\n\n" + (r.stderr || "(empty)");
+      // F-005: name exactly which annotation failed.
+      let checksStr = "";
+      if (r.ran && !r.ok) {
+        const want = r.expected === -1 ? "nonzero exit (expect failure)" : "exit " + r.expected;
+        const checks = ["- exit-code check [" + want + "]: " + (r.exitOk ? "PASSED" : "FAILED") + " (got " + r.code + ")"];
+        if (r.verify) {
+          checks.push("- verify check [output must contain \"" + r.verify + "\"]: " +
+            (r.verifyFailed ? "FAILED" : (r.exitOk ? "PASSED" : "NOT RUN (exit-code check failed first)")));
+        }
+        checksStr = "\nCHECKS (which annotation failed):\n" + checks.join("\n");
+      }
+
+      // F-004: Forge's own analysis is labelled and kept out of STDERR.
+      let notesStr = "";
+      if (!r.ok && !r.blocked) {
+        const hints = diagnosisHints(r.stdout, r.stderr);
+        if (hints) notesStr = "\nFORGE NOTES (Prometheus analysis, not program output):\n🤖 AI DIAGNOSIS HINTS:\n" + hints;
       }
 
       return "COMMAND: " + r.command +
         "\nEXIT CODE: " + r.code + (r.blocked ? " (BLOCKED)" : "") + expectStr + verifyStr +
         "\nSTDOUT:\n" + output +
-        "\nSTDERR:\n" + finalStderr;
+        "\nSTDERR:\n" + errOutput +
+        checksStr + notesStr;
     }).join("\n\n"));
   }
 
@@ -488,7 +501,8 @@ export function showApprovalGate(parsed) {
   const root = String(workspaceStore.get().projectPath || '').trim().replace(/\/+$/, '');
   const fullPath = (p) => {
     const s = String(p || '');
-    return (s && root && !s.startsWith('/')) ? root + '/' + s : s;
+    const sep = root.includes('\\') ? '\\' : '/';
+    return (s && root && !isAbsolutePath(s)) ? root + sep + s : s;
   };
   (parsed.files || []).forEach(f => items.push(["write", fullPath(f.filename)]));
   (parsed.patches || []).forEach(p => items.push(["patch", fullPath(p.path)]));
