@@ -143,6 +143,7 @@ function buildAppearance(pane) {
   const p = getPrefs();
   segRow(pane, { title: 'Text size', options: [[13, 'Small'], [14, 'Normal'], [15, 'Large'], [16, 'XL']], get: () => p.fontSize, set: (v) => setPref('fontSize', Number(v)) });
   segRow(pane, { title: 'Chat width', options: [[680, 'Narrow'], [800, 'Normal'], [960, 'Wide'], [1180, 'XL']], get: () => p.width, set: (v) => setPref('width', Number(v)) });
+  segRow(pane, { title: 'Animations', desc: 'Full plays animations even when Windows is set to reduce motion. Reduced turns them off.', options: [['full', 'Full'], ['reduced', 'Reduced']], get: () => p.motion, set: (v) => setPref('motion', v) });
   toggleRow(pane, { title: 'Desktop notifications', desc: 'When the AI needs you or finishes, only while this window is not focused.', get: () => p.notify, set: (v) => setPref('notify', v) });
   toggleRow(pane, { title: 'Notification sound', get: () => p.sound, set: (v) => setPref('sound', v) });
 }

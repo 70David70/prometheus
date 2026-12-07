@@ -294,12 +294,22 @@
     return waited;
   }
 
-  async function clickTrusted(el) {
+async function clickTrusted(el) {
     if (!HAS_CDP) return false; // real extension: realClick falls back to synthetic
     if (!el || !el.getBoundingClientRect) return false;
     try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { }
     const r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) return false;
+    
+    // Check if the element is within the viewport
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    if (r.left < 0 || r.left >= vw || r.top < 0 || r.top >= vh) {
+      console.warn('[Prometheus] click target outside viewport (rect: ' + Math.round(r.left) + ',' + Math.round(r.top) + 
+        ', viewport: ' + vw + 'x' + vh + '). Skipping click.');
+      return false;
+    }
+    
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
     const hitEl = document.elementFromPoint(cx, cy);
     const hitOk = !!hitEl && (hitEl === el || el.contains(hitEl) || hitEl.contains(el));
@@ -314,7 +324,7 @@
     }, 4500);                       // the page gives up later than the deadline, so a click can't land after the fallback
     if (!(res && res.ok)) console.warn('[Prometheus] trusted click failed:', JSON.stringify(res), 'rect', Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height));
     return !!(res && res.ok);
-  }
+}
 
   // Trusted (isTrusted:true) text insertion into the focused field. Caller must verify.
   async function typeTrusted(text) {

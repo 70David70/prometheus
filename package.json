@@ -19,8 +19,11 @@
     "server": "node server/server.js",
     "dev": "nodemon server/server.js",
     "build:extension": "node scripts/build-extension.js",
+    "build:windows": "node scripts/build-windows.js",
     "check:imports": "node scripts/check-forge-imports.js",
-    "test:bridge": "node tests/bridge.test.js"
+    "deps": "node scripts/install-deps.js",
+    "test:bridge": "node tests/bridge.test.js",
+    "test:webdev": "node plugins/web-dev/test/run.js"
   },
   "devDependencies": {
     "nodemon": "^3.1.14"

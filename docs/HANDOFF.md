@@ -1,266 +1,510 @@
-PROMETHEUS — ENGINEERING HANDOFF (rev 41, 2026-11-28)
-Purpose: a new AI session reads this plus the pasted source and continues where the last one stopped. The source files and observed test results are authoritative; where this file disagrees, trust the source and fix this file. Mark anything unverified as UNVERIFIED.
+# PROMETHEUS — ENGINEERING HANDOFF
 
-Reading order: §2 rules, §3 working agreement, §4 layout, then the section for the area you touch (§6 Forge, §7 prompts, §8 Chrome driver, §9 bridge, §11 web-dev, §12 permissions). §16 = setup/testing, §17 = roadmap, §18 = issues and review log.
+**Revision:** 43  
+**Last updated:** 2026-12-07  
+**Status:** Active development  
+**Repository:** `qwen-manual-Harness`
 
-Status: Chrome-only. Real Chrome + an MV3 extension drives the AI pages; a local Node server serves Forge and executes tools. Run everything: node scripts/launch-chrome.js (alias npm start). Diagnostics dashboard: extension toolbar icon. License: dual PolyForm (Noncommercial OR Small Business).
-Test status: bridge 33/33 and forge/tests.html 41/41 (last reported). The web-dev suite was last reported as 79/79 (rev 39). Five new test cases have been added at the end of test/run.js; the supplied update says the expected runner result remains 79/79. This is UNVERIFIED: the user has not run the suite after these changes. Run node plugins/web-dev/test/run.js with the app and extension running (Node 18+). Do not claim 79/79 until the command passes.
-1. Product idea
-The user has free AI chat websites and no paid API. Prometheus turns them into an agent: plan → act → observe → correct → repeat. The AI supplies reasoning; Prometheus supplies memory, structured requests/responses, bounded file access, command execution, verification and a way to feed results back. It is a general tool, never installed inside a target project; Forge is the workbench, projects are directories the user selects.
-2. Engineering rules (non-negotiable)
-A. Reliability before features. Define expected behaviour, failure behaviour, regression test. A feature is not done because the happy path worked once.
-B. Small, evidence-driven changes. Inspect the current file before editing; never patch from memory; one coherent change at a time; never reset/clean the repo without permission.
-C. Interfaces, not special cases. Provider facts (URLs, selectors, class names, behaviour) live only in providers/<id>/. Generic code (server/, agent-page/, forge/) must not name a provider. Core must not name a plugin (grep in §11.1).
-D. Explicit state and failure. Never infer success from an empty error field, a visible composer, or an AI-provided DONE. Unknown status must not read as success. A negative test must assert WHY it failed or it can pass against a tool that does not exist.
-E. Safe defaults. Keep command/path checks restrictive; do not weaken validation so the AI can use blocked syntax; new Function plugin loading is not a sandbox; server stays on loopback.
-F. Diagnose before coding (hard UI/extension/provider bugs): name the runtime first (Forge page, service worker, AI-page content script, server); separate evidence from interpretation; list hypotheses; smallest diagnostic; change one mechanism; no speculative fallbacks; diagnostics need node/time limits and cycle guards.
-G. Verify claims about unseen code. Before deleting, grep users across forge/, server/, agent-page/, extension/, providers/, plugins/ (exclude extension/ai-bundle.js, generated). A review once called D.realClick dead; a provider hook used it.
-H. License: source-available, dual PolyForm. Do not copy GPL/AGPL code, do not suggest MIT/Apache, keep sole copyright (README says contributors agree the author may relicense), do not mention money in the README. Sponsor button comes from .github/FUNDING.yml (exact case-sensitive path; a stray root Funding.yml should be deleted).
-3. Working agreement, environment, permanent decisions
-- The user is an absolute beginner. Plain language, one small step at a time, exact instructions. Code changes are given as FIND [exact existing code] / REPLACE WITH [new code] (FIND + delete for removals); new files in full. State which file and whether it needs Ctrl+R in Forge, an extension reload, a bundle rebuild or a launcher restart. Ask for the current file before editing it. Mark unverified claims. Do not shorten this handoff carelessly; remove only genuine repetition.
-- The user wants a clear UI with no lost functionality and dislikes redundant controls/status text. Remove rather than hide, unless code still writes into the element (§6.2).
-- Environment: Arch Linux, KDE Plasma, Wayland. Real google-chrome-stable with a dedicated --user-data-dir=~/.prometheus-chrome. The old systemd unit qwen-bridge must stay disabled (it holds port 4321).
-- The user does not intend to watch AI tabs. No UI may assume an AI tab is visible; no focus stealing or "look here" prompts. Passive indicators are fine. (Dev-surface windows from web_open ARE meant to be watched.)
-- Chrome-only was deliberate (Electron's fingerprint is a bot-detection risk). Do not go back to Electron. Do not add stealth (curved mouse paths, jitter) without evidence of an actual block.
-- The dock guard only tracks dock state reported during a DOCK_SETUP. Do not add polling/MutationObservers to detect the user changing the project in Qwen's sidebar without an explicit decision.
-- Rejected for DeepSeek ban work: ScrapingBee, AgentQL, ds2api-style bridges, anti-detect browsers, Browserbase (Camoufox = last resort). The "pacing/hourly cap" loop edits were NOT applied (premise wrong).
-4. Repository layout and ownership
+This file is the current project handoff. Source files and observed test output are authoritative. Mark unverified claims explicitly. This revision consolidates the previous handoff sections and removes duplicate issue, review, roadmap, and next-session lists.
+
+---
+
+## 1. Project overview
+
+Prometheus is a local-first agentic development environment that connects browser-based AI chat interfaces (currently Qwen and DeepSeek) to a selected project’s files, commands, and browser-based development tools. The AI supplies the reasoning; Prometheus supplies the Forge workbench, browser connection, bounded file access, command execution, verification, and feedback loop.
+
+**Architecture:**
+
+- **Forge:** web UI served locally by the bridge at `http://127.0.0.1:4321`.
+- **Bridge:** Node.js/Fastify server for Forge, file operations, command execution, plugin loading, and WebSocket communication.
+- **Chrome MV3 extension:** connects the bridge to AI tabs and performs browser input and response capture.
+- **Agent-page scripts:** generic scripts injected into AI pages.
+- **Provider adapters:** provider-specific selectors and behaviour in `providers/<id>/`.
+- **Plugins:** code intelligence, filesystem MCP integration, Git auto-commit UI integration, and web development/browser tools.
+
+Prometheus is a general workbench. It is not installed inside the project being edited; the user selects a project directory.
+
+**Permanent decisions:**
+
+- Use real Chrome and the MV3 extension. Electron was removed; do not reintroduce it.
+- Keep provider-specific facts in `providers/<id>/`. Generic Forge, bridge, and agent-page code must not contain provider-specific selectors or behaviour.
+- Keep plugin-specific tool knowledge inside the relevant plugin. Core code must not depend on the web-dev plugin.
+- The bridge stays bound to loopback. AI output is untrusted and must be validated before execution.
+- The project uses the dual PolyForm license (Noncommercial OR Small Business).
+
+## 2. Current status
+
+| Area | Current status |
+|---|---|
+| Windows port W1 | Verified: Windows launcher, Git Bash command execution, process-tree cleanup, token handling, and installer flow |
+| Qwen send button | Working; user confirmed in the latest regression test |
+| Qwen project docking | Working; user confirmed in the latest regression test |
+| Windows harness capability test | Complete; detailed results are in `HARNESS_TEST_REPORT.txt` |
+| Browser-control self-test | `web_cdp_probe` passed in the Windows test run |
+| Harness findings F-004/F-005 | Recorded; no fix is reported in the latest run |
+| Windows client-side path validation W2 | Planned; not started |
+| GitHub updater | Designed; not implemented |
+| PowerShell terminal | Planned; not implemented |
+| Multi-agent/swarm mode | Planned; not implemented |
+
+The Windows harness capability test campaign being complete does not mean Prometheus development is complete.
+
+## 3. Repository structure
+
+The following is the project structure recorded by the previous handoff. Generated and runtime files are identified separately.
+
+```text
 qwen-manual-Harness/
-├── package.json  README.md  LICENSE  ideas.txt  .github/FUNDING.yml
-├── server/                  local Node backend, 127.0.0.1:4321 (own node_modules)
-│   ├── server.js            Fastify: auth hook, /run /read /write /tree /find /info, SSE, static Forge,
-│   │                        plugin host, /agent-ws WebSocket hub
-│   ├── chrome-driver.js     agent registry, request contract, command timeouts, session probe
-│   ├── providers.js         loads providers/*/metadata.js
-│   ├── plugin-loader.js     scans plugins/, validates manifests, topological dependency order
-│   ├── plugin-registry.js   tool registry + service registry (registerService/getService)
-│   ├── browser-control.js   generic CDP surface plane for plugins (§10); knows no plugin
-│   └── processes.js         generic managed-process service (pidfile + orphan reap)
-├── extension/               Chrome MV3 extension (the driver)
-│   ├── manifest.json  background.js (service worker)  ai-bundle.js (GENERATED, never edit)
-│   ├── offscreen/           clipboard write/read without focus
-│   └── diagnostics/         dashboard, diag-probe.js (content script), diag-worker.js (unthrottled clock)
-├── agent-page/              generic scripts injected into AI pages: content-chat.js, dom-utils.js, dock-manager.js
-├── providers/<id>/          ALL provider knowledge: metadata.js, adapter.js, dom-hooks.js (qwen, deepseek)
-├── forge/                   web UI served by the server
-│   ├── index.html  tests.html  css/{style,codex,panels}.css (later wins)  vendor/  themes/
-│   └── js/ main.js, core/ (state store prompts parser prometheus-md filesystem permissions safety),
-│           agent/ (bridge loop transport ws-transport), context/ (§7), ui/
-├── plugins/                 code-intel, mcp-filesystem, git-auto-commit (UI plugin), example-tool, web-dev
-├── scripts/                 launch-chrome.js build-extension.js check-forge-imports.js ws-probe.js present-focus-probe.js
-├── tests/bridge.test.js     needs the server running
-└── docs/                    HANDOFF.md, STRUCTURE.md (refresh status UNVERIFIED)
-Deleted, do not resurrect: electron/, chrome-paste-probe/, release/, Electron transport tests. Not reviewed in rev 40 (source not supplied): chrome-driver.js, content-chat.js, dom-utils.js, dock-manager.js, providers/*, launch-chrome.js, all plugins/* code, chat-search.js, context-meter.js, prefs.js, themes.
-5. Runtime data flow and trust boundaries
-One path (Chrome):
-1. Forge builds a prompt from the reactive store (§7).
-2. window.postMessage({type:'FROM_COCKPIT',...}) → ws-transport.js → ws://127.0.0.1:4321/agent-ws?token=….
-3. server.js upgrades the socket; Forge messages → chrome-driver.handleForge; extension messages → handleExt (CDP_* → browser-control only).
-4. The driver keeps the agent registry (agent id == the tabId Forge sees) and sends commands to the extension.
-5. background.js opens the AI site as a background tab, attaches CDP, hardens the tab, relays INJECT_PROMPT to ai-bundle.js.
-6. content-chat injects the prompt (clipboard write in the service worker, offscreen fallback; trusted Ctrl+V via CDP; trusted click on send). DeepSeek turns a multi-line paste into an attachment chip; Qwen does not.
-7. While the reply streams: RESPONSE_PROGRESS (≤1/s). On completion: RESPONSE_SCRAPED → RECEIVE_RESPONSE to Forge. If the AI page reloads mid-capture, background.js synthesizes a failed RESPONSE_SCRAPED (capture-lost) after 3 s (code present; end to end UNVERIFIED).
-8. Forge records the reply and parses EVERY complete reply (parsing executes nothing). With the loop armed it executes files/patches/commands/tool_calls (loop.js), builds an agent_report and sends it through sendPromptGuarded (the ONE place prompts are sent: session check, dock guard, NEW CHAT notice, requestId). A failed/partial capture is not parsed; the Paste-reply card opens.
-9. On STATUS DONE with auto-compact on, the loop sends the compact template and writes PROMETHEUS.md. That memory turn is TERMINAL: the loop ends when its reply lands.
-Trust boundaries:
-- AI output is untrusted. Validate before executing. Anything from the AI rendered in Forge goes through DOMPurify (markdown) or textContent. A shell block announced as a file (# FILE: first line or a FILE: hint) is a file, never commands.
-- The server is not a shell sandbox: allowlist + blocklist are guardrails (node -e, python -c are whitelisted). Token-protected, loopback only, AUTH IS DEFAULT-DENY (open: /health, /events [own token check], OPTIONS, GET of "/" or any path with a file extension).
-- /agent-ws: extension upgrades accepted from chrome-extension:// origins without a token; Forge/probe clients must present the token in the query string. The origin check is functional, not a comment.
-- Content scripts run in an isolated world (no page globals). AI tabs are Input-only CDP (Input.*, Emulation.*, Page.enable, Page.setWebLifecycleState); Runtime/Debugger/Console are never enabled there (sites can detect them). Dev surfaces (§10) use full CDP on localhost only.
-- The extension holds debugger; no infobar only because the launcher passes --silent-debugger-extension-api (launching Chrome by hand loses that).
-- Plugin dependency isolation: each plugin has its own package.json and node_modules.
-6. Forge (UI and client logic)
-6.1 Layout and behaviour
-#appContainer: left sidebar (projects + file tree + footer: palette, Settings, Tools & plugins) | main column (top bar, chat, composer, bottom drawer). There is NO right sidebar: #rightSidebar is the bottom drawer. Start screen (welcome mode) hides the sidebars; the last project stays loaded underneath. Shortcuts: Ctrl+B sidebar, Ctrl+J drawer, Ctrl+K palette, Ctrl+F chat search, Ctrl+L focus the box, Ctrl+/ list, Esc closes modal/search/palette.
-- Chat: one scroller #chatScroll holds #chatMessagesPanel and #chatActionHost (approval gate, questions, dock, needs-you, paste-reply, prompt, report and permission cards), so cards that need you appear IN the conversation. AI replies show status, counts and SUMMARY with "Show full reply". Event rows (role:"event": file/patch/command/tool) are click-to-expand, textContent only. User/assistant rows are deduplicated by requestId.
-- Composer: [provider pill] [template] [Auto-loop chip] [Paste reply] + round Send. While a request is pending Send becomes a red Stop + timer. Stop = loop stop + CANCEL_CAPTURE (+ the AI page's own stop control). A cancelled capture is swallowed (no paste card). Right-click the provider pill closes the agent. An empty message does nothing (rev 40; it used to resend a stale prompt).
-- Slash commands: /preview /paste /loop /stop /retry /clear /export /context /theme /template /fresh /add-dir /help (no-argument commands match only when nothing follows). Prompt history (Up/Down on an empty box, last 50), per-project drafts, drop text files onto the chat (adds to the next prompt; UNVERIFIED in Chrome).
-- Stall watchdog (in setupComposerState, polled every 200 ms): fires when the page is idle-ready for 20 s while we wait, or 60 s waited with 60 s of silence. It abandons the request (Send returns), opens the paste card pre-filled with the last streamed text, and leaves the loop armed.
-- Drawer (ui/drawer.js): closed by default, Ctrl+J; tabs Reply / Activity / Terminal; drag the top edge to resize (prometheus-drawer-h), double-click = maximize. A command switches to Terminal AND opens the drawer.
-- Themes: a theme is a FOLDER in forge/themes/ (theme.js default export {id,label,scheme,vars,attrs,css,strings,decorate,mount}, optional theme.css). Add one: copy _template, add the id to THEME_IDS in themes/index.js. Shipped: midnight light terminal aurora ember nord sakura.
-- Settings modal (ui/settings.js): Appearance, Connection, Project folder, Permissions, AI context, Auto-loop, Memory & data; actions show spinner → green check/red cross. Tools modal (ui/tools-modal.js): grouped by plugin, search, real run form, result card.
-6.2 Hidden legacy UI (#legacy-ui, display:none) — still load-bearing
-Source of many bindings; do not rename/delete these ids without moving the logic first: store-bound fields (project decisions gotchas manifest philosophy task constraints currentCode errorLog sessionLog aiResponse template projectPath), bridgeUrl bridgeToken promptOut reportOutput projectSelect targetTabSelect dockStatus sessionStatus transportStatus treeStatus dirStatus bridgeStatus pluginList pluginCount pluginConsole liveTerminal terminalOutput terminalCommand, stepStatus radios, buttons the new UI clicks (parseBtn loopToggleBtn loopStopBtn testBridgeBtn findPathBtn loadTreeBtn selectDirBtn buildBtn sendToChatBtn dockBtn cancelCaptureBtn loadMdBtn saveMdBtn exportBtn importFile clearBtn starterBtn saveNow reloadContextBtn buildReportBtn addProjectBtn deleteProjectBtn, loop checkboxes loopAutoParse loopAutoExecute loopRequireApproval loopAutoReport loopMaxRetries). #template is MOVED into #templateSelectHost; #checklist, #workspaceFeed, #workspaceTerminal are MOVED into the drawer by ui/drawer.js (it empties #rightSidebar, so those nodes must be fetched first; keep that order). #providerStatusText and #chatActionHost must stay in the DOM. askUser uses #askDialog (window.prompt is unusable). #btnOpenFolder-style folder picking is the single sidebar button #btnReselectFolder.
-6.3 State and persistence
-- core/store.js: nanostores workspaceStore is the single source for UI-bound fields; bindElement binds each element to ONE key. core/state.js holds globalData (projects, current project), getCurrentState() = project object + live store.
-- Large fields (aiResponse sessionLog currentCode) and chat history live in IndexedDB (idb-keyval default store, keys prometheus-idb-<project>-<field>); the rest in localStorage. pagehide flushes both. switching flag prevents writes landing in the wrong project.
-- Folder handle stored per workspace (projectDir:<name> in IndexedDB cockpit-fs). Chrome does NOT keep write permission across launches, so ALL file reads/writes go through the bridge whenever a command path and token exist; the handle is only a fallback.
-- Memory: five fields (project, manifest, decisions, gotchas, philosophy; the state key in memory objects maps to philosophy). Paths: auto-compact on DONE; checkpoints during work (§7.4); manual load/save; project-switch/startup load of PROMETHEUS.md (pure strings, core/prometheus-md.js, only known ##  headers split sections; generated tree block stripped). Memory is applied from ANY reply (deduplicated by content signature).
-- Length-limit recovery (DeepSeek): on the toast the page sends partialAnswer/`thinkingTail`; Forge caps at 2 consecutive recoveries, posts NEW_CHAT (provider hook clicks New chat, no reload), then resends the ORIGINAL prompt + an INTERRUPTED SESSION RECOVERY block. On NEW_CHAT failure the resume prompt is left in the prompt box. End to end UNVERIFIED (needs a real DeepSeek limit hit).
-- New-session detection: chrome-driver.probeSession → SESSION_PROBE (4 s) → SESSION_INFO; if new, Forge adds the tab to freshSessionTabs, resets chat state, reloads PROMETHEUS.md, and sendPromptGuarded prepends the NEW CHAT notice. Provider logic only in hooks (detectSession: DeepSeek = base URL and no assistant messages; Qwen = URL equals the project's recorded landing URL in localStorage prometheus:landing-url:<project>). Probe runs after connect/dock only; a manual "New chat" mid-session is not noticed (use /fresh). UNVERIFIED end to end.
-6.4 The loop (agent/loop.js)
-State machine with approval gate, execution, automatic reporting, retries, circuit breaker (maxRetries; same error signature twice stops it; stops on DONE/BLOCKED/NEED_INFO-with-questions/no actions). Order per reply: files → patches → syntax check of written files (check_syntax, reported not blocking) → tool_calls → commands. When a reply contains read_files, ONLY the reads run and the report says the rest was not executed (observed: reads execute before tool calls in the same reply).
-- Approval gate (showApprovalGate, an edit viewer added after rev 39): shows every action with FULL paths; files get a collapsible content preview, patches an open red/green FIND/REPLACE view, tools their truncated args, commands the text. Previews are capped (rev 40) and rendered with textContent only. The card lives in #chatActionHost; a new manual send removes it (rev 40).
-- Permission checks run per action inside the loop (§12).
-- Command results: interactive:true (TUI program stopped on purpose) counts as OK and reports only the brief; blocked/failed-to-run results carry error and no code.
-7. Prompt pipeline and code intelligence
-core/prompts.js is a thin facade over forge/js/context/:
-- index.js assemble(): sections → hash → unchanged/deferred/sent → fitToBudget → text. Exports buildContextPrompt, commitPrompt, previewContext (no side effects), getLastReport, initContext, resetChat, noteReply, forceFullNext, listTemplates.
-- sections.js registerSection({id, build|field|text, title, cadence 'change'|'always', priority (higher = trimmed first, 1 = never), maxTokens, minTokens, trim, minGap, reminder, deferNote}). Built-ins: role, rules, output, six memory sections, repoMap, sessionLog, tools (compact signatures; also lists allowed outside folders, rev 40).
-- templates.js registerTemplate({id,label,sections,fullContext}): agent_start, agent_report, agent_reload, compact, agent_intake, universal, feature, bug, review, re_function. A plugin template registered via CockpitAPI.registerTemplate wins.
-- budget.js (pure: estimateTokens chars/3.8, trimText, clipOutput, clipToolResult, fitToBudget), log.js (logDelta, dropLatestIfDup), chat-state.js (per-agent record of what the chat already has), retrieval.js (talks to code-intel: tool cache 30 s, repoMap 60 s, prepareToolArgs, readFileSpec, runDiagnostics, focus list of 8), settings.js (localStorage prometheus-context; defaults delta true, refreshEvery 8, promptBudget 24000, mapBudget 1800, logBudget 3000, toolResultTokens 4500, outputLines 120, readTotalChars 48000, readFileLines 300, chatWindow 64000, diagnostics true, hiddenTools = filesystem read/list tools, hidden only when search_code exists).
-- A FULL context is sent when: template.fullContext (compact, agent_reload, agent_intake); first prompt of a chat; chat reset; /fresh or the meter button; every refreshEvery prompts; delta off. Otherwise unchanged cadence:'change' sections become one line "[Not repeated…]" plus short reminders. The chat "remembers" a prompt only after SEND_RESULT ok (commitPrompt). chat-state is keyed by the selected agent id and resets on newSession, project switch, length-limit recovery.
-- prepareToolArgs forces cwd to the project root for tools that take one; for tools without cwd (filesystem server) it resolves relative path/source/destination against the root. Tool arguments must never be named path, source, destination in new tools (rewritten; the absolute-path check is wrong for Windows drive paths).
-- readFileSpec handles read_files entries "path", "path:120-220", "path#function"; an absolute path outside the project goes to the bridge /read with the allowed folders (rev 40; ranges ignored there).
-- code-intel plugin (server): repo_map (ranked by import in-degree, task words, recent files; incremental by mtime), search_code, find_symbol, read_code (range/symbol/outline for files over maxLines), check_syntax (JS via node --check, JSON, python3 ast, bash -n; never runs code). All readOnlyHint. Symbols are regex-based; lib/languages.js is the single place to add languages. Secrets (.env, keys, .git, credentials) are never mapped/searched/read; .gitignore respected. Not done: embeddings/RAG, LSP.
-- Write-path guidance (prompt text in sections.js OUTPUT item 5, the every-turn reminder, and the tools section): native FILES / FIND/REPLACE blocks for ALL files inside the project root and allowed outside folders; filesystem write/edit tools only as a fallback when a native outside write is refused (then ask for /add-dir); for each change emit EITHER a FILES block OR a patch, never both for the same file (observed twice; if it recurs a third time add a mechanism-level guard, e.g. reject a patch whose file was written in the same reply, rather than more prompt text). MCP writes do NOT pass through /write, so they do not trigger web-dev auto-reload.
-- Reports are capped at 12000 chars (3000 head + 9000 tail); the session log stores a short version of each report.
-8. Chrome driver
-8.1 Components
-- server/chrome-driver.js: agent registry (agents, tabToAgent, selected agent). handleForge: PING, SELECT_TARGET, CONNECT_PROVIDER, CLOSE_AGENT, SEND_PROMPT, CANCEL_CAPTURE, NEW_CHAT, DOCK_ENSURE, DOCK_ENSURE_AND_SYNC. handleExt: EXT_HELLO, TAB_OPENED, TAB_OPEN_FAILED, TAB_CLOSED, CMD_RESULT, SESSION_STATE_CHANGED, RESPONSE_PROGRESS, RESPONSE_SCRAPED, DOCK_PROGRESS, DOCK_HELLO. COMMAND TRACKING: every command has a requestId and kind (SEND, NEWCHAT, CANCEL, DOCK, PROBE) with a 20 s timer (PROBE 4 s); CMD_RESULT is routed ONLY by a tracked entry, unknown/late answers are ignored. CONNECT_PROVIDER requires an extension socket (explicit error otherwise) and closes other agents (closeAll; relax for swarm); a second connect within 15 s reuses the opening agent.
-- extension/background.js: WS client with reconnect; tab management (reuses an existing tab for the host, else create({active:false})); command relay; CDP trusted input; capture tick loop; capture-loss detection (inflight/`suspect`, LOST_GRACE_MS 3000, never uses the URL); diagnostics port prometheus-diag; keepalive alarm prometheus-keepalive every 30 s; generic browser-control section (§10). AI_HOSTS here is the one remaining provider fact in generic code.
-- agent-page/content-chat.js: capture state machine (IDLE, SENDING, AWAITING, STREAMING, SETTLING, NEEDS_INPUT, COMPLETE, FAILED, LENGTH_LIMIT; POLL 400 ms, SETTLE 3 s, MIN_TURN 1.5 s, AWAIT_FIRST 180 s, MAX_WAIT 15 min, HEARTBEAT 10 s; settle window 4× when no machine block). __prometheusTick() is the single entry called by the service-worker tick, the in-page worker clock and the page's own interval. finish() converts only a NEW reply, repairs a missing closing fence (repairFences closes the last block when braces balance), logs "FENCE-LOSS evidence". Tall virtualized Qwen code blocks are recovered during SETTLING via the block's own Copy button + clipboard read (trusted CDP click, guard rejects stale clipboard content); if recovery fails, forceComplete lets a stable virtualized capture finish anyway (reply may be truncated; watch for truncated files).
-- ai-bundle.js is built by scripts/build-extension.js: each providers/*/adapter.js+`dom-hooks.js` in its own syntax-checked IIFE, then dom-utils.js, content-chat.js, dock-manager.js, wrapped in __prometheusRunContent().
-8.2 Startup and flows
-Launcher rebuilds the bundle → spawns server.js → waits for /health → spawns Chrome with the flags → opens Forge → the extension connects and sends EXT_HELLO. Connect provider: CONNECT_PROVIDER → OPEN_TAB → TAB_OPENED → DOCK_STATE 'none' (dock providers) → TARGET_CHANGED → Forge arms auto-dock, fired on the agent's first SESSION_STATE_CHANGED (the first attempt can lose a race with page load: "Could not open sidebar"; retry succeeds).
-8.3 Anti-throttling (solved for Qwen on KDE Wayland; other OSes untested)
-Layer 1 launcher flags: --user-data-dir=~/.prometheus-chrome --disable-renderer-backgrounding --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,TabHoverCards,TabHoverCardImages,ProactiveTabFreezeAndTabDiscard --disable-background-media-suspend --silent-debugger-extension-api --no-first-run --no-default-browser-check; Memory Saver OFF for the profile. Layer 2 CDP hardening (autoDiscardable:false, focus emulation, Page.setWebLifecycleState 'active', re-asserted every hardenSec). Layer 3 unthrottled ticks: a dedicated Web Worker (diag-worker.js) in the AI page plus service-worker PROMETHEUS_TICK; worker timers are not clamped; the worker must stay web-accessible. Evidence: covered window for hours, 86,108 ticks of a 100 ms timer with 2 late (vs 76 late of 253 without flags). rAF dropping in a background tab is normal and irrelevant (capture never uses rAF). Diagnostics dashboard: verdict card, per-tab metrics, sparklines, event log, config toggles (incl. audio keep-awake, off by default).
-8.4 Trusted input
-trustedInput ops: click (press/release at centre), type (Input.insertText), key (Enter used), paste (clipboard write then CDP Ctrl+V). Injection order: clear leftover chips → select composer → trusted paste → accept only if the text is in the box OR the provider chip is visible AND send is enabled → else trusted typing → else synthetic. Send: click, then Enter fallback. Kill switches pasteOff/trustedTypingOff per page session, noPaste/noTrustedTyping per provider. Click path: clickTrusted re-measures after waitMainThreadIdle(2500) and sends a 2.5 s deadline so a late click cannot land on the stop button. execCommand('paste') from a content script yields a trusted paste; DeepSeek's chip is content-based, not trust-based. No identity is spoofed (genuine Chrome). Detection posture is an UNVERIFIED assessment; no more stealth without evidence.
-9. Bridge server (server/server.js)
-- Routes: /health, /events (SSE), /info, /find (async, accepts a full path), /tree?cwd=&depth=, POST /read, POST /write, POST /run, POST /run/:jobId/signal, /plugins, /plugin/* (UI plugin source, node_modules refused), /api/tools, /api/tools/:name/execute, static Forge. Unknown routes 404, CORS loopback only.
-- /run: whitelist of prefixes + dangerous-pattern blocklist + forbidden chars (; & \ < > \n \r`, $(, and since rev 40 ||); pipes | allowed between whitelisted segments; fresh stateless shell per command (no cd); stdin closed at once; detached process group, 120 s kill of the whole tree, single settle; output head+tail capture; live relay capped 64 KB. Rev 40 also blocks commands touching secrets (.ssh, .gnupg, .aws, .netrc, id_rsa…, qwen-cockpit, .prometheus-chrome, .config/google-chrome): shell cat bypasses the dot-file rule of /read and the output would go to a third-party chat site.
-- TUI programs (cmatrix, htop…): after 2 KB/400 ms with CSI ratio ≥ 0.35 the live relay is cut, SIGINT then SIGKILL after 250 ms. Result carries interactive:true and a ≤400-char brief ("started fine and was stopped automatically… NOT an error"); the loop counts it OK. A TUI under 2 KB or mostly plain text is not detected (runs to the 120 s kill).
-- Files: POST /write (project root or absolute path in an allowed folder; refuses .., .git, symlink targets and escapes; 800 KB cap), POST /read (refuses dot files, symlink escapes, >500 KB). The client sends additionalDirectories; the server re-validates every entry (absolute, exists, not root/home/config, no .., max 20) before widening roots (§12).
-- Token file ~/.config/qwen-cockpit/bridge-token (0600); the server refuses to start without one.
-- UI-plugin loading uses new Function('CockpitAPI','$',code); UI plugins can drive AI tabs via FROM_COCKPIT. Acceptable on loopback; load only trusted plugins.
-10. Providers
-How to add a site: create providers/<id>/ with metadata.js ({id,label,url,note?,capabilities:{projects:bool}}; id unique, not "forge"; projects=true means the driver expects a dock), adapter.js (pure data in an IIFE pushed onto globalThis.CockpitAdapters: hostTest, selectors {composer, sendButton, stopControl, assistantRoot, assistantContent, completion, generating, comparison, errorCard, retryButton, codeHeader, codeCopyButton, noise…}, textSignals, dock?, paste?, kill switches) and optional dom-hooks.js (checkInterruptions, handleChunking, startNewChat, detectSession attached as adapter.hooks). Also add the origin to manifest.json (host_permissions, content_scripts.matches, web_accessible_resources.matches) and to AI_HOSTS in background.js.
-- Qwen: auto-docks (project sidebar); dock create-row recognised by icon (dock.project.createRow = '.project-item:has([*|href="#qwpcicon-add"])'; a Forge project named "new project" once collided with Qwen's create button); name input .pnn-edit__input; no paste chip. Missing: startNewChat hook (needed for swarm).
-- DeepSeek: projects=false; selectors keyed on class hashes (bd74640a send, _52c986b stop, db183363 action row: first place to look if the adapter breaks); paste chip regex /paste original/i; length-limit toast + Continue button handling; UNVERIFIED end to end on the Chrome driver. Test only on a throwaway account.
-- Ban findings: the first DeepSeek account was suspended twice after only 3 prompts (the "volume and cadence" theory was WRONG). A new account used manually in real Chrome with the big prompts was fine; the app's insertText-style input (not a human-possible action) is the strongest, unproven suspect, now replaced by trusted paste.
-11. Browser control plane and the web-dev plugin
-Goal: the AI opens, inspects, tests and debugs web apps on localhost with few turns, visible live.
-11.1 Ownership rule
-Everything outside plugins/web-dev/ is generic; core knows no plugin. forge/js/core/safety.js no longer contains web-dev tool names; its classifier allows tools generically (and web_eval is not read-only). server/process.js uses QWEN_BRIDGE_PORT and WEBDEV_FIXTURE_PORT from the environment rather than embedding those port numbers. This grep must print nothing:
-grep -rniE "web-dev|web_dev|webdev|fixture" server extension forge scripts agent-page providers --include=*.js --include=*.json --include=*.html --exclude=ai-bundle.js (tooling exception: scripts/present-focus-probe.js). Deleting plugins/web-dev/ must leave the app unchanged.
-11.2 Core
-- server/browser-control.js (service browser-control, registered after plugin init; plugins resolve it lazily at call time): checkUrl, listTabs, open, attach, send, detach, close, present, subscribe, onSurfaceClosed, listSurfaces, handleExt. Own pending map with timeouts (default 10 s, max 30 s); a CDP reply can never become a phantom SEND_RESULT.
-- background.js generic section: devSurfaces/devOpened, batched CDP_EVENT (200 ms/50 events, drop-oldest with a counter), cleanup on tab removal/detach, cdpHello() on reconnect, CDP_PRESENT opens a new window with focused:false (on KDE Wayland the window still takes focus; accepted). Dev tabs never get AI hardening.
-- Pause watchdog: a dev tab is never paused > 5 s (extension auto-resumes). Fetch watchdog: a paused request is auto-continued after 5 s. Debugger.paused and Fetch.requestPaused flush immediately; Debugger.scriptParsed is dropped.
-11.3 Safety rails (enforced on both sides)
-Default-deny allowlist: http:// on localhost/127.0.0.1/[::1] only; bridge port 4321 refused (Forge can never be a surface); AI hosts, https, chrome://, file:// refused; navigation outside the allowlist detaches the surface. CDP method allowlist (server DOMAINS + extension DEV_DENY): no cookie methods, Storage/DOMStorage/IndexedDB/CacheStorage/Target/Browser/Security/IO, DOM.setFileInputFiles, Page.setDownloadBehavior/close/crash; Fetch only enable/disable/continue/fulfill/fail; Input only mouse/key/insertText. The profile holds AI-site session cookies, so this matters. Plugin servers (fixture 4322, web_serve from 4323) run on their OWN ports (a page on the bridge origin would share localStorage with Forge). Screenshots live outside the repo (APPDATA or ~/.config/qwen-cockpit/web-dev/shots, newest 30), never served over GET. Only tabs Prometheus opened can be closed. Bounded buffers (console 500, network 300).
-11.4 Tools (plugins/web-dev, 24)
-web_cdp_probe (self-test, hideable), web_tabs, web_open (url | dir | tabId; new tab reloaded once for a complete network log; auto-presented; returns snapshot, console errors, failed requests, PAGE LOOKS EMPTY warning), web_console, web_network, web_layout, web_eval (Runtime.evaluate, 5 s timeout then terminateExecution; async work must be an async IIFE), web_screenshot (for the user; the AI chat cannot view images), web_present, web_close, web_reload, web_overlay, web_act (click/type/press/scroll/hover; glides cursor; refuses zero-size targets and covered click/type/press targets, reporting the covering element; returns after snapshot + NEW errors and optional expect), web_wait_for (selector | text | gone | ready; sleepMs is an explicit bounded pause; with no condition or sleepMs, it only checks readiness), web_viewport, web_serve (static server per folder from 4323; refuses dotfiles, .., symlink escapes, listings, roots, home, config; opt-in spa:true serves index.html for extension-less client routes; /dir redirects to /dir/), web_debug / web_debug_wait, web_scenario (max 60 steps, default 90 s budget; configurable budgetMs), web_responsive, web_audit, web_project_info (includes devScript guidance), web_process (readiness verified by HTTP probe), web_mock (adds permissive CORS response header when absent for fulfilled cross-origin mocks; ignores caller-supplied content-length/`transfer-encoding` headers).
-Files: server.js, fixture.html, fixture.js, lib/{state,layout,shots,overlay,tools,serve,auto-reload,debug,audit,project-info,process,mock,page}.js, test/run.js, test/reload-race-probe.js. lib/page.js contains shared evalValue, waitReady, and document-stamped reloadAndWait helpers.
-11.5 Phase summary (previous phases verified; rev 41 changes pending test run)
-- 2.5 Live loop: push snapshots; auto-reload (Fastify onResponse hook on successful POST /write inside a served folder, 400 ms debounce, settle(tabId,ms); env WEBDEV_AUTORELOAD=0 disables); auto-present (once per tab; WEBDEV_AUTOPRESENT=0); web_open dir.
-- 3 Debugger: auto-trap Debugger.setPauseOnExceptions 'uncaught' on every attached page (WEBDEV_AUTOTRAP=0), auto-capture crime-scene report (reason, top 3 frames with source lines, locals of top 2 frames via Runtime.getProperties [there is NO Debugger.getProperties], post-resume snapshot, console/failed-request tails) then auto-resume within ~1 s; reports ride along in web_open / web_act.after / web_eval / web_reload; dedupe 2 s; flood guard ≥25 pauses/10 s. Happy path needs ZERO debug calls.
-- 4 web_scenario: array of click/type/press/scroll/hover/wait/expect in one call; per-step ok/error/duration; crash = fail; waits for pending auto-reloads (waitedForAutoReload) because a patch+scenario batch used to be reloaded mid-flow; reload:true resets page state by stamping the old document and polling until the stamp disappears AND readyState==='complete'; the same helper is used by web_open, web_reload, web_scenario {reload:true}, and auto-reload. Auto-reload settle() remains active until the NEW document is complete. Limits: max 60 steps; default 90 s scenario budget (budgetMs is clamped to 5–180 s). Uncaught async exceptions/rejections fail the scenario and are returned as uncaughtExceptions.
-- 5 web_audit/`web_responsive`: viewports 390x844 / 768x1024 / 1280x800 (or ≤6 custom), overflow offenders, a11y scan, console/network, load timings. HIGH = overflow at any width, control with no accessible name, uncaught exception, untestable viewport; MEDIUM = no label, heading skip, target <24 px, console error, failed request; LOW = img without alt. passed = zero HIGH. Both tools now call autoReload.settle(tabId,8000) before inspecting. Network console echoes ([network] Failed to load resource) are excluded from console-error counts because the failed request is already represented in the network buffer. Audit also checks root lang, document title and viewport meta; exempts inline text links from tiny-target warnings; skips fixed elements and overflow-clipped descendants; gathers up to 40 offenders before widest-first reporting.
-- 6 web_project_info (read-only, dir): kind, framework (data table FRAMEWORKS, first match wins), packageManager, scripts, build {expected, dir, exists, indexHtml}, serveDir (null when the source must be built first), and devScript (dev, start, or serve when present). When dependencies are installed, it tells the AI to start that script with web_process and open the returned URL. Measures disk; PROMETHEUS.md prose can be wrong.
-- 7 web_process over server/processes.js: start only an existing package.json script (tool builds the command), script body screened, install verbs refused, max 3 alive, 1 per (folder, script), readiness by detecting localhost/127.0.0.1/IPv6-loopback URLs (ANSI escapes stripped), then polling until an HTTP response; returns ready:true only after a successful probe, ready:false if a printed URL is not yet answering, and exited:true plus output tail if the process exits before becoming reachable. Dead matching entries are not reused. Output head 4 KB + tail 60 KB with an absolute cursor (returned text has ANSI escapes stripped; cursor counts raw characters), stop = SIGINT then SIGKILL, pidfile ~/.config/qwen-cockpit/managed-processes.json + orphan reap on startup (Linux verifies /proc start time). processes.js is the explicit exception to the "no spawn/signals" portability rule.
-- 8 web_mock: per-tab registry (≤10) via CDP Fetch, glob patterns (regex metacharacters refused), fulfill/fail, hits counter, interception survives reload, non-matching requests pass through, an apply error continues the request and logs a console marker.
-11.6 Lessons worth keeping
-- Test-first caught: replMode:true made Chrome ignore awaitPromise (web_eval returned {}; async expect passed vacuously) — removed; let/const redeclaration across calls no longer works (use var/globalThis).
-- Negative tests must assert the REASON text. Cleanup in tests must use call, not ok, inside finally (mocks are keyed by tabId and web_open reuses tabs).
-- Viewport: mobile:true without a viewport meta falls back to a 980 px layout; web_layout reports viewport/layout/visual separately.
-- Memory checkpoints can make memory WORSE (wrong gotchas recorded in a Phase 5 scratch run: "audit fails on console errors", "always hard reload"); a Phase 8 run learned a correct one. Watch real projects.
-- Not covered by tests: web_open dir, AUTORELOAD/AUTOPRESENT/AUTOTRAP=0, audit/responsive screenshots:true, patch+audit batching race. Rev 41 tests have been added but not run yet; see §16 and §17.
-- The old Phase 9 reload-race implementation was not actually present in tools.js: it used Page.reload; sleep(300); readyState, which could read the old document. Rev 41 replaces this with a shared document-stamp helper in lib/page.js, used by web_open, web_reload, web_scenario {reload:true} and auto-reload. This implementation is UNVERIFIED until the web-dev suite and a real-app reload/patch regression run pass.
-- Deliberately NOT doing: Puppeteer, a second browser, content scripts on dev tabs, human-like mouse paths, iframes, 30 fps streaming, in-Forge viewers (the web_present window is the watch surface; plugin UI belongs in plugins/<id>/client.js, never main.js).
-12. Permission system (Phase 18, complete)
-Goal: the AI can write/read/patch OUTSIDE the project root without shell tricks.
-- Storage: localStorage key prometheus-permissions (permissionMode, additionalDirectories); NOT the bridge key qwen-cockpit-settings (tests assert it is untouched).
-- Modes: manual (default; UI label "Ask me"): an out-of-project write/patch shows a card "Allow & remember folder / Refuse" (allow-once is impossible without weakening the server, so Allow remembers the parent folder). auto (UI label "Allowed folders only"): such writes are refused until the folder is added. Dangerous commands are refused in BOTH modes (the server blocklist refuses them anyway). Reads of outside files go to /read with the list.
-- Client: core/safety.js classifyAction (commands: dangerous-pattern subset; writes/patches: relative path = inside project, absolute must be under project root or an allowed folder; tools: always allowed), core/permissions.js (getPermissionMode/setPermissionMode/getAdditionalDirs/addDirectory/removeDirectory/getAllowedDirs/isPathAllowed; addDirectory requires an absolute path, refuses / and .., strips trailing slash), checks inside loop.js checkPermission. filesystem.js bridgeWrite/bridgeRead send absolute outside paths as-is plus additionalDirectories; bridge.js fetchFileContent does the same for read_files.
-- Server: validateAdditionalDirs + safeWrite/`safeRead` union project root with allowed dirs and keep every rail (.., .git, symlinks, size caps, dot files). /run is unchanged (commands already reach outside paths through absolute arguments).
-- UI: Settings → Permissions (mode switch, folder list, picker or typed path), /add-dir [path] slash command (no path = native picker), approval gate shows full paths, the tools section tells the AI the allowed folders.
-- Known design wart: in manual mode an outside write is asked twice (approval gate, then the permission card). classifyAction's command blocklist duplicates the server's (server is authoritative; keep in sync). Dir/tool classification is effectively allow-all.
-13. Agent protocol
-Headers (markdown or plain text): STATUS, SUMMARY, ASSUMPTIONS / UNVERIFIED, PLAN STEP, FILES, FIND/REPLACE, COMMANDS, MANUAL ACTIONS, VERIFICATION, MACHINE BLOCK, QUESTIONS, FILE AWARENESS, AUTOMATED TESTING. Parser header matching is exact, or a known header followed by (, /, -, a digit or " TO ".
-- STATUS: READY = a step to execute (including read_files and tool calls). NEED_INFO = ONLY when an ANSWER FROM THE HUMAN is needed (never for files or tools). BLOCKED. DONE.
-- Commands: # COMMAND: label (expect <code>|failure|success) (verify "substring"); metadata applies to the NEXT command only. If no fenced commands exist, commands listed only in the machine block are used (they still pass the bridge checks).
-- MACHINE BLOCK keys: status, next_action, files, commands, questions, expected_verification, read_files, tool_calls, memory. Recovery: if fences were lost, the parser finds a JSON object around "status":. File and command blocks that lose fences are NOT recovered (root cause of fence loss UNVERIFIED).
-- File paths: first-line comment hint inside a fence (// FILE: x, # FILE:, <!-- FILE: -->, /* FILE: */; the hint line is stripped from the written content) or a FILE: path line before the fence. A block with no path gets a generic code-N.ext name and is flagged isFallback (the loop never writes it; the manual "Write files" button now skips it too). GUARD: inferred names containing ( ) { } [ ] ' " \`` or spaces are refused and become fallbacks (stops junk files when the AI hallucinates code in the hint). Blocks inside narrative sections (SUMMARY, ASSUMPTIONS, VERIFICATION, MANUAL ACTIONS, QUESTIONS) are examples, not files; shell blocks there run only with a # COMMAND:` marker.
-- Memory checkpoints (item 13): in the first reply AFTER a report confirms a feature finished / bug fixed / restructure done, the AI adds memory:{project,manifest,decisions,gotchas,state}; only changed fields, each the COMPLETE new text; state = done / in progress / exact next step.
-- Tool contract: use tool_calls instead of shell when a tool exists; filesystem tools need ABSOLUTE paths, code tools project-relative; reading uses read_files. A separate ### PROMETHEUS_PAYLOAD envelope is deferred; do not add a second envelope without migrating the MACHINE BLOCK.
-14. Plugins
-Layout plugins/<id>/: plugin.json (required: id, name, version, description, dependencies[], environments{bridge:{entry}, ui:{entry}}, capabilities{provides,requires}, config), package.json (if deps; install INSIDE the plugin dir), server.js (bridge env: init(app, registry, config), may be async), client.js (UI env). Registry: registerTool(pluginId, {name,description,parameters,annotations}, async (args)=>…) (validate args: AI output is untrusted; tool names are global, a duplicate is ignored with a warning; a plugin with a missing dependency is skipped with its dependents), registerService/getService. Plugin routes are protected by the token hook unless they look like static files. A plugin may add Fastify hooks.
-UI env: CockpitAPI: on(fileWritten|patchApplied|promptBuilt|responseParsed|commandExecuted|toolExecuted|pluginLoaded|projectSwitched), runCommand(cmd,{cwd,silent,noEvent,hideTerminal}) (emits commandExecuted unless noEvent; refuses with no project path), getField/setField, readFile, log, registerTemplate, getPluginSettings/setPluginSettings, toast, getState, getSettings (token redacted).
-Tool metadata: plugin (manifest NAME, used for grouping), pluginId, readOnly (from readOnlyHint; otherwise a name-based GUESS used only as a label).
-- mcp-filesystem: MCP client (StdioClientTransport, listTools, one forwarding handler per tool) for @modelcontextprotocol/server-filesystem; config.allowedDirs (absolute, must exist, must cover every project root the AI should reach; the shipped config points at ONE folder, /home/David/prometheus-r4-test: make it match real projects). Non-text content reported as "[type content not shown]". UNVERIFIED: npx -y fetches an unpinned version every start; the MCP child may be orphaned on a hard kill.
-- git-auto-commit (UI plugin): commits after writes using runCommand. The user reported commits now happen after a task, but the supplied rev 29 client.js still subscribed to fileWritten/patchApplied; the plugin source was not supplied in rev 40, so this is UNRESOLVED. The chat rows "git commit… (exit undefined)" were a Forge display bug (§18): a blocked/rejected command (e.g. a commit message containing & ; < >) returned {error} with no code.
-15. Compatibility identifiers — do not mass-rename
-Legacy "qwen"/"cockpit" names are load-bearing for user data:
-- localStorage: qwen-cockpit-settings, qwen-prompt-cockpit-v1, qwen-prompt-cockpit-global-v1, cockpit-plugin-<id>, prometheus-ui-layout, prometheus:landing-url:<project> (written in the AI page's origin), prometheus-theme, prometheus-prefs, prometheus-prompt-history, prometheus-draft:<project>, prometheus-drawer-h, prometheus-context, prometheus-permissions.
-- IndexedDB: cockpit-fs (handles projectDir:<workspace>); idb-keyval default store keys prometheus-idb-<project>-<field> and the chat history (entries have role user/assistant/event).
-- Bridge token ~/.config/qwen-cockpit/bridge-token; env QWEN_BRIDGE_PORT; Chrome profile ~/.prometheus-chrome; managed-process pidfile in ~/.config/qwen-cockpit/.
-- Forge↔driver contract FROM_COCKPIT / TO_COCKPIT; actions PING(_RESULT), SEND_PROMPT/SEND_RESULT, SELECT_TARGET/RESULT, CANCEL_CAPTURE/RESULT, NEW_CHAT(_RESULT), CONNECT_PROVIDER(_RESULT), CLOSE_AGENT, DOCK_ENSURE(_AND_SYNC), DOCK_STATE, DOCK_RESULT, SESSION_STATE_CHANGED, SESSION_INFO, SESSION_PROBE, RESPONSE_PROGRESS, RESPONSE_SCRAPED, RECEIVE_RESPONSE, TARGET_CHANGED, TRANSPORT_READY, TRANSPORT_DOWN (new, rev 40).
-- Extension-internal: OPEN_TAB, CLOSE_TAB, TAB_OPENED, TAB_OPEN_FAILED, TAB_CLOSED, EXT_HELLO, CMD_RESULT, INJECT_PROMPT, DOCK_SETUP/PROGRESS/HELLO, TRUSTED_INPUT, READ_CLIPBOARD, PROMETHEUS_TICK, DIAG_*, WS_HELLO, CDP_TABS/OPEN/ATTACH/SEND/DETACH/CLOSE/PRESENT/RESULT/EVENT/HELLO/SURFACE_CLOSED. Port prometheus-diag, alarm prometheus-keepalive, storage key diagCfg.
-- Globals: CockpitAPI, CockpitDOM, CockpitAdapters, window.loopState, window.workspaceStore, __prometheusTick, __cockpitChatLoaded, __cockpitDomUtils, __promDiagProbe. Agent id == "tabId" in every message to Forge.
-16. Setup, testing, debugging, definition of done
-Setup once: systemctl --user disable --now qwen-bridge; install real Chrome (yay -S google-chrome); npm install && (cd server && npm install); chrome://extensions → Developer mode → Load unpacked → extension/; Memory Saver OFF for the profile. Every run: quit EVERY Chrome window first (an existing instance swallows the flags; the launcher warns when Chrome exits within 4 s; check pgrep -af prometheus-chrome), then node scripts/launch-chrome.js. In Forge: Settings → paste the token → Test; sidebar "Open folder…"; connect a provider from the pill.
-What needs what: forge/** Ctrl+R; agent-page/** or providers/** rebuild the bundle (node scripts/build-extension.js, launcher does it) + extension reload; background.js/manifest/offscreen/diagnostics extension reload; server/** and plugin server code launcher restart; specifically, every plugins/web-dev/lib/** or plugins/web-dev/server.js change needs a launcher restart; forge/js/core/safety.js needs Ctrl+R in Forge; plugins/*/client.js Ctrl+R; after moving files under forge/ run node scripts/check-forge-imports.js.
-Tests: node tests/bridge.test.js (33, server running), forge/tests.html (41, parser/state/permissions only; no UI tests), node plugins/web-dev/test/run.js (last reported 79/79 at rev 39; five new test cases added, expected 79/79 per supplied update, NOT YET RUN; app + extension running, Node 18+), node scripts/ws-probe.js (WS end to end). No chrome-driver test yet.
-Debugging protocol: follow §2F; ask for real output from the right place (Forge DevTools console, launcher terminal, AI page console [Prometheus]/`[Prometheus Dock]` lines, service-worker console, diagnostics dashboard); "the fix did nothing" is often a stale bundle (confirm "[launch] built extension/ai-bundle.js (N bytes)" and an extension reload). Provider-DOM bugs: get real element/class evidence before editing adapters.
-Definition of done: expected + failure behaviour defined; relevant regression tests pass and a new test exists when logic changed; the user verified it in the running app; this handoff updated; no unrelated changes.
-Path rules for file moves (from the restructure): chrome.runtime.getURL() resolves from the extension ROOT; HTML src/href resolve from the HTML file; manifest paths are extension-root relative; the diag worker must stay web-accessible; move shared code out first, update references, verify, only then delete the old shell.
-17. Roadmap
-DONE: foundation, push infrastructure, plugin/MCP architecture, Chrome migration and restructure, throttling, web-dev phases 0-9, permission system (phase 18), capture-loss code.
-NEXT, in order (finish and verify one step before the next):
-1. Run node plugins/web-dev/test/run.js after a launcher restart; expected 79/79 per the supplied update, but currently UNVERIFIED. Fix failures before proceeding. Then manually verify Vite/Next/CRA URL detection, reload-stamp behavior, auto-reload settle, covered-target refusal, and SPA fallback in a real project.
-2. Verify remaining rev 40 leftovers: PROMETHEUS.md save after a Chrome restart; a reply ending without a closing fence; project rename keeps its folder; capture-loss detection end to end (reload an AI tab mid-reply; Forge should fail within ~3 s).
-3. Resolve git-auto-commit (get client.js; confirm commit-per-task vs per-write).
-4. 30-minute regression: covered window, hidden AI tab, long reply, memory turn; then update the README.
-5. Verify DeepSeek on the Chrome driver (throwaway account only).
-6. tests/chrome-driver.test.js (timeouts, CMD_RESULT routing, probe).
-7. Qwen startNewChat hook, then swarm (§19).
-8. More MCP servers (SQLite, GitHub, Puppeteer, Blender); API driver for ban-proof DeepSeek (limits/prices UNVERIFIED); Android remote viewer (needs real authentication first).
-9. Evidence-gated cleanups and the housekeeping list (§18.5). Packaging undecided (plain Node app + unpacked extension, or a store-listed extension).
-18. Issues, review log, housekeeping
-18.1 Rev 40 review — reported fixes (source/test verification status varies)
-The rev 40 review items below were reported as fixed in the supplied update; the handoff records the changes, but the relevant regression checks still need to be run.
-- processes.js: stop() deleted the Map entry before its 2 s timer, so the SIGKILL escalation never ran (and the pid left the pidfile); the 3-process cap counted dead entries; output() cursor broke once the 60 KB tail window slid.
-- Approval gate CSS: .action-list li {display:flex} and max-height:160px from style.css made each gate item lay out sideways and squeezed the diff viewer; the gate CSS existed twice in codex.css; diff colours were hard-coded (unreadable on the light theme).
-- permissions.js: a project path with a trailing slash made every absolute in-project path look "outside"; dead requestPermission; getAdditionalDirs leaked the live array.
-- ws-transport.js: SEND_PROMPT was dropped silently when the socket was not open (UI stuck "generating" until the watchdog); no signal when the socket died; stale Electron check.
-- main.js: commandExecuted handler printed "exit undefined" and threw for blocked commands (root cause of the git-commit rows); an empty Enter resent a stale prompt; stale "Main tab at the very top" wording (Electron-era); modal had no Esc; lastUserDisplayText survived a failed send; stale approval gate survived a new manual prompt; Enter during IME composition sent; dead scrollIntoView on a hidden element; unused folder-panel import; file-tree indentation was pushed right of the emoji.
-- server.js: || chaining slipped through the chaining block; cat ~/.ssh/… and the Prometheus profile/token were readable through whitelisted cat/`grep`; runningJobs leaked on spawn error.
-- filesystem.js: manual "Write files" wrote fallback-named blocks (code-1.txt). retrieval.js: read_files of an outside absolute path went to a tool that refuses it. sections.js: the AI was never told which outside folders are allowed. dom.js: a second askUser left the first promise pending forever. settings.js: "Link folder" copy still described pre-bridge behaviour; mode labels were confusing. index.html: ask dialog ignored themes.
-18.2 Rev 41 web-dev + core review — changes reported, NOT YET TESTED
-The user reviewed all 12 web-dev plugin files plus plugin-related core. These changes are reported as implemented; they have not been run or independently inspected in this handoff update. Restart the launcher for plugin server code; Ctrl+R Forge for forge/js/core/safety.js.
-- web_process: detects localhost, 127.0.0.1 and [::1] URLs, strips ANSI escapes before matching Vite's coloured port, probes HTTP readiness, polls instead of trusting output, detects early process exit and returns exited/`tail`; dead entries are not reused. process.js output strips ANSI while preserving raw-character cursor semantics. Blocked ports derive from QWEN_BRIDGE_PORT and WEBDEV_FIXTURE_PORT.
-- Reload correctness: new plugins/web-dev/lib/page.js exports evalValue, waitReady, reloadAndWait. Reload helper stamps the old document and waits for the stamp to disappear plus readyState==='complete'; used in web_open, web_reload, web_scenario {reload:true} and auto-reload. Auto-reload settle now spans the full reload.
-- web_act: zero-size targets are rejected; covered click/type/press targets are rejected with the covering element identified (hover is exempt from the covered-target rejection).
-- web_scenario: async/unhandled exceptions fail the flow and are returned in uncaughtExceptions; max 60 steps; default 90 s budget, configurable budgetMs (clamped 5–180 s).
-- web_open: closes a newly opened tab if CDP attach/state setup fails. web_present stores the resulting window ID to prevent a later web_open from presenting it again.
-- web_mock: ignores content-length and transfer-encoding supplied by the mock; adds Access-Control-Allow-Origin: * when absent so cross-origin fulfilled mocks are not rejected by CORS.
-- web_serve: /dir redirects to /dir/; opt-in spa:true serves root index.html for unknown extension-less client routes. Existing served instances can be switched to SPA mode.
-- web_audit: ignores duplicate [network] console echoes; collects up to 40 offenders before sorting; skips fixed elements and clipped descendants; exempts inline links from tiny-target warnings; checks <html lang>, title and viewport meta. web_audit and web_responsive settle pending auto-reloads before inspection.
-- overlay.point sleeps 650 ms only when the overlay actually drew a point.
-- web_project_info exposes devScript and instructs the AI to start an existing dev/start/serve script with web_process when dependencies are installed.
-- web_wait_for: sleepMs is a bounded real pause (max 10 s); gone waits for a selector to disappear. A bare wait without a condition remains a readiness check, not a sleep.
-- Core: forge/js/core/safety.js no longer hard-codes web-dev tool names; server/process.js derives blocked ports from environment variables.
-Five tests were added at the end of plugins/web-dev/test/run.js: explicit sleepMs, covered click rejection, directory redirect + SPA fallback, scenario step cap + unhandled rejection, and localhost URL detection with ANSI-coloured port + HTTP readiness. Expected runner result per the supplied update: 79/79. NOT RUN; do not mark passed until the command succeeds.
-18.3 Remaining web-dev review notes (not changed)
-- process.js still contains the third copy of the dangerous-command blocklist alongside server.js and safety.js; clean design is for the core processes service to expose checkDangerous.
-- INSTALL_VERBS checks the first word of the script body (normally npm), so that check does not match; the following regexes do the effective screening.
-- debug.js source context is wrong for inline <script> blocks because offsets are document-relative.
-- layout.js treats placeholder as an accessible name; audit.js does not, so the tools disagree.
-- web_act does not support Playwright-style key modifiers such as Ctrl+A.
-18.4 Open issues
-P2 Captured replies may lose ``` fences (seen once; suspect dom-utils.js toMarkdown, evidence = "FENCE-LOSS evidence" line). Fence loss stops files/commands from running.
-P2 NOISE_CLASS in dom-utils.js uses SUBSTRING matching ("rating" matches "operating"); do not change without evidence (one-liner to collect it is in the old notes: list classes matching action|toolbar|feedback|operate|footer|thinking|reasoning|rating|menu-trigger|dropdown|collapse inside .response-message-content *, .ds-markdown *).
-P2 Qwen "stuck at generating" after picking one of two replies: if document.querySelectorAll('.response-choice,.qwen-chat-message-select-turn-message,[class*="response-choice"],[class*="select-turn-message"]').length > 0 after picking, the comparison selectors are too broad; if 0 get the "Entering SETTLING"/PROBE_DOM lines.
-P2 Update-only prompts can make a weak model drift from the output format (mitigations: reminder each turn, full resend every 8, Settings → AI context).
-P2 "Tool read_code does not exists." once appeared in chat (not our wording; Qwen's UI may have tried a native function call; the tools text now forbids built-in calling).
-P2 forceComplete may finish a truncated reply (§8.1). Memory checkpoints can replace a field with a worse one.
-P2 SSE/WS tokens in query strings (fine on loopback; revisit before any non-loopback use). Server command whitelist includes interpreters (guardrail only).
-P3 renderChatHistory rebuilds everything on each message (slow near the 300-message cap). The stall watchdog logic lives inside the 200 ms UI sync loop (setupComposerState): move it to its own timer when touching it.
-P3 First dock attempt can fail "Could not open sidebar" (proper fix: wait for a sidebar-ready signal). NEW-SESSION detection runs only after connect/dock.
-P3 Ctrl+Shift+D is reserved by Chrome, so the open-diagnostics command never fires (toolbar icon works); delete or rebind. send-test-prompt manifest binding UNVERIFIED.
-P3 CAPTCHA detection is a best guess (diagnostic: [...document.querySelectorAll('iframe')].map(f => f.src)).
-P3 "Load project tree" runs before every typed send and writes a tree into the manifest (stripped from prompts; wasted work when repo_map exists). Repo map shows non-code files as "0 lines".
-P3 The context builder asks /api/tools before the token loads (one harmless 401 at startup). Files over 800 KB cannot be written.
-P3 background.js READ_CLIPBOARD handler is unused (content-chat reads in-page). Stale Electron wording in dom-utils.js comments. DeepSeek class-hash fragility (§10).
-P3 Models sometimes pass {action:'expect', selector, text} (needs expression) or assert absolute counts on a page that already has state; candidate guidance NOT applied.
-P3 Drawer opens on every command (including git auto-commits) because showWorkspaceTerminal calls open(); consider skipping it for hideTerminal/background commands once the plugin source is available.
-P3 Manual mode double prompt for outside writes (§12). safety.js still duplicates the server command blocklist; process.js is now another copy (see §18.3).
-18.5 Housekeeping (low risk, between features)
-Delete forge/js/ui/folder-panel.js and forge/js/ui/registries/ (not imported), then run check-forge-imports.js; delete the .folder-panel/.fp-* rules from panels.css; delete the dead #toast div and its CSS (toast() uses #toastStack); delete wire('resizerRight','right')/`--right-sidebar-width` (no right sidebar), the unused liveChatPanel card in index.html, and the hidden tool-card rendering + "Run Tool" wiring inside loadPlugins (Tools modal replaced it; keep the UI-plugin loading); remove/rebind open-diagnostics; move or delete the stray root Funding.yml; refresh docs/STRUCTURE.md; replace your-username placeholders in the README; make mcp-filesystem allowedDirs match real projects and pin the MCP server version; move AI_HOSTS into provider metadata; verify code-intel check_syntax uses plain node (not ELECTRON_RUN_AS_NODE); add a test:webdev script and a web_open dir test; the codex.css "polish" block at the end fights earlier rules (e.g. .project-item.active blue fill vs the inset-line style); pick one when theming is next touched.
-19. Target architecture: agents (not built)
-Wanted: provider picker (done); two rows (active agents; what the selected agent operates on = "surfaces", the browser-control plane is the first); a MAIN agent that works alone or coordinates others. Mode 1 (default): same account, extra agents dock to the SAME project but each starts its OWN new chat, the main agent collects replies. Mode 2: account pooling, one Chrome profile per account (own --user-data-dir, window, flags, extension; each background must identify its account); several accounts from one IP raise ban risk (opt-in, throwaway first).
-Build order: steps 1-4b DONE (registry keyed by agent id, picker, capabilities, auto-dock, per-agent close, dockStates Map by tabId, freshSessionTabs Set). Step 5 NEXT: relax closeAll() in CONNECT_PROVIDER; let a second agent attach to an already-connected provider; Qwen startNewChat hook; make Forge's pendingRequestId/lastCaptureStatus/watch* per-agent maps; agent list in the UI. Then orchestration tool calls (spawn_agent/send_to_agent/read_agent_reply handled in loop.js; the driver stays dumb) and a worker prompt template, the surface row, multi-account mode, account pooling (last, highest risk).
-20. History (one line per era)
-Phases 0-7 single-file prompt helper → ES-module Forge + MV3 transport + Node bridge. Phase 8 agentic loop. Phase 9 reliability (expect codes, verification, requestId, phase machine, structural completion). Phase 10 nanostores, marked parser, SSE, Qwen dock. Phase 11 IndexedDB, Fastify, adapters as data. Phase 12-13 plugins, tool_calls, MCP. Phase 14 Electron (superseded). 2026-10-31 DeepSeek provider, length-limit recovery, auto-compact. 2026-11-01 code review, provider folders, license. 2026-11-04/06 Forge UI overhaul. 2026-11-07/08 prompt pipeline rebuilt; DeepSeek ban; decision to migrate to real Chrome. 2026-11-14/15 Chrome driver, throttling solved, Electron deleted, restructure. 2026-11-20 TUI handling, bridge file access. 2026-11-21→28 browser control + web-dev phases 0-9. 2026-11-28 permission system (phase 18), approval-gate edit viewer, rev 40 review, rev 41 web-dev reliability fixes (pending test run).
+├── .github/
+│   └── FUNDING.yml
+├── agent-page/
+│   ├── content-chat.js       # AI response capture and action execution
+│   ├── dock-manager.js       # Provider project-sidebar automation
+│   └── dom-utils.js          # Trusted input and DOM helpers
+├── docs/
+│   ├── HANDOFF.md            # This handoff
+│   └── STRUCTURE.md          # Detailed architecture notes
+├── extension/
+│   ├── manifest.json
+│   ├── background.js         # MV3 service worker, tabs, CDP, message routing
+│   ├── ai-bundle.js          # Generated bundle; do not edit directly
+│   ├── offscreen/            # Clipboard support
+│   └── diagnostics/          # Diagnostics page and timing worker
+├── forge/
+│   ├── index.html
+│   ├── tests.html            # Frontend tests
+│   ├── css/                  # style.css, codex.css, panels.css
+│   ├── themes/
+│   └── js/
+│       ├── main.js
+│       ├── agent/             # bridge, loop, transports
+│       ├── context/           # Prompt sections, templates, budget, retrieval
+│       ├── core/              # State, parser, permissions, safety, filesystem
+│       └── ui/                # Drawer, settings, tools modal, preferences
+├── installer/
+│   ├── build.ps1
+│   ├── launcher.cs           # Native Windows launcher
+│   └── setup.iss             # Inno Setup installer definition
+├── plugins/
+│   ├── code-intel/
+│   ├── git-auto-commit/
+│   ├── mcp-filesystem/
+│   └── web-dev/
+├── providers/
+│   ├── qwen/
+│   └── deepseek/
+├── scripts/
+│   ├── launch-chrome.js
+│   ├── build-extension.js
+│   ├── build-windows.js
+│   ├── install-deps.js
+│   └── ws-probe.js
+├── server/
+│   ├── server.js             # Fastify bridge and HTTP/WebSocket routes
+│   ├── chrome-driver.js      # Agent registry and browser command routing
+│   ├── platform.js           # Chrome/Bash discovery and process-tree helpers
+│   ├── browser-control.js    # Generic local browser-control service
+│   ├── processes.js          # Managed process service
+│   ├── plugin-loader.js
+│   ├── plugin-registry.js
+│   └── package.json
+├── tests/
+│   └── bridge.test.js
+├── package.json
+├── prometheus.exe            # Generated Windows launcher, when built
+├── prometheus.log            # Runtime log, created by launcher
+└── token.txt                 # Runtime copy of the bridge token, created by launcher
+```
+
+`extension/ai-bundle.js` is generated by `scripts/build-extension.js`. The Windows executable, log, and token copy are generated/runtime files, not source modules.
+
+The Windows harness test workspace was separate from the application repository:
+
+`C:\Users\Picka\Desktop\test ai run`
+
+That test workspace began empty. The capability run created or populated these four files:
+
+- `HARNESS_TEST_REPORT.txt` — final Windows harness capability report.
+- `PROMETHEUS.md` — project memory written by the memory checkpoint mechanism.
+- `harness_probe.js` — 23-line Node environment/output probe.
+- `harness_math.js` — 13-line module with `add()`, `Counter`, and `selfTest()`.
+
+These four files are test-workspace artifacts. The run does not report edits to Prometheus application source files.
+
+## 4. Platform support and running the project
+
+### Linux
+
+The recorded development environment is Arch Linux, KDE Plasma, and Wayland, using real Google Chrome with a dedicated `~/.prometheus-chrome` profile. The old `qwen-bridge` user systemd unit must remain disabled because it holds port 4321.
+
+Install dependencies in the root, server, and plugin directories as applicable. Start with:
+
+```bash
+npm start
+```
+
+Equivalent launcher command:
+
+```bash
+node scripts/launch-chrome.js
+```
+
+Quit existing Chrome instances before launching so the intended profile and flags are applied. Chrome Memory Saver is disabled for the Prometheus profile.
+
+### Windows
+
+W1 is verified on Windows 10/11.
+
+- `scripts/launch-chrome.js` locates Chrome and starts the bridge and Chrome.
+- `server/platform.js` locates Git Bash (`bash.exe`).
+- Windows commands run through Git Bash rather than `cmd.exe` or PowerShell.
+- Windows process-tree termination uses `taskkill /F /T /PID`.
+- `installer/launcher.cs` is the native launcher. It uses a Windows job object for process-tree cleanup, can hide the console, writes `prometheus.log`, creates `token.txt`, and supports `--console` for debugging.
+- `installer/setup.iss` and `installer/build.ps1` build the Inno Setup installer. The installer checks for Node.js, Git, and Chrome, installs to a user-selected directory (default `%LOCALAPPDATA%\Prometheus`), and provides optional shortcuts.
+
+Install/start commands from the previous handoff:
+
+```powershell
+npm install
+cd server; npm install; cd ..
+cd plugins/code-intel; npm install; cd ../..
+cd plugins/web-dev; npm install; cd ../..
+cd plugins/mcp-filesystem; npm install; cd ../..
+
+# Start with the native launcher
+.\prometheus.exe
+
+# Or start with the console visible
+npm start
+
+# Rebuild the Windows installer
+npm run build:windows
+```
+
+The installer build, install, and uninstall flow was recorded as successful on Windows 10/11.
+
+### First-run sequence
+
+1. Chrome opens to `http://127.0.0.1:4321`.
+2. Load `extension/` from `chrome://extensions` with Developer mode enabled.
+3. Copy the bridge token from Settings → Connection (or `token.txt` on Windows).
+4. Select a project folder in Forge.
+5. Connect Qwen or DeepSeek from the provider control.
+
+## 5. Runtime flow and trust boundaries
+
+### Prompt and response flow
+
+1. Forge builds a prompt from the workspace store and context sections.
+2. Forge sends `FROM_COCKPIT` through `ws-transport.js` to `ws://127.0.0.1:4321/agent-ws?token=…`.
+3. The bridge routes Forge messages to `chrome-driver.js` and extension messages to the appropriate handler.
+4. The driver tracks agents by the tab ID used by Forge and sends commands to the extension.
+5. `extension/background.js` opens or reuses an AI tab, attaches CDP, applies the AI-tab restrictions, and relays prompt instructions to the generated content bundle.
+6. `agent-page/content-chat.js` injects the prompt using the provider adapter and trusted input helpers.
+7. The extension reports response progress. A completed capture is sent back to Forge, which records and parses the complete reply.
+8. When the loop is armed, Forge executes approved file operations, patches, tool calls, and commands, then sends an action report to the AI.
+9. When a reply reports `STATUS: DONE` and auto-compact is enabled, the memory turn updates `PROMETHEUS.md` and terminates the loop.
+
+A failed or partial capture is not parsed as a complete response; Forge presents the paste-reply path. Capture-loss handling exists in the extension; end-to-end capture-loss behaviour was previously marked unverified.
+
+### Trust boundaries
+
+- Treat every AI response as untrusted input. Validate paths, commands, tool arguments, and file names before execution.
+- Forge renders Markdown through DOMPurify and uses `textContent` for ordinary event content.
+- The bridge is token-protected and loopback-only. Authentication is default-deny except for the documented health, event, preflight, and static-file routes.
+- Extension-origin WebSocket upgrades are checked by origin; Forge/probe clients supply the bridge token.
+- AI tabs use the restricted input-oriented CDP surface. Full CDP is reserved for local development surfaces opened through the browser-control tools.
+- The command allowlist and blocklist are guardrails, not a shell sandbox. Interpreters such as Node can execute code.
+- UI plugins execute in the Forge environment and are trusted code; `new Function` is not a sandbox.
+
+## 6. Forge UI, state, and prompt pipeline
+
+### UI layout
+
+- Left sidebar: projects, file tree, and footer controls for palette, Settings, and Tools & plugins.
+- Main column: top bar, chat, composer, and bottom workspace drawer. There is no right sidebar; `#rightSidebar` is the drawer host.
+- Chat actions such as approval gates, questions, dock status, needs-you, paste-reply, prompts, reports, and permission cards appear in the chat action host.
+- Drawer tabs: Reply, Activity, Terminal. `Ctrl+J` toggles the drawer.
+- Main shortcuts: `Ctrl+B` sidebar, `Ctrl+J` drawer, `Ctrl+K` command palette, `Ctrl+F` chat search, `Ctrl+L` focus composer, `Esc` closes modal/search/palette.
+
+The hidden `#legacy-ui` still contains bound fields and buttons used by the current UI. Do not rename or remove those IDs without first moving their logic and checking every reference. `#providerStatusText` and `#chatActionHost` must remain in the DOM.
+
+### Composer and loop
+
+- The composer includes provider and template controls, Auto-loop, Paste reply, and Send.
+- While a request is pending, Send becomes Stop with a timer. Stop halts the loop and requests capture cancellation.
+- An empty message does nothing.
+- The loop tracks request IDs and phases, applies permissions per action, and reports explicit failures. It does not treat an unknown result as success.
+- On replies, actions are ordered as files, patches, syntax checks, tool calls, then commands. A reply containing `read_files` runs the reads and reports that the other actions in that reply were not executed.
+
+### State and persistence
+
+- `forge/js/core/store.js` uses nanostores for UI-bound workspace state.
+- Large fields and chat history are stored in IndexedDB; smaller state is stored in localStorage.
+- Project folder handles are stored in IndexedDB under `cockpit-fs`; the bridge is used for normal reads/writes when a project path and token are available.
+- Project memory is loaded from and saved to `PROMETHEUS.md`. Memory fields are project, manifest, decisions, gotchas, and philosophy (the memory object's `state` maps to philosophy).
+
+### Prompt context
+
+`forge/js/context/` owns the prompt pipeline:
+
+- `sections.js`: role, rules, output format, memory, repo map, session log, and tool sections.
+- `templates.js`: `agent_start`, `agent_report`, `agent_reload`, `compact`, and `agent_intake`, plus registered templates.
+- `budget.js`: token estimation, trimming, and output clipping. The recorded estimate is characters divided by 3.8.
+- `index.js`: builds context, tracks what has been sent, applies the token budget, and commits prompt state after a successful send.
+- `retrieval.js`: calls code-intel tools and prepares read-file/tool arguments.
+
+A full context is sent for new/reset chats and full-context templates; otherwise changed sections may be sent as deltas. The chat state is tracked per agent.
+
+### AI output protocol
+
+The parser recognises `STATUS`, `SUMMARY`, `PLAN STEP`, `FILES`, `FIND/REPLACE`, `COMMANDS`, `MACHINE BLOCK`, and optional diagnostic/verification headers.
+
+- `STATUS` values: `READY`, `NEED_INFO`, `BLOCKED`, `DONE`.
+- `NEED_INFO` is for information required from the user, not for ordinary file or tool reads.
+- Use a native FILES block for a new file and FIND/REPLACE for an existing file. Do not write and patch the same file in one reply.
+- Use `tool_calls` when a registered tool exists; use `read_files` for reads.
+- Command annotations apply to the next command only.
+- Memory checkpoints contain complete replacement text for changed fields.
+
+## 7. Chrome driver and providers
+
+### Driver and extension
+
+- `server/chrome-driver.js` manages agents, selected agent, request routing, and timeouts.
+- Each command is tracked by `requestId` and kind; unknown or late command results are ignored.
+- `extension/background.js` manages tabs, the WebSocket client, CDP attachment, message relay, capture ticks, and extension diagnostics.
+- `agent-page/content-chat.js` manages the capture state machine and response completion.
+- `extension/ai-bundle.js` is built from provider adapters and the generic agent-page scripts. Rebuild it with `node scripts/build-extension.js`; do not edit the generated bundle directly.
+
+### Trusted input
+
+Input is sent through trusted Chrome/CDP input operations: click, text insertion, key events, and clipboard paste. The send path attempts a trusted click and has an Enter fallback. Clicks are re-measured after the main thread is idle and have a bounded deadline.
+
+### Qwen
+
+- Qwen supports project docking.
+- The Qwen send button and project docking both work in the latest user-confirmed regression test.
+- Provider-specific selectors and hooks remain in `providers/qwen/`.
+
+### DeepSeek
+
+- DeepSeek is recorded as `projects=false` in its provider metadata.
+- Its selectors depend on site class names and may change with site updates.
+- Length-limit handling and the Chrome-driver flow were previously marked unverified end-to-end. Test only with a throwaway account, as the earlier DeepSeek account was suspended.
+
+### Adding or changing a provider
+
+Provider knowledge belongs in `providers/<id>/metadata.js`, `adapter.js`, and optional `dom-hooks.js`. The extension manifest must include the provider origin in the relevant host/content-script/web-accessible-resource matches. Generic code must not hard-code provider selectors or page behaviour.
+
+## 8. Bridge, commands, and filesystem permissions
+
+### Bridge routes
+
+The recorded bridge routes include:
+
+- `GET /health`, `/events`, `/info`, `/find`, `/tree`
+- `POST /read`, `/write`, `/run`
+- `POST /run/:jobId/signal`
+- Plugin routes and `/api/tools` registry/execution routes
+- WebSocket `/agent-ws`
+- Static Forge files
+
+### Command execution
+
+- The bridge uses command-prefix allowlisting, dangerous-pattern blocking, and forbidden-character checks.
+- Each command runs in a fresh shell process; shell working-directory changes do not persist between commands.
+- Processes are bounded by a 120-second timeout and process-tree cleanup.
+- Windows commands are run through Git Bash. The bridge uses Windows process-tree termination on Windows and process-group termination on POSIX.
+- TUI programs are detected from output and stopped after the bounded interactive probe; their result is reported as interactive rather than an ordinary command failure.
+
+### File access and permissions
+
+- `/write` and `/read` are limited to the project root and user-approved additional directories.
+- The server revalidates additional directories and retains path traversal, `.git`, symlink, dot-file, and size checks.
+- The permission preference is stored under `prometheus-permissions` with `manual` or `auto` mode and an `additionalDirectories` list.
+- Manual mode requests approval for out-of-project writes; auto mode only permits configured folders. Dangerous commands remain blocked in both modes.
+- Windows client-side absolute-path recognition is the subject of W2; it is not yet implemented.
+
+## 9. Plugins and browser-control tools
+
+### Plugin system
+
+Plugins live under `plugins/<id>/` and can provide bridge tools/services and Forge UI code. Each plugin has its own dependency directory. Plugin manifests declare dependencies, environments, capabilities, and configuration. Tool arguments are untrusted and must be validated.
+
+### Code intelligence
+
+The code-intel plugin provides `repo_map`, `search_code`, `find_symbol`, `read_code`, and `check_syntax`. JavaScript syntax checking uses Node; syntax checks do not execute the target code. Secret/config paths and `.git` are excluded from code-intel reads/searches.
+
+### MCP filesystem
+
+The MCP filesystem plugin connects through `StdioClientTransport` and forwards its listed tools. Its `allowedDirs` configuration must contain existing absolute paths for the project directories the AI should access. The recorded version-pinning and hard-kill child-process behaviours remain unverified.
+
+### Web-dev plugin
+
+The web-dev plugin owns the localhost browser-control tools. Core code does not depend on this plugin. The web-dev plugin exposes the following tools:
+
+- Browser/session: `web_cdp_probe`, `web_tabs`, `web_open`, `web_close`
+- Observation: `web_console`, `web_network`, `web_layout`, `web_eval`, `web_screenshot`, `web_present`
+- Interaction: `web_reload`, `web_overlay`, `web_act`, `web_wait_for`, `web_viewport`
+- Server/debug/test: `web_serve`, `web_debug`, `web_debug_wait`, `web_scenario`, `web_responsive`, `web_audit`, `web_project_info`, `web_process`, `web_mock`
+
+The browser-control plane is restricted to local development URLs. It refuses the Forge bridge port and non-local destinations. The bridge and extension enforce CDP method restrictions; the AI site tabs do not receive the unrestricted development CDP surface.
+
+## 10. Test status
+
+### Existing Prometheus test suites
+
+The previous Rev42 handoff recorded these suite results:
+
+| Suite | Recorded result | Note |
+|---|---:|---|
+| Bridge (`node tests/bridge.test.js`) | 33/33 | Carried forward from the previous handoff |
+| Forge (`forge/tests.html`) | 41/41 | Carried forward from the previous handoff |
+| Web-dev (`node plugins/web-dev/test/run.js`) | 79/79 | Recorded as verified in Rev42; Rev41 had an earlier pre-run note |
+
+The 2026-12-07 Windows harness capability run below did not execute these three application test suites. Its browser-control check was `web_cdp_probe`.
+
+### Windows harness capability test — 2026-12-07
+
+**Test workspace:** `C:\Users\Picka\Desktop\test ai run`  
+**Environment:** Windows (`process.platform === 'win32'`), MSYS2 UCRT64 Bash, Node v26.13.1, Asia/Beirut UTC+2 as reported by the test environment. Python was not installed; `python` invoked the Microsoft Store alias and exited 49.
+
+The run systematically probed the environment, file operations, code tools, patching, command semantics, and browser-control chain. `HARNESS_TEST_REPORT.txt` contains the detailed evidence.
+
+**Capability checks that passed:**
+
+- MACHINE BLOCK tool invocation and the initial `repo_map`/system-time probes.
+- Shell/OS baseline using `pwd`, `dir`, `ls -la`, and Node.
+- Native file creation and subsequent `repo_map` indexing.
+- `read_code` content retrieval and `search_code` matching.
+- `repo_map` indexing for `.txt`, `.md`, and JavaScript files; JavaScript symbol extraction.
+- `find_symbol` for function/class definitions and usages.
+- `check_syntax` on the JavaScript probe module.
+- `read_code` symbol mode for `selfTest`.
+- FIND/REPLACE patch application using LF text.
+- Node script execution and `verify` success path.
+- Unicode stdout, separate process stderr on the positive path, a 2,000-character line, and pipe-based stdio (`isTTY` undefined).
+- Expected exit-code handling and the tested positive `expect failure` path (nonzero exit with matching verification).
+- `web_cdp_probe`: browser attach, evaluation, logging, error capture, detach, and watchdog resumption.
+- Memory checkpoint creation and loading of `PROMETHEUS.md` in the subsequent session.
+
+**Harness findings recorded by the run:**
+
+| Finding | Result | Details |
+|---|---|---|
+| F-001 | Resolved by design/documentation | `cmd`, PowerShell, PowerShell cmdlets, and `py` are not in the command whitelist. Commands in this Windows harness run through MSYS2 Git Bash; the command environment is documented in `sections.js`. |
+| F-002 | Resolved by design/documentation | Git Bash uses POSIX `/c/...` paths while Node reports Windows `C:\...` paths. The bridge is recorded as normalizing paths internally. |
+| F-003 | Environment fact | Python is not installed in the test environment; `python` is the Microsoft Store alias. Node v26.13.1 is available and was used for scripts. |
+| F-004 | Confirmed, not fixed in this run | A verify failure adds `AI DIAGNOSIS HINTS` to the reported STDERR field even when the process's actual stderr is empty. The positive verify control had empty STDERR. |
+| F-005 | Confirmed, not fixed in this run | A verify mismatch still marks the action FAILED when `(expect failure)` is present; the action report did not identify which annotation failed. |
+| F-006 | Low-confidence / unverified | One negative test appeared to mirror stdout into STDERR. Later isolation showed verify-failure diagnostics in STDERR; direct stdout duplication was not confirmed. |
+
+**Additional observations:**
+
+- The initial empty `repo_map` was correct because the test directory was empty at that point.
+- `repo_map` indexes text and Markdown files; its `0 lines` display for those files refers to code/symbol lines, not their full text length.
+- Native text writes produced LF line endings. The patch test used LF matching; CRLF-file patching was not tested.
+- `get_system_time` agreed with the Node clock and reported timezone. The `Z` suffix represented UTC.
+- `search_code` truncates long displayed matches with an ellipsis; the underlying file content was read separately.
+- The test run showed a successful patch and positive command-verification paths; negative verification behaviour is recorded in F-004/F-005.
+
+**Uncompleted edge-case tests:**
+
+- FIND/REPLACE against a CRLF-encoded file.
+- Operator-filter behaviour for `&&`, `|`, and `>`; the current command rules prevented direct tests.
+- Shell statelessness by testing `cd` persistence and the 120-second process-tree kill.
+
+The capability test campaign is marked **DONE** in `PROMETHEUS.md` and `HARNESS_TEST_REPORT.txt`. The three edge cases above remain untested, and F-004/F-005 remain recorded findings.
+
+## 11. Open items and planned work
+
+The previous roadmap is retained here once, in execution order. Completed Qwen send-button and docking work is no longer listed as a blocker.
+
+1. **F-004/F-005:** Address the verify-failure reporting behaviour recorded in the harness report. Rev42 associated the planned reporting change with `forge/js/agent/loop.js`; no implementation or fix verification is recorded in the latest test run.
+2. **W2 — Windows client-side path validation:** update the client-side path checks in `forge/js/core/permissions.js`, `safety.js`, `filesystem.js`, `forge/js/agent/bridge.js`, and `forge/js/context/retrieval.js` to recognise Windows absolute paths. Test both `C:\...` and POSIX `/...` paths.
+3. **GitHub updater:** implement the previously documented design using `scripts/update-check.js` and Settings integration. The design compares a GitHub release manifest and file hashes. It is not implemented.
+4. **PowerShell terminal:** implement the previously documented terminal option in the workspace drawer, with shell selection and bridge integration. It is not implemented.
+5. **Swarm / multi-agent mode:** continue from the recorded agent registry and provider-picker work. Multi-agent orchestration, worker prompts, and account pooling are not complete.
+6. **Additional providers:** Claude, Gemini, and other providers remain future additions if needed; no implementation is recorded.
+
+## 12. Remaining known technical notes
+
+These are previously recorded items that have not been marked resolved by the latest run. They are not Qwen send-button or docking blockers.
+
+- Captured replies may lose closing code fences; this was observed once. `dom-utils.js` `toMarkdown` was the recorded suspect.
+- `forceComplete` can allow a stable virtualized capture to finish even if content is incomplete; watch for truncated files.
+- DeepSeek selectors depend on changing class names. DeepSeek's Chrome-driver flow remains unverified end-to-end.
+- Manual project changes in Qwen's New Chat UI are not detected mid-session; `/fresh` is the recorded command path.
+- The MCP filesystem package version pinning and child-process cleanup after a hard kill remain unverified.
+- Git auto-commit behaviour was not fully resolved in the previous review because the plugin client source was not supplied there.
+
+## 13. Compatibility identifiers
+
+These existing names are load-bearing for stored user data and inter-component communication. Do not mass-rename them.
+
+**localStorage keys:**
+
+`qwen-cockpit-settings`, `qwen-prompt-cockpit-v1`, `qwen-prompt-cockpit-global-v1`, `cockpit-plugin-<id>`, `prometheus-ui-layout`, `prometheus:landing-url:<project>`, `prometheus-theme`, `prometheus-prefs`, `prometheus-prompt-history`, `prometheus-draft:<project>`, `prometheus-drawer-h`, `prometheus-context`, `prometheus-permissions`.
+
+**IndexedDB:**
+
+- `cockpit-fs`, including `projectDir:<workspace>` folder handles.
+- `idb-keyval` default store keys `prometheus-idb-<project>-<field>` and chat history entries with `user`, `assistant`, or `event` roles.
+
+**Environment and runtime paths:**
+
+- Bridge token on Linux: `~/.config/qwen-cockpit/bridge-token`.
+- Chrome profile on Linux: `~/.prometheus-chrome`.
+- Managed-process pidfile under `~/.config/qwen-cockpit/`.
+- Environment variable: `QWEN_BRIDGE_PORT`.
+
+**Core message contract:**
+
+`FROM_COCKPIT` / `TO_COCKPIT`; actions include `PING`, `SELECT_TARGET`, `SEND_PROMPT`, `CANCEL_CAPTURE`, `NEW_CHAT`, `CONNECT_PROVIDER`, `CLOSE_AGENT`, `DOCK_ENSURE`, `DOCK_STATE`, `SESSION_INFO`, `SESSION_PROBE`, `RESPONSE_PROGRESS`, `RESPONSE_SCRAPED`, `RECEIVE_RESPONSE`, `TARGET_CHANGED`, `TRANSPORT_READY`, and `TRANSPORT_DOWN`, with corresponding result messages where defined.
+
+**Globals:** `CockpitAPI`, `CockpitDOM`, `CockpitAdapters`, `window.loopState`, `window.workspaceStore`, and `__prometheusTick`. The agent ID is the tab ID in Forge-facing messages.
+
+## 14. Tests, reloads, and debugging
+
+### Test commands
+
+```bash
+# Bridge tests (server must be running)
+node tests/bridge.test.js
+
+# Web-dev test suite
+node plugins/web-dev/test/run.js
+
+# WebSocket end-to-end probe
+node scripts/ws-probe.js
+```
+
+Open `http://127.0.0.1:4321/tests.html` for the Forge frontend tests.
+
+### Change-to-reload map
+
+- `forge/**`: reload Forge with `Ctrl+R`.
+- `agent-page/**` or `providers/**`: rebuild `extension/ai-bundle.js` with `node scripts/build-extension.js`, then reload the extension. The launcher also rebuilds the bundle.
+- `extension/background.js`, `manifest.json`, `offscreen/`, or `diagnostics/`: reload the extension.
+- `server/**` and bridge-side plugin code: restart the launcher/server.
+- `plugins/*/client.js`: reload Forge with `Ctrl+R`.
+- `plugins/web-dev/lib/**` and `plugins/web-dev/server.js`: restart the launcher.
+- After moving Forge files, run `node scripts/check-forge-imports.js`.
+
+### Debugging rules
+
+- Identify the runtime involved before diagnosing: Forge page, extension service worker, AI-page content script, or bridge server.
+- Separate observed output from hypotheses. Use the relevant console/log source and ask for exact output before changing provider selectors.
+- After changing agent-page/provider code, confirm the launcher rebuilt `extension/ai-bundle.js` and reload the extension.
+- Inspect the current file before editing. Make one coherent, reversible change at a time. Do not reset or clean the repository without permission.
+
+## 15. Revision history
+
+- **Rev43 — 2026-12-07:** consolidated the handoff; corrected the revision date; recorded the Windows harness capability test; recorded Qwen send-button and docking as working; removed the obsolete Qwen blockers and duplicate issue/review/next-session sections.
+- **Rev42 — 2026-12-07:** documented Windows W1 launcher, Git Bash execution, native launcher, and installer. The previous file incorrectly showed a 2024 date and listed Qwen send/dock as blockers; both are superseded by the latest user regression confirmation.
+- **Rev41 — 2026-11-28:** recorded the Chrome-only architecture, web-dev/core reliability changes, permissions, and existing implementation details.
+
+---
+
+**End of handoff.**

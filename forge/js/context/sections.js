@@ -43,7 +43,8 @@ const RULES = [
   '- For larger existing files, provide exact FILE / FIND / REPLACE blocks. FIND must match the file exactly ONCE: include 2-3 neighbouring lines so it is unique.',
   '- Include exact verification steps and expected output.',
   '- EXECUTION ENVIRONMENT: commands run unattended, with no human at the keyboard. A terminal may or may not be attached: isatty() can be true (PTY) or false (pipe) depending on the machine. NEVER exit with an error just because stdin/stdout is or is not a terminal, and never require a keypress to quit.',
-  '- Programs that animate, loop forever, or wait for input are killed after 120 seconds and count as FAILED. Give such programs a bounded demo mode (for example --frames 60 or --seconds 3) that prints its output and exits 0, and use that mode in COMMANDS.'
+  '- Programs that animate, loop forever, or wait for input are killed after 120 seconds and count as FAILED. Give such programs a bounded demo mode (for example --frames 60 or --seconds 3) that prints its output and exits 0, and use that mode in COMMANDS.',
+  '- COMMAND ENVIRONMENT: commands run in a POSIX shell (bash). On Windows that is Git Bash — never cmd.exe or PowerShell. Only whitelisted programs run (node, npm, npx, git, python, ls, cat, grep, find, echo, mkdir, cp, mv, make, gcc, clang, java and similar). cmd, powershell, PowerShell cmdlets (Get-Date, Get-TimeZone, ...), py, and any program not on the whitelist are refused with "Not whitelisted" — do not try them; use POSIX commands or node -e. Use POSIX syntax: forward-slash paths and single quotes; there is no %VAR% expansion, no $() substitution, and no &&, pipes or redirection.'
 ].join('\n');
 
 const OUTPUT = [
@@ -74,7 +75,7 @@ const OUTPUT = [
 ].join('\n');
 
 registerSection({ id: 'role', text: ROLE, priority: 1 });
-registerSection({ id: 'rules', text: RULES, priority: 1, reminder: 'Same OPERATING RULES as before: smallest verifiable step, no invented APIs, mark UNVERIFIED, FIND text must be unique. Commands run unattended: no isatty() error-exits, no keypress-to-quit, bounded demo mode for animations.' });
+registerSection({ id: 'rules', text: RULES, priority: 1, reminder: 'Same OPERATING RULES as before: smallest verifiable step, no invented APIs, mark UNVERIFIED, FIND text must be unique. Commands run unattended in a POSIX shell (Git Bash on Windows — never cmd/powershell) under a program whitelist; cmd, powershell, cmdlets and unlisted programs are refused. No isatty() error-exits, no keypress-to-quit, bounded demo mode for animations.' });
 registerSection({
   id: 'output', text: OUTPUT, priority: 1,
   reminder: 'FORMAT REMINDER: answer in the same AGENT OUTPUT FORMAT as before (STATUS, SUMMARY, ASSUMPTIONS / UNVERIFIED, PLAN STEP, FILES, FIND/REPLACE, COMMANDS, MANUAL ACTIONS, VERIFICATION, MACHINE BLOCK with status, next_action, files, commands, questions, expected_verification, read_files, tool_calls). One executable step only. For each file change use EITHER a FILES block OR a FIND/REPLACE patch, never both for the same file in one reply.'

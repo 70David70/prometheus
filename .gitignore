@@ -1,2 +1,8 @@
 **/node_modules/
-electron/ai-preload.generated.js
+
+# Windows build artifacts (scripts/build-windows.js + the launcher)
+/prometheus.exe
+/prometheus.log
+/token.txt
+/installer/stage/
+/installer/dist/

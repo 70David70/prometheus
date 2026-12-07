@@ -5,11 +5,11 @@
     name: 'Qwen',
     hostTest: /(^|\.)(qwen|qwenlm)\.ai$/i,
     dock: {
-        sidebar: '.sidebar-side',
-        sidebarCollapsed: ['sidebar-hide-side', 'sidebar-floating-collapse'],
+        sidebar: '.sidebar',
+        sidebarCollapsed: ['sidebar--collapsed'],
         expandButton: '.sidebar-side-fold-container-open',
-        projectListWrapper: '.project-list-wrapper',
-        projectListHidden: 'project-list-hidden',
+        projectListWrapper: '.sidebar-entry-list',
+        projectListHidden: 'sidebar-entry-fixed-list__text--hidden',
         project: {
           item: '.project-item',
           itemText: '.project-item-text',

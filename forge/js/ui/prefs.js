@@ -1,6 +1,6 @@
-// forge/js/prefs.js  —  small user preferences + desktop notifications
+// forge/js/ui/prefs.js  —  small user preferences + desktop notifications
 const KEY = 'prometheus-prefs';
-const defaults = { fontSize: 14, width: 800, notify: true, sound: false };
+const defaults = { fontSize: 14, width: 800, notify: true, sound: false, motion: 'full' };
 let prefs = null;
 
 export function getPrefs() {
@@ -17,6 +17,9 @@ export function applyPrefs() {
   const r = document.documentElement.style;
   r.setProperty('--base-font', p.fontSize + 'px');
   r.setProperty('--chat-max-width', p.width + 'px');
+  // Animations are ON by default, even when the OS asks for reduced motion.
+  // Settings -> Appearance -> Animations = Reduced opts out.
+  document.documentElement.dataset.motion = p.motion === 'reduced' ? 'reduced' : 'full';
 }
 
 export function setPref(key, value) {

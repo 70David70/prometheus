@@ -222,9 +222,11 @@ html[data-input="glow"] .chat-input-box:focus-within {
 .modal-content { border-radius: 16px; animation: cardIn .25s var(--ease); }
 #toast { border-radius: 12px; }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
-}
+/* Motion is an app preference, not an OS one: animations run by default.
+   Settings -> Appearance -> Animations = Reduced sets data-motion="reduced". */
+html[data-motion="reduced"] *,
+html[data-motion="reduced"] *::before,
+html[data-motion="reduced"] *::after { animation: none !important; transition: none !important; }
 
 /* ====== round 2: toasts, events, message actions, search, slash menu, drop, context ====== */
 body { font-size: var(--base-font, 14px); }
