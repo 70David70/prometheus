@@ -1,6 +1,8 @@
-; Prometheus installer — compiled by installer/build.ps1 (Inno Setup 6).
+; Prometheus installer — compiled by scripts/build-windows.js (Inno Setup 6).
 #define AppName "Prometheus"
-#define AppVer "1.0.0"
+#ifndef AppVer
+  #define AppVer "1.0.0"
+#endif
 
 [Setup]
 AppName={#AppName}

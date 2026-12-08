@@ -776,6 +776,9 @@ app.post('/api/tools/:name/execute', async (request, reply) => {
 });
 
 // Fallback: serve index.html for unmatched GET routes (SPA behavior)
+// ---------- UPDATE CHECKER (GitHub releases; stage A: check + notify) ----------
+require('./update-check').register(app);
+
 app.setNotFoundHandler((request, reply) => {
   reply.code(404).send({ error: 'Unknown endpoint' });
 });

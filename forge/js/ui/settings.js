@@ -5,6 +5,7 @@ import { getPrefs, setPref } from './prefs.js';
 import { getContextSettings, setContextSetting } from '../context/settings.js';
 import { getAdditionalDirs, addDirectory, removeDirectory, getPermissionMode, setPermissionMode, getReadDirs, removeReadDir } from '../core/permissions.js';
 import { pickFolderForPermission } from '../agent/bridge.js';
+import { getUpdateStatus, saveUpdateConfig, checkForUpdates, showUpdateCard } from './updater.js';
 
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -296,6 +297,94 @@ function buildPermissions(pane) {
   ctrl.append(input, pickBtn, addBtn);
 }
 
+// Updates: repo + optional token are persisted BRIDGE-SIDE via /update/config,
+// not in localStorage and not through the legacy-UI mirroring that fieldRow does.
+async function buildUpdates(pane) {
+  head(pane, 'Updates', 'Checks GitHub releases for a newer Prometheus when it opens (at most once an hour) and shows a card in the chat. Applying updates automatically is not implemented yet — "View release" opens the download page.');
+  const show = pillCard(pane);
+  show('run', 'Loading…', '');
+  let s;
+  try { s = await getUpdateStatus(); } catch (e) { show('bad', 'Bridge offline', e.message); return; }
+  if (!pane.isConnected) return;   // user switched sections while loading
+  const current = s.current;
+  let autoCheck = s.config.autoCheck;
+  const paint = (last) => {
+    if (!last) { show('warn', 'Not checked yet', 'Current version: ' + current); return; }
+    if (!last.ok) { show('bad', 'Check failed', last.error); return; }
+    if (last.newer === true) show('ok', 'Update available: ' + last.latest, 'Current: ' + current);
+    else if (last.newer === false) show('ok', 'Up to date', 'Current: ' + current + ' · latest release: ' + last.latest);
+    else show('warn', 'Cannot compare versions', 'Current: ' + current + ' · latest tag: ' + last.latest);
+  };
+  if (s.pending) show('ok', 'Update staged: v' + s.pending.version, 'Quit Prometheus and start it again to install.');
+  else if (s.last) paint(s.last);
+  else if (s.lastApply && s.lastApply.ok) show('ok', 'Updated to v' + s.lastApply.version, 'Backup kept in ~/.config/qwen-cockpit/update-backup.');
+  else paint(null);
+
+  const repoRow = row(pane, 'Update repository', 'owner/repo or a full GitHub URL. Point this at any repo to change where updates come from.');
+  repoRow.ctrl.classList.add('wide');
+  const repoInput = el('input');
+  repoInput.type = 'text';
+  repoInput.placeholder = 'owner/repo';
+  repoInput.value = s.config.repo;
+  repoInput.addEventListener('change', async () => {
+    try {
+      const r = await saveUpdateConfig({ repo: repoInput.value });
+      repoInput.value = r.config.repo;
+      setStatus(repoRow.status, 'ok', 'Saved: ' + r.config.repo);
+      paint(null);
+    } catch (e) { setStatus(repoRow.status, 'bad', e.message); }
+  });
+  repoRow.ctrl.append(repoInput);
+
+  const tokRow = row(pane, 'GitHub token (private repos only)', 'Fine-grained token, this repo only, Contents: Read-only. Stored by the bridge; never sent to the AI or kept in the browser.');
+  tokRow.ctrl.classList.add('wide');
+  const tokInput = el('input');
+  tokInput.type = 'password';
+  tokInput.placeholder = s.config.hasToken ? '(token saved — type to replace)' : 'github_pat_…';
+  const tokSave = el('button', '', 'Save token');
+  const tokClear = el('button', 'danger', 'Remove');
+  tokClear.style.display = s.config.hasToken ? '' : 'none';
+  tokSave.addEventListener('click', async () => {
+    const t = tokInput.value.trim();
+    if (!t) { setStatus(tokRow.status, 'bad', 'Type a token first.'); return; }
+    try {
+      await saveUpdateConfig({ token: t });
+      tokInput.value = '';
+      tokInput.placeholder = '(token saved — type to replace)';
+      tokClear.style.display = '';
+      setStatus(tokRow.status, 'ok', 'Token saved by the bridge.');
+    } catch (e) { setStatus(tokRow.status, 'bad', e.message); }
+  });
+  tokClear.addEventListener('click', async () => {
+    try {
+      await saveUpdateConfig({ token: '' });
+      tokInput.placeholder = 'github_pat_…';
+      tokClear.style.display = 'none';
+      setStatus(tokRow.status, 'ok', 'Token removed.');
+    } catch (e) { setStatus(tokRow.status, 'bad', e.message); }
+  });
+  tokRow.ctrl.append(tokInput, tokSave, tokClear);
+
+  toggleRow(pane, {
+    title: 'Check when Prometheus opens',
+    desc: 'Silent unless an update exists. Reloads within an hour reuse the last result.',
+    get: () => autoCheck,
+    set: (v) => { autoCheck = v; saveUpdateConfig({ autoCheck: v }).catch((e) => show('bad', 'Could not save', e.message)); }
+  });
+
+  actionRow(pane, {
+    title: 'Check for updates', desc: 'Asks GitHub right now, ignoring the hourly limit.', label: 'Check now',
+    run: async () => {
+      const r = await checkForUpdates(true);
+      paint(r);
+      if (r && r.ok && r.newer === true) { showUpdateCard(r, { force: true }); return { ok: true, msg: 'Update available: ' + r.latest + ' — see the card in the chat.' }; }
+      if (r && r.ok && r.newer === false) return { ok: true, msg: 'Up to date (' + r.current + ').' };
+      if (r && r.ok) return { ok: null, msg: 'Latest tag ' + r.latest + ' cannot be compared with ' + r.current + '.' };
+      return { ok: false, msg: 'No result.' };
+    }
+  });
+}
+
 function buildLoop(pane) {
   head(pane, 'Auto-loop', 'What happens automatically after each AI reply while the loop is on.');
   for (const [id, title, desc] of [
@@ -358,7 +447,7 @@ export function openSettings({ showModal, actions }) {
   root.append(nav, pane);
 
   const sections = [
-    ['appearance', 'Appearance', buildAppearance], ['connection', 'Connection', buildConnection], ['project', 'Project folder', buildProject], ['permissions', 'Permissions', buildPermissions], ['context', 'AI context', buildContext], ['loop', 'Auto-loop', buildLoop], ['data', 'Memory & data', buildData]
+    ['appearance', 'Appearance', buildAppearance], ['connection', 'Connection', buildConnection], ['updates', 'Updates', buildUpdates], ['project', 'Project folder', buildProject], ['permissions', 'Permissions', buildPermissions], ['context', 'AI context', buildContext], ['loop', 'Auto-loop', buildLoop], ['data', 'Memory & data', buildData]
   ];
   const buttons = {};
   const show = (id) => {

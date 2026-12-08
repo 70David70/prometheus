@@ -8,6 +8,11 @@ const fs = require('fs');
 const { findChrome } = require('../server/platform');
 const root = path.join(__dirname, '..');
 
+// 0. Apply a staged, hash-verified update BEFORE anything starts (updater stage B).
+//    Covers npm start and prometheus.exe alike; never runs while the bridge is live.
+try { require('./apply-update').applyPendingUpdate(root); }
+catch (e) { console.error('[update] apply step crashed (continuing startup):', e.message); }
+
 // 1. ALWAYS rebuild the content bundle from agent-page/ + providers/.
 //    Forgetting this used to leave the extension running stale code, which
 //    looks identical to "the fix did not work".

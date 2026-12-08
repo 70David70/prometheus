@@ -339,6 +339,64 @@ async function test(name, fn) {
   try { fs.rmSync(writeRoot, { recursive: true, force: true }); } catch (e) { }
   try { fs.rmSync(extraDir, { recursive: true, force: true }); } catch (e) { }
 
+  // ── Updater (routes only; no GitHub calls, no token changes) ───
+  console.log('\n⬆️  Updater');
+
+  let savedRepo = null, savedAuto = null;
+  try {
+    const s = await (await fetch(`${BASE}/update/status`, { headers: AUTH })).json();
+    savedRepo = s.config.repo; savedAuto = s.config.autoCheck;
+  } catch (e) { }
+
+  await test('GET /update/status without token returns 401', async () => {
+    const res = await fetch(`${BASE}/update/status`);
+    assert(res.status === 401, `Expected 401, got ${res.status}`);
+  });
+
+  await test('GET /update/status returns config + current version, never secrets', async () => {
+    const res = await fetch(`${BASE}/update/status`, { headers: AUTH });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    const d = await res.json();
+    assert(typeof d.current === 'string' && /^\d+\.\d+\.\d+/.test(d.current), 'bad current version');
+    assert(typeof d.config.repo === 'string' && d.config.repo.includes('/'), 'bad repo');
+    assert(typeof d.config.hasToken === 'boolean', 'hasToken must be a boolean, never the token');
+    assert(!JSON.stringify(d).includes(TOKEN), 'bridge token leaked in update status');
+  });
+
+  await test('POST /update/config without token returns 401', async () => {
+    const res = await fetch(`${BASE}/update/config`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    assert(res.status === 401, `Expected 401, got ${res.status}`);
+  });
+
+  await test('POST /update/config rejects an invalid repo (400)', async () => {
+    const res = await fetch(`${BASE}/update/config`, { method: 'POST', headers: AUTH, body: JSON.stringify({ repo: 'not a repo!!' }) });
+    assert(res.status === 400, `Expected 400, got ${res.status}`);
+  });
+
+  await test('POST /update/config normalizes a full GitHub URL', async () => {
+    const res = await fetch(`${BASE}/update/config`, { method: 'POST', headers: AUTH, body: JSON.stringify({ repo: 'https://github.com/octocat/Hello-World/tree/main' }) });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    const d = await res.json();
+    assert(d.config.repo === 'octocat/Hello-World', 'repo not normalized: ' + d.config.repo);
+  });
+
+  await test('POST /update/config rejects a token with whitespace (400)', async () => {
+    const res = await fetch(`${BASE}/update/config`, { method: 'POST', headers: AUTH, body: JSON.stringify({ token: 'bad token' }) });
+    assert(res.status === 400, `Expected 400, got ${res.status}`);
+  });
+
+  await test('POST /update/prepare without token returns 401', async () => {
+    const res = await fetch(`${BASE}/update/prepare`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    assert(res.status === 401, `Expected 401, got ${res.status}`);
+  });
+
+  // Restore the user's real updater config. (A repo change clears lastCheck — harmless.)
+  if (savedRepo !== null) {
+    try {
+      await fetch(`${BASE}/update/config`, { method: 'POST', headers: AUTH, body: JSON.stringify({ repo: savedRepo, autoCheck: savedAuto }) });
+    } catch (e) { }
+  }
+
   // ── Summary ────────────────────────────────────────────────────
   console.log(`\n${'═'.repeat(50)}`);
   console.log(`  Results: ${passed}/${total} passed, ${failed} failed`);

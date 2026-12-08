@@ -18,7 +18,7 @@ const STAGE = path.join(INST, 'stage');
 
 // Same exclusions the old build.ps1 used (matched by NAME at any depth).
 const SKIP_DIRS = new Set(['node_modules', '.git', 'stage', 'dist', '.vscode']);
-const SKIP_FILES = new Set(['prometheus.exe', 'token.txt', 'prometheus.log', 'ai-bundle.js']);
+const SKIP_FILES = new Set(['prometheus.exe', 'token.txt', 'prometheus.log', 'ai-bundle.js', '.prometheus-release.json']);
 
 function run(exe, args) {
   const r = spawnSync(exe, args, { stdio: 'inherit' });
@@ -68,7 +68,9 @@ function main() {
   ]);
   if (!iscc) throw new Error('Inno Setup 6 not found. Run: winget install JRSoftware.InnoSetup');
   console.log('[win] compile install.exe');
-  run(iscc, [path.join(INST, 'setup.iss')]);
+  // Single version source of truth: package.json (updater compares against it).
+  const appVer = String(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || '0.0.0');
+  run(iscc, ['/DAppVer=' + appVer, path.join(INST, 'setup.iss')]);
 
   const out = path.join(INST, 'dist', 'install.exe');
   if (!fs.existsSync(out)) throw new Error('ISCC finished but the installer is missing: ' + out);

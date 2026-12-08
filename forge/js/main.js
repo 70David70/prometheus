@@ -41,6 +41,7 @@ import { setupContextMeter } from './ui/context-meter.js';
 import { applyPrefs, notify } from './ui/prefs.js';
 
 import { openSettings } from './ui/settings.js';
+import { initUpdater } from './ui/updater.js';
 import { addDirectory, getAdditionalDirs } from './core/permissions.js';
 import { openTools } from './ui/tools-modal.js';
 import { setupDrawer } from './ui/drawer.js';
@@ -3075,7 +3076,8 @@ async function init() {
         pluginsLoaded = true;
         loadPlugins();
     });
-    checkBridgeConnection(true);
+    initUpdater();   // GitHub update check on the first authenticated bridge connection
+checkBridgeConnection(true);
 }
 
 
