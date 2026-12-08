@@ -1,26 +1,27 @@
 # PROMETHEUS — ENGINEERING HANDOFF
 
-**Revision:** 46  
+**Revision:** 48  
 **Last updated:** 2026-12-08  
 **Status:** Active development  
 **Repository:** `qwen-manual-Harness`
 
-This file is the current project handoff. Source files and observed test output are authoritative. Mark unverified claims explicitly. This revision consolidates the previous handoff sections and removes duplicate issue, review, roadmap, and next-session lists.
+This file is the current project handoff. Source files and observed test output are authoritative. Mark unverified claims explicitly. Rev48 records the implemented GitHub updater (stages A and B), the live Windows self-update verification, the `build.ps1` replacement audit, and the corrected repository tree. It also fixes the stale Rev46 header (the body already contained Rev47) and the duplicate Rev46 history entry.
 
 ---
 
 ## 1. Project overview
 
-Prometheus is a local-first agentic development environment that connects browser-based AI chat interfaces (currently Qwen and DeepSeek) to a selected project’s files, commands, and browser-based development tools. The AI supplies the reasoning; Prometheus supplies the Forge workbench, browser connection, bounded file access, command execution, verification, and feedback loop.
+Prometheus is a local-first agentic development environment that connects browser-based AI chat interfaces (currently Qwen and DeepSeek) to a selected project's files, commands, and browser-based development tools. The AI supplies the reasoning; Prometheus supplies the Forge workbench, browser connection, bounded file access, command execution, verification, and feedback loop.
 
 **Architecture:**
 
 - **Forge:** web UI served locally by the bridge at `http://127.0.0.1:4321`.
-- **Bridge:** Node.js/Fastify server for Forge, file operations, command execution, plugin loading, and WebSocket communication.
+- **Bridge:** Node.js/Fastify server for Forge, file operations, command execution, plugin loading, WebSocket communication, and the GitHub update checker.
 - **Chrome MV3 extension:** connects the bridge to AI tabs and performs browser input and response capture.
 - **Agent-page scripts:** generic scripts injected into AI pages.
 - **Provider adapters:** provider-specific selectors and behaviour in `providers/<id>/`.
 - **Plugins:** code intelligence, filesystem MCP integration, Git auto-commit UI integration, and web development/browser tools.
+- **Updater:** bridge-side release check + verify/stage (`server/update-check.js`), apply-on-launch (`scripts/apply-update.js`), release packaging (`scripts/make-release.js`), Forge UI (`forge/js/ui/updater.js`).
 
 Prometheus is a general workbench. It is not installed inside the project being edited; the user selects a project directory.
 
@@ -31,6 +32,7 @@ Prometheus is a general workbench. It is not installed inside the project being 
 - Keep plugin-specific tool knowledge inside the relevant plugin. Core code must not depend on the web-dev plugin.
 - The bridge stays bound to loopback. AI output is untrusted and must be validated before execution.
 - The project uses the dual PolyForm license (Noncommercial OR Small Business).
+- Updater: the GitHub token lives bridge-side only; updates apply at launch, never under the running server; a dev git checkout requires an explicit override.
 
 ## 2. Current status
 
@@ -42,71 +44,155 @@ Prometheus is a general workbench. It is not installed inside the project being 
 | Windows harness capability test | Complete; detailed results are in `HARNESS_TEST_REPORT.txt` |
 | Browser-control self-test | `web_cdp_probe` passed in the Windows test run |
 | Harness findings F-004/F-005/F-006 | Fixed and verified 2026-12-08 on Windows; see §10 |
-| Windows client-side path validation W2 | Verified 2026-12-08 on Windows (client checks, read path, display, server hardening); Linux smoke test pending |
-| B3 read/write consent separation | Verified 2026-12-08 on Windows: read-only consents, shared consent card, prompt + Settings updates, auto-mode consistency; see §10 |
-| GitHub updater | Designed; not implemented |
-| PowerShell terminal | Planned; not implemented |
+| Windows client-side path validation W2 | Verified 2026-12-08 on Windows; Linux smoke test pending |
+| B3 read/write consent separation | Verified 2026-12-08 on Windows; see §10 |
+| GitHub updater stage A (check/notify/config) | Implemented and user-verified 2026-12-08 on Windows |
+| GitHub updater stage B (bundle/verify/stage/apply) | Implemented and user-verified 2026-12-08: live self-update to v1.0.1 succeeded and the app ran; see §10 |
+| Updater "Later" dismissal fix | Applied; manual-check card re-appearance observed indirectly; the 4-step dismissal regression was not explicitly re-reported |
+| Updater stale-cache fix (`refreshCached`) | Delivered 2026-12-08; **application and verification not confirmed** |
+| `build.ps1` → `build-windows.js` audit | Structurally verified + staging simulation; a fresh `npm run build:windows` run was **not reported** |
+| PowerShell terminal | Planned; not implemented — **next roadmap item** |
 | Multi-agent/swarm mode | Planned; not implemented |
 
 The Windows harness capability test campaign being complete does not mean Prometheus development is complete.
 
 ## 3. Repository structure
 
-The following is the project structure recorded by the previous handoff. Generated and runtime files are identified separately.
+The tree below is the current project tree as supplied on 2026-12-08 (post-updater). Generated and runtime files are identified separately beneath it.
 
+```
 qwen-manual-Harness/
 ├── agent-page/
-│   ├── content-chat.js       # AI response capture and action execution
-│   ├── dock-manager.js       # Provider project-sidebar automation
-│   └── dom-utils.js          # Trusted input and DOM helpers
+│   ├── content-chat.js
+│   ├── dock-manager.js
+│   └── dom-utils.js
 ├── docs/
-│   ├── HANDOFF.md            # This handoff
-│   └── STRUCTURE.md          # Detailed architecture notes
+│   ├── HANDOFF.md
+│   └── STRUCTURE.md
 ├── extension/
-│   ├── diagnostics/          # Diagnostics page, probe, and timing worker
+│   ├── diagnostics/
 │   │   ├── diag-probe.js
 │   │   ├── diag-worker.js
 │   │   ├── diagnostics.css
 │   │   ├── diagnostics.html
 │   │   └── diagnostics.js
-│   ├── offscreen/            # Clipboard support
+│   ├── offscreen/
 │   │   ├── offscreen.html
 │   │   └── offscreen.js
-│   ├── ai-bundle.js          # Generated bundle; do not edit directly
-│   ├── background.js         # MV3 service worker, tabs, CDP, message routing
+│   ├── ai-bundle.js
+│   ├── background.js
 │   └── manifest.json
 ├── forge/
-│   ├── css/                  # style.css, codex.css, panels.css
+│   ├── css/
+│   │   ├── codex.css
+│   │   ├── panels.css
+│   │   └── style.css
 │   ├── js/
-│   │   ├── agent/            # bridge.js, loop.js, transport.js, ws-transport.js
-│   │   ├── context/          # budget.js, chat-state.js, index.js, log.js, retrieval.js, sections.js, settings.js, templates.js
-│   │   ├── core/             # filesystem.js, parser.js, paths.js, permissions.js, prometheus-md.js, prompts.js, safety.js, state.js, store.js
-│   │   ├── ui/               # chat-search.js, composer.js, consent.js, context-meter.js, dom.js, drawer.js, palette.js, prefs.js, settings.js, tools-modal.js
+│   │   ├── agent/
+│   │   │   ├── bridge.js
+│   │   │   ├── loop.js
+│   │   │   ├── transport.js
+│   │   │   └── ws-transport.js
+│   │   ├── context/
+│   │   │   ├── budget.js
+│   │   │   ├── chat-state.js
+│   │   │   ├── index.js
+│   │   │   ├── log.js
+│   │   │   ├── retrieval.js
+│   │   │   ├── sections.js
+│   │   │   ├── settings.js
+│   │   │   └── templates.js
+│   │   ├── core/
+│   │   │   ├── filesystem.js
+│   │   │   ├── parser.js
+│   │   │   ├── paths.js
+│   │   │   ├── permissions.js
+│   │   │   ├── prometheus-md.js
+│   │   │   ├── prompts.js
+│   │   │   ├── safety.js
+│   │   │   ├── state.js
+│   │   │   └── store.js
+│   │   ├── ui/
+│   │   │   ├── chat-search.js
+│   │   │   ├── composer.js
+│   │   │   ├── consent.js
+│   │   │   ├── context-meter.js
+│   │   │   ├── dom.js
+│   │   │   ├── drawer.js
+│   │   │   ├── palette.js
+│   │   │   ├── prefs.js
+│   │   │   ├── settings.js
+│   │   │   ├── tools-modal.js
+│   │   │   └── updater.js
 │   │   └── main.js
-│   ├── themes/               # _kit.js, index.js; theme dirs: _template/, aurora/, ember/, light/, midnight/, nord/, sakura/, terminal/
+│   ├── themes/
+│   │   ├── _template/
+│   │   │   └── theme.js
+│   │   ├── aurora/
+│   │   │   ├── theme.css
+│   │   │   └── theme.js
+│   │   ├── ember/
+│   │   │   ├── theme.css
+│   │   │   └── theme.js
+│   │   ├── light/
+│   │   │   ├── theme.css
+│   │   │   └── theme.js
+│   │   ├── midnight/
+│   │   │   ├── theme.css
+│   │   │   └── theme.js
+│   │   ├── nord/
+│   │   │   ├── theme.css
+│   │   │   └── theme.js
+│   │   ├── sakura/
+│   │   │   ├── theme.css
+│   │   │   └── theme.js
+│   │   ├── terminal/
+│   │   │   ├── theme.css
+│   │   │   └── theme.js
+│   │   ├── _kit.js
+│   │   └── index.js
 │   ├── index.html
-│   └── tests.html            # Frontend tests (50 tests as of 2026-12-08)
+│   └── tests.html
 ├── installer/
-│   ├── launcher.cs           # Native Windows launcher
-│   └── setup.iss             # Inno Setup installer definition
+│   ├── launcher.cs
+│   └── setup.iss
 ├── plugins/
 │   ├── code-intel/
-│   │   ├── lib/              # checkers.js, languages.js, project.js, symbols.js, tools.js, walk.js
+│   │   ├── lib/
+│   │   │   ├── checkers.js
+│   │   │   ├── languages.js
+│   │   │   ├── project.js
+│   │   │   ├── symbols.js
+│   │   │   ├── tools.js
+│   │   │   └── walk.js
 │   │   ├── plugin.json
 │   │   └── server.js
-│   ├── example-tool/         # Example plugin (plugin.json + server.js)
+│   ├── example-tool/
 │   │   ├── plugin.json
 │   │   └── server.js
 │   ├── git-auto-commit/
 │   │   ├── client.js
 │   │   └── plugin.json
 │   ├── mcp-filesystem/
-│   │   ├── package.json
 │   │   ├── package-lock.json
+│   │   ├── package.json
 │   │   ├── plugin.json
 │   │   └── server.js
 │   └── web-dev/
-│       ├── lib/              # audit.js, auto-reload.js, debug.js, layout.js, mock.js, overlay.js, page.js, process.js, project-info.js, serve.js, shots.js, state.js, tools.js
+│       ├── lib/
+│       │   ├── audit.js
+│       │   ├── auto-reload.js
+│       │   ├── debug.js
+│       │   ├── layout.js
+│       │   ├── mock.js
+│       │   ├── overlay.js
+│       │   ├── page.js
+│       │   ├── process.js
+│       │   ├── project-info.js
+│       │   ├── serve.js
+│       │   ├── shots.js
+│       │   ├── state.js
+│       │   └── tools.js
 │       ├── test/
 │       │   └── run.js
 │       ├── fixture.html
@@ -114,51 +200,53 @@ qwen-manual-Harness/
 │       ├── plugin.json
 │       └── server.js
 ├── providers/
-│   ├── deepseek/             # adapter.js, dom-hooks.js, metadata.js
-│   └── qwen/                 # adapter.js, dom-hooks.js, metadata.js
+│   ├── deepseek/
+│   │   ├── adapter.js
+│   │   ├── dom-hooks.js
+│   │   └── metadata.js
+│   └── qwen/
+│       ├── adapter.js
+│       ├── dom-hooks.js
+│       └── metadata.js
 ├── scripts/
+│   ├── apply-update.js
 │   ├── build-extension.js
-│   ├── build-windows.js      # Replaces the old installer/build.ps1
-│   ├── check-forge-imports.js  # Referenced by §14 reload map
+│   ├── build-windows.js
+│   ├── check-forge-imports.js
 │   ├── install-deps.js
 │   ├── launch-chrome.js
+│   ├── make-release.js
 │   └── ws-probe.js
 ├── server/
-│   ├── browser-control.js    # Generic local browser-control service
-│   ├── chrome-driver.js      # Agent registry and browser command routing
-│   ├── package.json
+│   ├── browser-control.js
+│   ├── chrome-driver.js
 │   ├── package-lock.json
-│   ├── platform.js           # Chrome/Bash discovery and process-tree helpers
+│   ├── package.json
+│   ├── platform.js
 │   ├── plugin-loader.js
 │   ├── plugin-registry.js
-│   ├── processes.js          # Managed process service
-│   ├── providers.js          # Provider list consumed by chrome-driver
-│   └── server.js             # Fastify bridge and HTTP/WebSocket routes
+│   ├── processes.js
+│   ├── providers.js
+│   ├── server.js
+│   └── update-check.js
 ├── tests/
 │   └── bridge.test.js
-├── ideas.txt                 # Project ideas / notes
+├── Funding.yml
+├── ideas.txt
 ├── LICENSE
-├── package.json
 ├── package-lock.json
-├── prometheus.exe            # Generated Windows launcher, when built
-├── prometheus.log            # Runtime log, created by launcher
-├── README.md
-└── token.txt                 # Runtime copy of the bridge token, created by launcher
+├── package.json
+└── README.md
+```
 
-`extension/ai-bundle.js` is generated by `scripts/build-extension.js`. The Windows executable, log, and token copy are generated/runtime files, not source modules.
+**New since Rev47:** `forge/js/ui/updater.js`, `scripts/apply-update.js`, `scripts/make-release.js`, `server/update-check.js`, and root `Funding.yml`. Each theme directory carries `theme.css` + `theme.js`; `_template/` carries `theme.js` only. `installer/` contains only `launcher.cs` and `setup.iss` (the old `build.ps1` is gone; `scripts/build-windows.js` replaces it).
 
-The Windows harness test workspace was separate from the application repository:
+**Generated / runtime files (not source modules, may be absent from a clean listing):** `extension/ai-bundle.js` (generated by `scripts/build-extension.js`; do not edit directly), `node_modules/` at root/server/plugins, `installer/stage/` and `installer/dist/` (build output), `prometheus.exe` / `prometheus.log` / `token.txt` (Windows launcher artifacts, present only when built/run), and `<appRoot>/.prometheus-release.json` (written after the first applied update; a dotfile, so it does not appear in the supplied tree).
 
-`C:\Users\Picka\Desktop\test ai run`
+**Test workspaces:**
 
-That test workspace began empty. The capability run created or populated these four files:
-
-- `HARNESS_TEST_REPORT.txt` — final Windows harness capability report.
-- `PROMETHEUS.md` — project memory written by the memory checkpoint mechanism.
-- `harness_probe.js` — 23-line Node environment/output probe.
-- `harness_math.js` — 13-line module with `add()`, `Counter`, and `selfTest()`.
-
-These four files are test-workspace artifacts. The run does not report edits to Prometheus application source files.
+- The 2026-12-07 harness capability run used a *separate* workspace, `C:\Users\Picka\Desktop\test ai run`, which began empty and gained `HARNESS_TEST_REPORT.txt`, `PROMETHEUS.md`, `harness_probe.js`, `harness_math.js`. That run did not edit application source.
+- The 2026-12-08 updater self-update test ran against the **application checkout itself** at `C:\Users\Picka\Desktop\myHarness\qwen-manual-Harness` (the updater only ever touches the app folder, never a user project). After the verified apply, that checkout's `package.json` reads **1.0.1** (stamped by the bundle).
 
 ## 4. Platform support and running the project
 
@@ -166,7 +254,7 @@ These four files are test-workspace artifacts. The run does not report edits to 
 
 The recorded development environment is Arch Linux, KDE Plasma, and Wayland, using real Google Chrome with a dedicated `~/.prometheus-chrome` profile. The old `qwen-bridge` user systemd unit must remain disabled because it holds port 4321.
 
-Install dependencies in the root, server, and plugin directories as applicable. Start with:
+Install dependencies in the root, server, and plugin directories as applicable (or `npm run deps`, which runs `scripts/install-deps.js`). Start with:
 
 ```bash
 npm start
@@ -184,14 +272,14 @@ Quit existing Chrome instances before launching so the intended profile and flag
 
 W1 is verified on Windows 10/11.
 
-- `scripts/launch-chrome.js` locates Chrome and starts the bridge and Chrome.
+- `scripts/launch-chrome.js` locates Chrome and starts the bridge and Chrome. **Step 0 applies any staged, hash-verified update before the bundle rebuild and bridge start** (updater stage B).
 - `server/platform.js` locates Git Bash (`bash.exe`).
 - Windows commands run through Git Bash rather than `cmd.exe` or PowerShell.
 - Windows process-tree termination uses `taskkill /F /T /PID`.
-- `installer/launcher.cs` is the native launcher. It uses a Windows job object for process-tree cleanup, can hide the console, writes `prometheus.log`, creates `token.txt`, and supports `--console` for debugging.
-- `installer/setup.iss` and `installer/build.ps1` build the Inno Setup installer. The installer checks for Node.js, Git, and Chrome, installs to a user-selected directory (default `%LOCALAPPDATA%\Prometheus`), and provides optional shortcuts.
+- `installer/launcher.cs` is the native launcher. It runs `node scripts\launch-chrome.js`, uses a Windows kill-on-close job object for process-tree cleanup, can hide the console, writes `prometheus.log`, creates `token.txt`, and supports `--console` for debugging. It resolves the app dir as `<exe>\prometheus\` (installed) or `<exe>\` (clone).
+- **`installer/setup.iss` + `scripts/build-windows.js`** build the Inno Setup installer (the old `installer/build.ps1` was removed). `build-windows.js` compiles `launcher.cs` with csc, stages the app tree (excluding `node_modules`, `.git`, `stage`, `dist`, `.vscode`, `prometheus.exe`, `token.txt`, `prometheus.log`, `ai-bundle.js`, `.prometheus-release.json`), and compiles `install.exe`. The installer checks for Node.js, Git, and Chrome, installs to a user-selected directory (default `%LOCALAPPDATA%\Prometheus`), and provides optional shortcuts. `AppVer` now comes from `package.json` via ISCC `/DAppVer=` (guarded by `#ifndef` in `setup.iss`).
 
-Install/start commands from the previous handoff:
+Install/start commands:
 
 ```powershell
 npm install
@@ -210,7 +298,7 @@ npm start
 npm run build:windows
 ```
 
-The installer build, install, and uninstall flow was recorded as successful on Windows 10/11.
+The installer build, install, and uninstall flow was recorded as successful on Windows 10/11. A fresh `npm run build:windows` run after the replacement was **not reported** this session (see §10 audit).
 
 ### First-run sequence
 
@@ -245,6 +333,7 @@ A failed or partial capture is not parsed as a complete response; Forge presents
 - AI tabs use the restricted input-oriented CDP surface. Full CDP is reserved for local development surfaces opened through the browser-control tools.
 - The command allowlist and blocklist are guardrails, not a shell sandbox. Interpreters such as Node can execute code.
 - UI plugins execute in the Forge environment and are trusted code; `new Function` is not a sandbox.
+- **Updater:** release metadata and the update bundle are untrusted. Every file is SHA-256-verified at prepare time and again at apply time; paths pass `safeRel()`; the GitHub asset digest is pinned when present. The GitHub token is stored bridge-side only, never returned to Forge (only `hasToken`), never in localStorage or prompt context. All `/update/*` routes are token-protected. The updater never touches a user project folder.
 
 ## 6. Forge UI, state, and prompt pipeline
 
@@ -252,7 +341,7 @@ A failed or partial capture is not parsed as a complete response; Forge presents
 
 - Left sidebar: projects, file tree, and footer controls for palette, Settings, and Tools & plugins.
 - Main column: top bar, chat, composer, and bottom workspace drawer. There is no right sidebar; `#rightSidebar` is the drawer host.
-- Chat actions such as approval gates, questions, dock status, needs-you, paste-reply, prompts, reports, and permission cards appear in the chat action host.
+- Chat actions such as approval gates, questions, dock status, needs-you, paste-reply, prompts, reports, permission cards, and **update cards (update-available / update-consent / update-staged)** appear in the chat action host.
 - Drawer tabs: Reply, Activity, Terminal. `Ctrl+J` toggles the drawer.
 - Main shortcuts: `Ctrl+B` sidebar, `Ctrl+J` drawer, `Ctrl+K` command palette, `Ctrl+F` chat search, `Ctrl+L` focus composer, `Esc` closes modal/search/palette.
 
@@ -326,7 +415,7 @@ Input is sent through trusted Chrome/CDP input operations: click, text insertion
 
 Provider knowledge belongs in `providers/<id>/metadata.js`, `adapter.js`, and optional `dom-hooks.js`. The extension manifest must include the provider origin in the relevant host/content-script/web-accessible-resource matches. Generic code must not hard-code provider selectors or page behaviour.
 
-## 8. Bridge, commands, and filesystem permissions
+## 8. Bridge, commands, filesystem permissions, and updater
 
 ### Bridge routes
 
@@ -336,6 +425,7 @@ The recorded bridge routes include:
 - `POST /read`, `/write`, `/run`
 - `POST /run/:jobId/signal`
 - Plugin routes and `/api/tools` registry/execution routes
+- **Updater:** `GET /update/status`; `POST /update/config`, `/update/check`, `/update/prepare`, `/update/quit`
 - WebSocket `/agent-ws`
 - Static Forge files
 
@@ -352,8 +442,26 @@ The recorded bridge routes include:
 - `/write` and `/read` are limited to the project root and user-approved additional directories.
 - The server revalidates additional directories and retains path traversal, `.git`, symlink, dot-file, and size checks.
 - The permission preference is stored under `prometheus-permissions` with `manual` or `auto` mode, an `additionalDirectories` list (read & write folders), and a `readDirectories` list (read-only folders, added by B3).
-- Manual mode requests approval for out-of-project writes, patches, and reads; auto mode only permits configured folders and shows no consent cards. Dangerous commands remain blocked in both modes. B3 (2026-12-08, superseding the earlier refuse-only read decision): a write/patch consent remembers the folder in the write list; a read consent remembers it in the read-only list and never grants write access. Write access implies read access. Read requests send the union of read-only and write folders; write requests send only the write list. The server validates each route's list independently (no server change was needed for B3).
+- Manual mode requests approval for out-of-project writes, patches, and reads; auto mode only permits configured folders and shows no consent cards. Dangerous commands remain blocked in both modes. B3 (2026-12-08): a write/patch consent remembers the folder in the write list; a read consent remembers it in the read-only list and never grants write access. Write access implies read access. Read requests send the union of read-only and write folders; write requests send only the write list. The server validates each route's list independently.
 - Windows client-side absolute-path recognition (W2) is implemented and verified on Windows 2026-12-08; see §10. Linux smoke test pending.
+
+### GitHub updater (implemented 2026-12-08)
+
+**Config (bridge-side):** `~/.config/qwen-cockpit/update-config.json` holds `{ repo, token, autoCheck, lastCheck }`. Default repo `70David70/qwen-manual-Harness`, editable in Settings → Updates (accepts `owner/repo` or a full GitHub URL). The optional GitHub token is a fine-grained PAT (this repo only, **Contents: Read**) needed only while the repo is private; it is never returned to Forge (status exposes `hasToken` only), never logged, never in localStorage or prompts. The config folder is already refused as an additional directory, so AI reads cannot reach it.
+
+**Check (stage A):** `GET /repos/{owner}/{repo}/releases/latest`; a 404 is disambiguated by a repo probe (private/no-token vs no-releases). The tag is compared (semver, optional `v` and prerelease) against the root `package.json` version. The automatic check rides the `bridge-authenticated` event and is throttled to once per hour; the manual "Check now" always hits GitHub live. Result fields include `isGitCheckout` and `hasBundle`.
+
+**Card:** "View release" is always offered. "Update now…" appears only when the release carries an asset named `prometheus-update-*.json` (`hasBundle`). GitHub's auto-added `Source code (zip)/(tar.gz)` archives are ignored (they are not in the API `assets` array and would not match the name filter). **"Later" suppresses only the automatic card for that version; a manual check always re-shows the card** (dismissal fix, 2026-12-08).
+
+**Prepare (stage B):** re-checks live; refuses a git checkout with 409 unless `allowGitOverride` is set; downloads the asset via its API URL with `Accept: application/octet-stream` (+ token for private repos); pins GitHub's asset `digest` when present (older assets are `null`); validates the bundle (`format: 1`, version matches tag, `safeRel` paths, caps 25 MB bundle / 2 MB file / 4000 files); verifies every file's SHA-256; stages to `update-stage/<version>/files/` + `manifest.json`; computes deletions from the previous `.prometheus-release.json`; writes `pending.json` keyed by `realpath(appRoot)`.
+
+**Apply (`scripts/apply-update.js`, launch-chrome step 0):** runs only if `pending.appRoot` matches this root; re-verifies every staged hash; re-checks the git guard; backs up overwritten/deleted files to `update-backup/<from>-<timestamp>/` (3 newest kept); swaps files; applies deletions; writes `.prometheus-release.json`; runs `install-deps.js` only if a `package.json`/lock hash actually changed; writes `update-result.json`; rolls back on swap failure; startup continues with old/rolled-back files on any failure. Nothing runs while the server is live.
+
+**Quit:** `POST /update/quit` exits cleanly so the launcher closes the tree; the user restarts and the staged update applies before startup. Forge surfaces `lastApply` (toast) and `pending` (staged card) on the next authenticated connection.
+
+**Packaging (`scripts/make-release.js`):** walks the repo with the build-windows exclusions plus dot-entries, stamps the release version into the bundle's copy of `package.json`, stores each file as utf8 (or base64 for non-UTF-8 bytes) with its SHA-256, and writes `installer/dist/prometheus-update-v<version>.json`. `--version X.Y.Z` overrides the stamp for testing. Attach that one file to a GitHub release tagged `v<version>`.
+
+**Verified live 2026-12-08 on Windows; see §10.** Linux and several edge paths remain untested.
 
 ## 9. Plugins and browser-control tools
 
@@ -384,15 +492,13 @@ The browser-control plane is restricted to local development URLs. It refuses th
 
 ### Existing Prometheus test suites
 
-The previous Rev42 handoff recorded these suite results:
-
-| Suite | Recorded result | Note |
+| Suite | Last verified result | Note |
 |---|---:|---|
-| Bridge (`node tests/bridge.test.js`) | 33/33 | Re-run 2026-12-08 on Windows after W2 server hardening |
-| Forge (`forge/tests.html`) | 50/50 | Re-run 2026-12-08 on Windows after B3 (3 new read-consent tests, on top of 6 W2 path tests) |
-| Web-dev (`node plugins/web-dev/test/run.js`) | 79/79 | Recorded as verified in Rev42; Rev41 had an earlier pre-run note |
+| Bridge (`node tests/bridge.test.js`) | 33/33 | Verified 2026-12-08 after W2. **7 updater tests added (expected 40/40); re-run not reported.** |
+| Forge (`forge/tests.html`) | 50/50 | Verified 2026-12-08 after B3. Updater UI changes added no new Forge tests; re-run after updater not reported. |
+| Web-dev (`node plugins/web-dev/test/run.js`) | 79/79 | Recorded as verified in Rev42. |
 
-The 2026-12-07 Windows harness capability run below did not execute these three application test suites. Its browser-control check was `web_cdp_probe`.
+The 2026-12-07 Windows harness capability run did not execute these three application suites. Its browser-control check was `web_cdp_probe`.
 
 ### Windows harness capability test — 2026-12-07
 
@@ -422,21 +528,20 @@ The run systematically probed the environment, file operations, code tools, patc
 
 | Finding | Result | Details |
 |---|---|---|
-| F-001 | Resolved by design/documentation | `cmd`, PowerShell, PowerShell cmdlets, and `py` are not in the command whitelist. Commands in this Windows harness run through MSYS2 Git Bash; the command environment is documented in `sections.js`. |
-| F-002 | Resolved by design/documentation | Git Bash uses POSIX `/c/...` paths while Node reports Windows `C:\...` paths. The bridge is recorded as normalizing paths internally. |
-| F-003 | Environment fact | Python is not installed in the test environment; `python` is the Microsoft Store alias. Node v26.13.1 is available and was used for scripts. |
-| F-004 | Fixed and verified 2026-12-08 | STDERR now carries only the process's real stderr. Forge's hints moved to a labelled `FORGE NOTES` section. Verified with the deterministic paste-reply test below. |
-| F-005 | Fixed and verified 2026-12-08 | Failed commands now report a `CHECKS` section naming each annotation's result (exit-code vs verify). Pass/fail semantics unchanged: expect-failure + verify-mismatch is still FAILED, correctly. |
-| F-006 | Cause confirmed in source and removed 2026-12-08 | The old `summarizeError()` fell back to stdout when stderr was empty (`stderr || stdout`), printing stdout under STDERR. Replaced by hints-only `diagnosisHints()`. Verified: stdout appears only under STDOUT. |
+| F-001 | Resolved by design/documentation | `cmd`, PowerShell, PowerShell cmdlets, and `py` are not in the command whitelist. Commands run through MSYS2 Git Bash; the command environment is documented in `sections.js`. |
+| F-002 | Resolved by design/documentation | Git Bash uses POSIX `/c/...` paths while Node reports Windows `C:\...` paths. The bridge normalizes paths internally. |
+| F-003 | Environment fact | Python is not installed; `python` is the Microsoft Store alias. Node v26.13.1 was used for scripts. |
+| F-004 | Fixed and verified 2026-12-08 | STDERR carries only the process's real stderr. Forge's hints moved to a labelled `FORGE NOTES` section. |
+| F-005 | Fixed and verified 2026-12-08 | Failed commands report a `CHECKS` section naming each annotation's result. Pass/fail semantics unchanged. |
+| F-006 | Cause confirmed and removed 2026-12-08 | The old `summarizeError()` fell back to stdout when stderr was empty. Replaced by hints-only `diagnosisHints()`. |
 
 **Additional observations:**
 
 - The initial empty `repo_map` was correct because the test directory was empty at that point.
-- `repo_map` indexes text and Markdown files; its `0 lines` display for those files refers to code/symbol lines, not their full text length.
-- Native text writes produced LF line endings. The patch test used LF matching; CRLF-file patching was not tested.
-- `get_system_time` agreed with the Node clock and reported timezone. The `Z` suffix represented UTC.
-- `search_code` truncates long displayed matches with an ellipsis; the underlying file content was read separately.
-- The test run showed a successful patch and positive command-verification paths; the negative-verification findings F-004/F-005 were fixed on 2026-12-08 (below).
+- `repo_map` indexes text and Markdown files; its `0 lines` display refers to code/symbol lines, not full text length.
+- Native text writes produced LF line endings. CRLF-file patching was not tested.
+- `get_system_time` agreed with the Node clock and reported timezone; the `Z` suffix represented UTC.
+- `search_code` truncates long displayed matches with an ellipsis.
 
 **Uncompleted edge-case tests:**
 
@@ -444,72 +549,125 @@ The run systematically probed the environment, file operations, code tools, patc
 - Operator-filter behaviour for `&&`, `|`, and `>`; the current command rules prevented direct tests.
 - Shell statelessness by testing `cd` persistence and the 120-second process-tree kill.
 
-The capability test campaign is marked **DONE** in `PROMETHEUS.md` and `HARNESS_TEST_REPORT.txt`. The three edge cases above remain untested. F-004/F-005/F-006 were resolved on 2026-12-08 (next subsection).
+The capability test campaign is marked **DONE** in `PROMETHEUS.md` and `HARNESS_TEST_REPORT.txt`. The three edge cases above remain untested.
 
 ### Verify-reporting fix — 2026-12-08
 
-**Change:** `forge/js/agent/loop.js` only. `loopRunCommands` records `exitOk` and `ran` per result; `summarizeError` replaced by hints-only `diagnosisHints`; the command report now shows real stderr only, a `CHECKS (which annotation failed)` section on failure, and a labelled `FORGE NOTES` section for Forge's hints. Failed-command output uses the configured output-lines clipping instead of a hard 40-line tail. Circuit breaker, permissions, and pass/fail semantics unchanged.
+**Change:** `forge/js/agent/loop.js` only. `loopRunCommands` records `exitOk` and `ran` per result; `summarizeError` replaced by hints-only `diagnosisHints`; the command report shows real stderr only, a `CHECKS (which annotation failed)` section on failure, and a labelled `FORGE NOTES` section. Failed-command output uses the configured output-lines clipping. Circuit breaker, permissions, and pass/fail semantics unchanged.
 
-**Verification (Windows, `C:\Users\Picka\Desktop\test ai run`):** Forge suite re-run 41/41. Deterministic paste-reply test wrote `verify_probe.js` (prints one line, exits 3) and ran three annotated commands:
+**Verification (Windows, `test ai run`):** Forge suite re-run 41/41. Deterministic paste-reply test wrote `verify_probe.js` (prints one line, exits 3) and ran three annotated commands:
 
 1. Plain run → FAILED; `CHECKS: exit-code check [exit 0]: FAILED (got 3)`; STDERR `(empty)`.
 2. `(expect failure) (verify "hello from probe")` → success; combined-label parsing confirmed.
 3. `(expect failure) (verify "NOT_PRESENT_XYZ")` → FAILED; `CHECKS: exit-code PASSED (got 3)`, `verify FAILED`; STDERR `(empty)`.
 
-"hello from probe" appeared only under STDOUT in all three (F-006 removed). The report matched the predicted output exactly.
+"hello from probe" appeared only under STDOUT in all three (F-006 removed).
 
-**Not yet exercised:** the `FORGE NOTES` branch live (no hint pattern matched the probe output); a Linux re-run (the change is platform-independent).
-
-**W2 observations from the same test:** the approval-gate display joins `root + '/' + relative`, producing mixed separators on Windows (display-only; the write succeeded). `askOutsidePermission` extracts the parent folder with `lastIndexOf("/")`, which mishandles backslash-only paths. Both were addressed in W2 (below).
+**Not yet exercised:** the `FORGE NOTES` branch live; a Linux re-run (platform-independent change).
 
 ### W2 — Windows client-side path validation — 2026-12-08
 
-**Change:** new pure helper module `forge/js/core/paths.js` (`isAbsolutePath`, `normalizePath`, `stripTrailingSlash`, `isDriveRoot`, `pathInside`). Wired into `permissions.js` (addDirectory accepts drive-letter paths and refuses drive roots; isPathAllowed/getAllowedDirs are separator- and case-aware for drive paths), `safety.js` (classifyAction), `filesystem.js` (bridgeWrite/bridgeRead outside detection — Windows absolute paths are no longer silently rewritten into project-relative paths), `bridge.js` (fetchFileContent attaches allowed folders for Windows outside reads), `retrieval.js` (prepareToolArgs/readFileSpec), and `loop.js` (askOutsidePermission folder extraction; approval-card display joins with the root's native separator). Server: `validateAdditionalDirs` now checks `..` on separator-normalised text and refuses the home folder by resolved path, closing a backslash-`..` bypass found by source review (not live-exploited).
+**Change:** new pure helper module `forge/js/core/paths.js` (`isAbsolutePath`, `normalizePath`, `stripTrailingSlash`, `isDriveRoot`, `pathInside`). Wired into `permissions.js`, `safety.js`, `filesystem.js`, `bridge.js`, `retrieval.js`, and `loop.js`. Server: `validateAdditionalDirs` checks `..` on separator-normalised text and refuses the home folder by resolved path, closing a backslash-`..` bypass found by source review (not live-exploited).
 
-**Verification (Windows, `test ai run` workspace):** Forge suite 47/47 (6 new path tests); bridge suite 33/33 after server restart. Live: an outside write to a non-allowed folder raised the consent card; Allow & remember wrote to the real outside folder with no project nesting; Refuse produced a permission-denied report. An outside read from an allowed folder succeeded via `read_files`; an outside read from a non-allowed folder was refused by the server with a clear reason. The approval card shows clean Windows separators.
+**Verification (Windows, `test ai run`):** Forge suite 47/47 (6 new path tests); bridge suite 33/33 after server restart. Live: outside write consent (Allow & remember wrote to the real outside folder; Refuse produced a permission-denied report); outside read from an allowed folder succeeded; outside read from a non-allowed folder was refused with a clear reason; approval card shows clean Windows separators.
 
-**Design notes:** out-of-project reads were refused unless the folder was pre-allowed — no consent card for reads at this point (superseded by B3 below: reads now ask in manual mode). The AI can ask the user to allow the folder (`/add-dir`). Drive-letter paths on Linux are now refused instead of silently redirected into the project (safer). POSIX case-sensitivity and boundary checks are preserved. Rare edge: POSIX filenames containing literal backslashes are separator-normalised in the write path (pre-existing behaviour).
+**Design notes:** out-of-project reads were refuse-only at this point (superseded by B3). Drive-letter paths on Linux are refused instead of silently redirected. POSIX case-sensitivity and boundary checks preserved.
 
 **Pending:** Linux smoke test (50/50 Forge, 33/33 bridge, one relative write + one in-project read, one outside-read consent) on the Arch machine.
 
 ### B3 — read/write consent separation — 2026-12-08
 
-**Decision (user chose B3):** out-of-project reads get their own consent card. A read consent grants READ access only and never grants write access. Write access still implies read (pre-B3 behaviour), so no stored-data migration was needed. This supersedes the Rev45 "refuse-only reads, no read card" decision.
+**Decision:** out-of-project reads get their own consent card granting READ only; write access still implies read. Supersedes the Rev45 refuse-only read decision.
 
-**Change (client-only; the server already validates read and write folder lists per route):**
-- `permissions.js`: shared `validateDirInput`; new read-only store `readDirectories` with `getReadDirs`/`addReadDir`/`removeReadDir`; `isReadAllowed` (project + read-only + write folders); `getReadAccessDirs` (union sent with read requests). Write list (`additionalDirectories`) unchanged.
-- New `forge/js/ui/consent.js`: the consent card extracted from `loop.js` so the write path and read path share it without a circular import. Write/patch variant remembers the write list; read variant is labelled read-only and remembers the read-only list.
-- `loop.js`: imports the shared card (write/patch behaviour unchanged).
-- `bridge.js`: `loadRequestedFiles` asks a read-only consent for outside reads in manual mode only; refused reads are reported as "user refused read consent". `fetchFileContent` sends `getReadAccessDirs()`.
-- `filesystem.js`: `bridgeRead` sends `getReadAccessDirs()`; `bridgeWrite` still sends the write list only.
-- `sections.js`: the prompt advertises "ALLOWED OUTSIDE FOLDERS — READ AND WRITE" and "READ-ONLY OUTSIDE FOLDERS" separately (a folder in both lists shows only as read & write).
-- `settings.js`: Permissions shows two lists (read & write, read-only) with Remove for each; the manual Add row is labelled read & write.
+**Change (client-only):** `permissions.js` read-only store (`getReadDirs`/`addReadDir`/`removeReadDir`, `isReadAllowed`, `getReadAccessDirs`); new `forge/js/ui/consent.js` shared card; `loop.js` imports it; `bridge.js` asks read-only consent for outside reads in manual mode and sends `getReadAccessDirs()`; `filesystem.js` `bridgeRead` sends the read union, `bridgeWrite` the write list; `sections.js` advertises the two folder categories; `settings.js` shows two lists.
 
-**Verification (Windows, `test ai run` workspace):** Forge suite 50/50 (3 new B3 tests: read-only consent grants read not write; write consent implies read; read-access union). Live: write-consent regression passed; an outside read raised the read-only card, Allow loaded the file, and a subsequent write to the same folder still raised a separate write card (read did not grant write); Settings lists and removes read-only folders; the prompt shows both folder categories; in auto mode an outside read is refused with no card, while manual mode asks.
+**Verification (Windows, `test ai run`):** Forge suite 50/50 (3 new B3 tests). Live: write-consent regression passed; outside read raised the read-only card, Allow loaded the file, a subsequent write to the same folder still raised a separate write card; Settings lists/removes read-only folders; prompt shows both categories; auto mode refuses outside reads with no card.
 
-**Known limitations (recorded, not fixed):** allowed folders must already exist on disk — the server refuses a non-existent allowed folder, and one stale non-existent entry blocks all outside writes until it is created or removed (this caused a false "refused" report during testing; the fix was creating the folder). Settings has no manual "add read-only folder" button (the read card adds them). Test artifacts on the Desktop: `w2-outside`, `w2-step2`, `w2-read`, `w2-auto` (safe to delete; remove their permission entries too).
+**Known limitations (recorded, not fixed):** allowed folders must already exist on disk; one stale non-existent entry blocks all outside writes until created or removed. Settings has no manual "add read-only folder" button. Desktop test artifacts `w2-outside`, `w2-step2`, `w2-read`, `w2-auto` are safe to delete (remove their permission entries too).
+
+### GitHub updater — 2026-12-08
+
+**Stage A (check/notify/config):** implemented and **user-verified** ("everything works, A is verified"). Settings → Updates section, repo + optional bridge-side token, automatic check on open, manual "Check now", update-available chat card.
+
+**Stage B (bundle/verify/stage/apply):** implemented and **user-verified end-to-end** ("it updated and ran successfully"). Live self-update on Windows at `C:\Users\Picka\Desktop\myHarness\qwen-manual-Harness`:
+
+- `node scripts/make-release.js --version 1.0.1` produced `installer/dist/prometheus-update-v1.0.1.json` — **141 files, 1,451,580 raw bytes, 1,553,719-byte JSON**.
+- The bundle was attached to the GitHub **v1.0.1** release (the only uploaded asset; GitHub's auto source archives are ignored by the updater).
+- Flow exercised: Check now → "Update now…" → consent → Download & verify → staged card → Quit → restart → apply-on-launch → app ran.
+- Because the bundle was built from the then-current source, the only real content change was the stamped `package.json` (1.0.0 → 1.0.1); `install-deps.js` ran because that hash changed. A backup was kept.
+- **User-confirmed; the exact `prometheus.log` excerpt (`[update] applied v1.0.1 …`) was not pasted.** Post-update sanity items (`.prometheus-release.json` present, backup folder present, "Later" fix survived the overwrite) were requested but **not directly confirmed**.
+
+**"Later" dismissal bug + fix:** "Later" stored `prometheus-update-dismissed=<version>`, and `showUpdateCard` refused that version even on a manual check. Fixed: `showUpdateCard(result, { force: true })` from the manual "Check now" path bypasses the dismissal and re-shows the card at the top; the automatic path keeps the dismissal. Card re-appearance on manual check was observed indirectly; the full 4-step regression was not explicitly re-reported.
+
+**`hasBundle` gate (explained, not a bug):** "Update now…" only appears when the GitHub release itself carries a `prometheus-update-*.json` asset. A locally built bundle that has not been attached does not enable the button.
+
+**Predicted stale-cache issue (`refreshCached`):** a cached check result stores `current`/`newer` as of check time; after a self-update, a throttled auto-check within the hour could report "update available" for the version just installed. A fix (re-derive cached results against the on-disk version in `/update/status` and the throttled branch) was **delivered 2026-12-08; application and verification not confirmed.**
+
+**Updater items still untested / unverified:**
+
+- Bridge suite re-run (expected 40/40) and Forge suite re-run (50/50) after the updater + dismissal fix.
+- Negative path: tampered bundle → "Hash mismatch in bundle" refusal.
+- Second-update deletion path (needs a v1.0.2 that drops a file; the first update deletes nothing).
+- Rollback and `depsFailed` branches.
+- Git-checkout override consent path (depends whether the app folder has `.git`).
+- Linux end-to-end (W2 smoke + updater).
+- `refreshCached` fix confirmation.
+
+### `build.ps1` → `build-windows.js` replacement audit — 2026-12-08
+
+**Verdict: no functional break found.** Verified against every consumer of the build output plus a staging simulation (104 files staged from the recorded tree; all exclusions correct):
+
+- `setup.iss` `[Files]` (`stage\prometheus.exe`, `stage\app\*`) matches the script's output layout; `OutputDir=dist` matches the post-ISCC check.
+- `launcher.cs` resolves `<exe>\prometheus\scripts\launch-chrome.js`; the staged tree satisfies it.
+- `setup.iss` postinstall `node scripts\install-deps.js` is staged and handles root/server/plugins.
+- Exclusions: no `stage/` recursion, no `node_modules` at any depth, no `.git`/`.vscode`, no generated exe/log/token/ai-bundle. `ai-bundle.js` is excluded because the launcher rebuilds it at start.
+- `package.json` wires `"build:windows": "node scripts/build-windows.js"`. csc.exe (.NET Framework 4.x) ships with Windows 10/11.
+
+**Findings:**
+
+| ID | Finding | Disposition |
+|---|---|---|
+| A1 | `setup.iss` header still named `installer/build.ps1` | **Fixed** (comment now names `scripts/build-windows.js`) |
+| A2 | Handoff §4 still named `installer/build.ps1` | **Fixed in Rev48**; README grep for `build.ps1` still **unverified** |
+| A3 | `setup.iss` hardcoded `AppVer "1.0.0"` (drift risk vs `package.json`) | **Fixed**: ISCC `/DAppVer=` from `package.json`, `#ifndef` guard |
+| A4 | Inno silent `--install` upgrade overwrites but never deletes removed files | Recorded: an installed copy may still contain an old `installer/build.ps1`; updater manifest-deletions address this for bundle updates |
+| A5 | Silent refresh flashes a console (`SW_SHOW`) during `install-deps.js` | Cosmetic; not touched |
+
+**Empirical confirmation pending:** a fresh `npm run build:windows` run was not reported. The recorded W1 installer success is the only observed evidence and is not explicit about whether it used the replacement.
 
 ## 11. Open items and planned work
 
-The previous roadmap is retained here once, in execution order. Completed Qwen send-button and docking work is no longer listed as a blocker.
+Roadmap in execution order:
 
-1. **F-004/F-005 — DONE (2026-12-08):** verify-failure reporting fixed in `forge/js/agent/loop.js` and verified on Windows; F-006's cause was confirmed and removed in the same change. See §10. W2 is now the next item.
-2. **W2 — DONE (2026-12-08):** Windows client-side path validation implemented and verified on Windows (client checks, read path, approval-card display, server `validateAdditionalDirs` hardening). See §10. Linux smoke test pending. The GitHub updater is now the next item.
-3. **GitHub updater:** implement the previously documented design using `scripts/update-check.js` and Settings integration. The design compares a GitHub release manifest and file hashes. It is not implemented.
-4. **PowerShell terminal:** implement the previously documented terminal option in the workspace drawer, with shell selection and bridge integration. It is not implemented.
+1. **F-004/F-005 — DONE (2026-12-08):** verify-failure reporting fixed and verified on Windows; F-006 removed in the same change. See §10.
+2. **W2 — DONE (2026-12-08):** Windows client-side path validation implemented and verified. Linux smoke test pending.
+3. **GitHub updater — DONE (2026-12-08):** stages A and B implemented and user-verified on Windows (live self-update to v1.0.1). See §8/§10. **Pending follow-ups:** confirm the `refreshCached` fix; re-run bridge (40/40) and Forge (50/50) suites; negative hash test; second-update deletion test; rollback/depsFailed paths; git-override path; Linux end-to-end; fresh `npm run build:windows`.
+4. **PowerShell terminal — NEXT:** implement the previously documented terminal option in the workspace drawer, with shell selection and bridge integration. Not implemented. Files needed: `forge/js/ui/drawer.js`, `server/platform.js`, terminal-related parts of `server/processes.js`.
 5. **Swarm / multi-agent mode:** continue from the recorded agent registry and provider-picker work. Multi-agent orchestration, worker prompts, and account pooling are not complete.
-6. **Additional providers:** Claude, Gemini, and other providers remain future additions if needed; no implementation is recorded.
+6. **Additional providers:** Claude, Gemini, and others remain future additions if needed; no implementation is recorded.
 
 ## 12. Remaining known technical notes
 
-These are previously recorded items that have not been marked resolved by the latest run. They are not Qwen send-button or docking blockers.
+Previously recorded items not marked resolved:
 
-- Captured replies may lose closing code fences; this was observed once. `dom-utils.js` `toMarkdown` was the recorded suspect.
+- Captured replies may lose closing code fences; observed once. `dom-utils.js` `toMarkdown` was the recorded suspect.
 - `forceComplete` can allow a stable virtualized capture to finish even if content is incomplete; watch for truncated files.
 - DeepSeek selectors depend on changing class names. DeepSeek's Chrome-driver flow remains unverified end-to-end.
 - Manual project changes in Qwen's New Chat UI are not detected mid-session; `/fresh` is the recorded command path.
 - The MCP filesystem package version pinning and child-process cleanup after a hard kill remain unverified.
 - Git auto-commit behaviour was not fully resolved in the previous review because the plugin client source was not supplied there.
+
+Updater operational notes (new):
+
+- **The bundle is a snapshot of the tree at `make-release` time.** Any edit made after that command is replaced by the bundle on update (a backup is kept). Workflow: finish edits → bump `package.json` → `make-release` → tag + attach → update. For a dev checkout, `git pull` is usually better; the updater is primarily for installed copies.
+- Updates apply only via the normal launcher start; `npm run server` alone never applies a staged update.
+- The first update deletes nothing; deletions only ever come from the previous `.prometheus-release.json` manifest, filtered by `safeRel()`. User-created files, dotfiles, and anything outside the app folder are never deleted.
+- A private repo needs a fine-grained PAT (Contents: Read); GitHub returns 404 for unauthenticated private resources.
+- The automatic check is throttled to once per hour; "Later" suppresses only the automatic card for that version.
+- The GitHub asset `digest` is optional (assets uploaded before the feature have `null`).
+- An Inno silent upgrade leaves orphan files (e.g. an old `installer/build.ps1` in an installed copy).
+- `README.md` may still reference `build.ps1` — grep it; **unverified**.
+- The app checkout is now at `package.json` 1.0.1 (stamped by the test self-update). The GitHub v1.0.1 release is a test artifact built from identical source; the next real release should bump to 1.0.2.
 
 ## 13. Compatibility identifiers
 
@@ -517,7 +675,7 @@ These existing names are load-bearing for stored user data and inter-component c
 
 **localStorage keys:**
 
-`qwen-cockpit-settings`, `qwen-prompt-cockpit-v1`, `qwen-prompt-cockpit-global-v1`, `cockpit-plugin-<id>`, `prometheus-ui-layout`, `prometheus:landing-url:<project>`, `prometheus-theme`, `prometheus-prefs`, `prometheus-prompt-history`, `prometheus-draft:<project>`, `prometheus-drawer-h`, `prometheus-context`, `prometheus-permissions`.
+`qwen-cockpit-settings`, `qwen-prompt-cockpit-v1`, `qwen-prompt-cockpit-global-v1`, `cockpit-plugin-<id>`, `prometheus-ui-layout`, `prometheus:landing-url:<project>`, `prometheus-theme`, `prometheus-prefs`, `prometheus-prompt-history`, `prometheus-draft:<project>`, `prometheus-drawer-h`, `prometheus-context`, `prometheus-permissions`, **`prometheus-update-dismissed`**, **`prometheus-update-apply-seen`**.
 
 **IndexedDB:**
 
@@ -526,10 +684,11 @@ These existing names are load-bearing for stored user data and inter-component c
 
 **Environment and runtime paths:**
 
-- Bridge token on Linux: `~/.config/qwen-cockpit/bridge-token`.
+- Bridge token: `~/.config/qwen-cockpit/bridge-token`.
 - Chrome profile on Linux: `~/.prometheus-chrome`.
 - Managed-process pidfile under `~/.config/qwen-cockpit/`.
 - Environment variable: `QWEN_BRIDGE_PORT`.
+- **Updater:** `~/.config/qwen-cockpit/update-config.json` (holds the GitHub PAT — same protection class as `bridge-token`), `update-stage/`, `update-backup/` (3 newest kept), `update-result.json`, and `<appRoot>/.prometheus-release.json`.
 
 **Core message contract:**
 
@@ -542,7 +701,8 @@ These existing names are load-bearing for stored user data and inter-component c
 ### Test commands
 
 ```bash
-# Bridge tests (server must be running)
+# Bridge tests (server must be running). Now includes 7 updater-route tests
+# (no GitHub calls; restores the user's updater config afterwards).
 node tests/bridge.test.js
 
 # Web-dev test suite
@@ -550,16 +710,22 @@ node plugins/web-dev/test/run.js
 
 # WebSocket end-to-end probe
 node scripts/ws-probe.js
+
+# Build an update bundle (then attach it to a GitHub release tagged v<version>)
+node scripts/make-release.js
+node scripts/make-release.js --version 1.0.1   # testing override
 ```
 
 Open `http://127.0.0.1:4321/tests.html` for the Forge frontend tests.
 
 ### Change-to-reload map
 
-- `forge/**`: reload Forge with `Ctrl+R`.
+- `forge/**` (including `forge/js/ui/updater.js`): reload Forge with `Ctrl+R`.
 - `agent-page/**` or `providers/**`: rebuild `extension/ai-bundle.js` with `node scripts/build-extension.js`, then reload the extension. The launcher also rebuilds the bundle.
 - `extension/background.js`, `manifest.json`, `offscreen/`, or `diagnostics/`: reload the extension.
-- `server/**` and bridge-side plugin code: restart the launcher/server.
+- `server/**` (including `server/update-check.js`) and bridge-side plugin code: restart the launcher/server.
+- `scripts/apply-update.js`: restart the launcher (it runs at launch step 0).
+- `scripts/make-release.js`: standalone; no reload.
 - `plugins/*/client.js`: reload Forge with `Ctrl+R`.
 - `plugins/web-dev/lib/**` and `plugins/web-dev/server.js`: restart the launcher.
 - After moving Forge files, run `node scripts/check-forge-imports.js`.
@@ -570,16 +736,17 @@ Open `http://127.0.0.1:4321/tests.html` for the Forge frontend tests.
 - Separate observed output from hypotheses. Use the relevant console/log source and ask for exact output before changing provider selectors.
 - After changing agent-page/provider code, confirm the launcher rebuilt `extension/ai-bundle.js` and reload the extension.
 - Inspect the current file before editing. Make one coherent, reversible change at a time. Do not reset or clean the repository without permission.
+- For updater issues, check `prometheus.log` for `[update]` / `[update-check]` lines and `~/.config/qwen-cockpit/update-result.json`; a manual "Check now" bypasses the hourly throttle.
 
 ## 15. Revision history
 
-- **Rev46 — 2026-12-08:** B3 read/write consent separation implemented and verified on Windows (read-only store, shared consent card, read gate + routing, prompt + Settings updates, auto-mode consistency); supersedes the Rev45 refuse-only read decision; Forge suite now 50/50; corrected the stale Rev43 header; GitHub updater next.
-- **Rev47 — 2026-12-08:** corrected §3 tree against the real project tree (added `plugins/example-tool/`, `scripts/check-forge-imports.js`, `server/providers.js`, `server/package-lock.json`, root `LICENSE`/`README.md`/`package-lock.json`/`ideas.txt`; removed stale `.github/FUNDING.yml` and `installer/build.ps1`; expanded diagnostics, offscreen, themes, plugins, and providers subdirectories); brought the header (revision/date) in line with the body.
-- **Rev46 — 2026-12-08:** B3 read/write consent separation implemented and verified on Windows (read-only store, shared consent card, read gate + routing, prompt + Settings updates, auto-mode consistency); supersedes the Rev45 refuse-only read decision; Forge suite now 50/50; GitHub updater next.
-- **Rev45 — 2026-12-08:** W2 implemented and verified on Windows (paths.js helper; permissions/safety/filesystem/bridge/retrieval/loop wired; server validateAdditionalDirs hardening); recorded the out-of-project read refuse-only design decision; Forge suite now 47/47; GitHub updater next.
-- **Rev44 — 2026-12-08:** F-004/F-005 fixed and verified on Windows; F-006 cause confirmed in source and removed; recorded the deterministic verify-reporting test and W2 display/path observations; W2 is next.
-- **Rev43 — 2026-12-07:** consolidated the handoff; corrected the revision date; recorded the Windows harness capability test; recorded Qwen send-button and docking as working; removed the obsolete Qwen blockers and duplicate issue/review/next-session sections.
-- **Rev42 — 2026-12-07:** documented Windows W1 launcher, Git Bash execution, native launcher, and installer. The previous file incorrectly showed a 2024 date and listed Qwen send/dock as blockers; both are superseded by the latest user regression confirmation.
+- **Rev48 — 2026-12-08:** GitHub updater implemented and user-verified on Windows (stage A check/notify/config; stage B bundle/verify/stage/apply-on-launch; live self-update to v1.0.1). Added `server/update-check.js`, `forge/js/ui/updater.js`, `scripts/make-release.js`, `scripts/apply-update.js`; new `/update/*` routes, localStorage keys, and runtime paths. Recorded the "Later" dismissal fix, the `hasBundle` gate, the delivered-but-unconfirmed `refreshCached` fix, and the `build.ps1`→`build-windows.js` audit (A1/A3 fixed, A2 corrected here). Updated §3 to the supplied tree (added updater files + root `Funding.yml`; expanded theme dirs). Fixed the stale Rev46 header and the duplicate Rev46 entry. PowerShell terminal is next.
+- **Rev47 — 2026-12-08:** corrected §3 tree against the real project tree (added `plugins/example-tool/`, `scripts/check-forge-imports.js`, `server/providers.js`, `server/package-lock.json`, root `LICENSE`/`README.md`/`package-lock.json`/`ideas.txt`; removed stale `.github/FUNDING.yml` and `installer/build.ps1`; expanded diagnostics, offscreen, themes, plugins, and providers subdirectories).
+- **Rev46 — 2026-12-08:** B3 read/write consent separation implemented and verified on Windows (read-only store, shared consent card, read gate + routing, prompt + Settings updates, auto-mode consistency); superseded the Rev45 refuse-only read decision; Forge suite 50/50.
+- **Rev45 — 2026-12-08:** W2 implemented and verified on Windows (paths.js helper; permissions/safety/filesystem/bridge/retrieval/loop wired; server validateAdditionalDirs hardening); recorded the out-of-project read refuse-only design decision; Forge suite 47/47.
+- **Rev44 — 2026-12-08:** F-004/F-005 fixed and verified on Windows; F-006 cause confirmed and removed; recorded the deterministic verify-reporting test and W2 display/path observations.
+- **Rev43 — 2026-12-07:** consolidated the handoff; recorded the Windows harness capability test; recorded Qwen send-button and docking as working; removed obsolete Qwen blockers and duplicate sections.
+- **Rev42 — 2026-12-07:** documented Windows W1 launcher, Git Bash execution, native launcher, and installer.
 - **Rev41 — 2026-11-28:** recorded the Chrome-only architecture, web-dev/core reliability changes, permissions, and existing implementation details.
 
 ---

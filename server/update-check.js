@@ -96,6 +96,15 @@ function compareVersions(a, b) {
   return pa.pre > pb.pre ? 1 : -1;
 }
 
+// A cached result can predate a version change (self-update, git pull, manual edit).
+// Re-derive current/newer against the version on disk NOW.
+function refreshCached(last) {
+  if (!last || !last.ok) return last;
+  const current = currentVersion();
+  const cmp = compareVersions(last.latest, current);
+  return { ...last, current, newer: cmp === null ? null : cmp > 0, comparable: cmp !== null };
+}
+
 async function ghFetch(url, token) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
@@ -174,7 +183,7 @@ function register(app) {
     return {
       current: currentVersion(),
       config: { repo: cfg.repo, autoCheck: cfg.autoCheck, hasToken: !!cfg.token },
-      last: cfg.lastCheck,
+      last: refreshCached(cfg.lastCheck),
       pending: pendingHere(),
       lastApply: readJson(RESULT_FILE)
     };
@@ -304,7 +313,7 @@ function register(app) {
       if (!cfg.autoCheck) return { skipped: true, reason: 'disabled', last: cfg.lastCheck };
       const last = cfg.lastCheck;
       if (last && last.checkedAt && Date.now() - last.checkedAt < AUTO_MIN_INTERVAL_MS) {
-        return { skipped: true, reason: 'throttled', last };
+        return { skipped: true, reason: 'throttled', last: refreshCached(last) };
       }
     }
     const result = await performCheck(cfg);

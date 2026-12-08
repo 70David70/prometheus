@@ -6,3 +6,4 @@
 /token.txt
 /installer/stage/
 /installer/dist/
+.prometheus-release.json
