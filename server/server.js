@@ -18,9 +18,10 @@ const { WebSocketServer } = require('ws');
 const { isWindows, findBash, killTree: killTreeById } = require('./platform');
 const BASH = findBash();   // Git Bash on Windows; null on POSIX
 
-const PORT = process.env.QWEN_BRIDGE_PORT ? Number(process.env.QWEN_BRIDGE_PORT) : 4321;
+const PORT = Number(process.env.PROMETHEUS_PORT || process.env.QWEN_BRIDGE_PORT) || 4321;
 const registry = new CapabilityRegistry();
-const TOKEN_FILE = path.join(os.homedir(), '.config', 'qwen-cockpit', 'bridge-token');
+const { configDir } = require('./config-home');
+const TOKEN_FILE = path.join(configDir(), 'bridge-token');
 
 // ---------- SAFETY LAYER 1: whitelist ----------
 const ALLOWED_PREFIXES = [
@@ -56,7 +57,7 @@ const DANGEROUS_PATTERNS = [
   { re: /\/dev\/(sd[a-z]|nvme|hd[a-z]|disk|mmcblk|xvd)/i, why: 'raw block device' },
   { re: /\/etc\/(passwd|shadow|sudoers|hosts)\b/i, why: 'critical system file' },
   { re: /\/boot\//i, why: 'boot partition' },
-  { re: /(\.ssh\b|\.gnupg\b|\.aws\b|\.netrc\b|id_(rsa|ed25519|ecdsa)\b|qwen-cockpit|\.prometheus-chrome|\.config\/google-chrome)/i, why: 'secrets or the Prometheus profile' },
+  { re: /(\.ssh\b|\.gnupg\b|\.aws\b|\.netrc\b|id_(rsa|ed25519|ecdsa)\b|qwen-cockpit|\.prometheus-chrome|\.config\/google-chrome|\.config\/prometheus)/i, why: 'secrets or the Prometheus profile' },
   { re: /\bkill(all)?\s+(-\w+\s+)*1\b/i, why: 'kill PID 1 (init)' },
   { re: /:\(\)\s*\{/, why: 'fork bomb' },
   { re: /\b(curl|wget)\b[^|]*\|\s*(ba|z|da)?sh/i, why: 'piping remote script into a shell' },
@@ -156,7 +157,7 @@ function validateAdditionalDirs(raw) {
   if (raw === undefined || raw === null) return { ok: true, dirs: [] };
   if (!Array.isArray(raw)) return { ok: false, reason: 'additionalDirectories must be an array of absolute paths.' };
   if (raw.length > 20) return { ok: false, reason: 'Too many additional directories (max 20).' };
-  const cfg = path.join(os.homedir(), '.config', 'qwen-cockpit');
+  const cfg = configDir();
   let homeReal = os.homedir();
   try { homeReal = fs.realpathSync(homeReal); } catch (e) { }
   const dirs = [];

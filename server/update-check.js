@@ -7,11 +7,11 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const CONFIG_DIR = path.join(os.homedir(), '.config', 'qwen-cockpit');
+const CONFIG_DIR = require('./config-home').configDir();
 const CONFIG_FILE = path.join(CONFIG_DIR, 'update-config.json');
 const ROOT_PKG = path.join(__dirname, '..', 'package.json');
 
-const DEFAULT_REPO = '70David70/qwen-manual-Harness';
+const DEFAULT_REPO = require('./brand.js').repo;
 const AUTO_MIN_INTERVAL_MS = 60 * 60 * 1000; // auto checks at most once per hour (Ctrl+R spam guard)
 const FETCH_TIMEOUT_MS = 10000;
 const NOTES_MAX = 2000;

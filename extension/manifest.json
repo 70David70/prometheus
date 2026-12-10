@@ -2,32 +2,60 @@
   "manifest_version": 3,
   "name": "Prometheus Agent",
   "version": "0.1.0",
-  "permissions": ["clipboardRead", "clipboardWrite", "debugger", "offscreen", "alarms", "tabs", "storage"],
-  "host_permissions": [
-    "https://chat.qwen.ai/*", "https://*.qwen.ai/*", "https://chat.deepseek.com/*"
+  "permissions": [
+    "clipboardRead",
+    "clipboardWrite",
+    "debugger",
+    "offscreen",
+    "alarms",
+    "tabs",
+    "storage"
   ],
-  "background": { "service_worker": "background.js" },
-  "action": { "default_title": "Prometheus — Throttle Diagnostics" },
+  "host_permissions": [
+    "https://chat.qwen.ai/*",
+    "https://*.qwen.ai/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Prometheus — Throttle Diagnostics"
+  },
   "content_scripts": [
     {
-      "matches": ["https://chat.qwen.ai/*", "https://*.qwen.ai/*", "https://chat.deepseek.com/*"],
-      "js": ["ai-bundle.js", "diagnostics/diag-probe.js"],
+      "matches": [
+        "https://chat.qwen.ai/*",
+        "https://*.qwen.ai/*"
+      ],
+      "js": [
+        "ai-bundle.js",
+        "diagnostics/diag-probe.js"
+      ],
       "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
     {
-      "resources": ["diagnostics/diag-worker.js"],
-      "matches": ["https://chat.qwen.ai/*", "https://*.qwen.ai/*", "https://chat.deepseek.com/*"]
+      "resources": [
+        "diagnostics/diag-worker.js"
+      ],
+      "matches": [
+        "https://chat.qwen.ai/*",
+        "https://*.qwen.ai/*"
+      ]
     }
   ],
   "commands": {
     "send-test-prompt": {
-      "suggested_key": { "default": "Ctrl+Shift+Y" },
+      "suggested_key": {
+        "default": "Ctrl+Shift+Y"
+      },
       "description": "Send a test prompt to the active AI tab"
     },
     "open-diagnostics": {
-      "suggested_key": { "default": "Ctrl+Shift+D" },
+      "suggested_key": {
+        "default": "Ctrl+Shift+D"
+      },
       "description": "Open Prometheus throttle diagnostics"
     }
   }

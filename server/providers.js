@@ -20,6 +20,7 @@ if (fs.existsSync(providersDir)) {
         if (!meta || !meta.id || !meta.url) throw new Error('metadata needs id and url');
         if (meta.id === 'forge') throw new Error('id "forge" is reserved');
         if (providers.some(p => p.id === meta.id)) throw new Error('duplicate id ' + meta.id);
+        if (meta.enabled === false) continue;   // disabled providers never reach the picker or the driver
         providers.push(meta);
       } catch (e) {
         console.warn(`[Providers] Failed to load metadata for ${dir.name}:`, e.message);

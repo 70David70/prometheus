@@ -1,6 +1,6 @@
 # PROMETHEUS — AGENT HANDOFF
 
-**Format:** v2 (agent-first) · **Revision:** 53 · **Date:** 2026-12-09 · **Status:** Active development · **Repository:** `qwen-manual-Harness`
+**Format:** v2 (agent-first) · **Revision:** 54 · **Date:** 2026-12-11 · **Status:** Active development · **Repository:** `qwen-manual-Harness`
 
 This document is the single source of orientation for any AI agent or human working on Prometheus. It replaces `docs/HANDOFF.md` Rev48 (all Rev48 facts are preserved in Part A, condensed). Source files and observed test output are always authoritative over this document. Where this document and the code disagree, the code wins and this document must be corrected in the same change.
 
@@ -109,7 +109,7 @@ A1 overview · A2 invariants · A3 components · A4 repository map · A5 runtime
 
 ## A1 Overview
 
-Prometheus is a local-first agentic development environment that connects browser-based AI chat interfaces (Qwen, DeepSeek) to a chosen project's files, commands and browser dev tools. The AI supplies reasoning; Prometheus supplies the Forge workbench, browser connection, bounded file access, command execution, verification and feedback loop. It is a general workbench: it is not installed inside the project being edited.
+Prometheus is a local-first agentic development environment that connects browser-based AI chat interfaces (Qwen; DeepSeek disabled) to a chosen project's files, commands and browser dev tools. The AI supplies reasoning; Prometheus supplies the Forge workbench, browser connection, bounded file access, command execution, verification and feedback loop. It is a general workbench: it is not installed inside the project being edited.
 
 | Component | Role |
 | --- | --- |
@@ -140,13 +140,13 @@ Prometheus is a local-first agentic development environment that connects browse
 
 | Area | Files | Notes |
 | --- | --- | --- |
-| Bridge | `server/server.js`, `chrome-driver.js`, `browser-control.js`, `plugin-loader.js`, `plugin-registry.js`, `processes.js`, `platform.js`, `providers.js`, `update-check.js` | Routes in A7 |
+| Bridge | `server/server.js`, `chrome-driver.js`, `browser-control.js`, `plugin-loader.js`, `plugin-registry.js`, `processes.js`, `platform.js`, `providers.js`, `update-check.js`, `brand.js`, `config-home.js` | Routes in A7; config dir via `config-home.js` |
 | Extension | `extension/background.js`, `manifest.json`, `offscreen/`, `diagnostics/`, generated `ai-bundle.js` | Rebuild bundle via `node scripts/build-extension.js` |
 | Agent page | `agent-page/content-chat.js`, `dock-manager.js`, `dom-utils.js` | Capture state machine, docking |
-| Providers | `providers/qwen/`, `providers/deepseek/` (`adapter.js`, `dom-hooks.js`, `metadata.js`) | DeepSeek `projects=false` |
+| Bridge | `server/server.js`, `chrome-driver.js`, `browser-control.js`, `plugin-loader.js`, `plugin-registry.js`, `processes.js`, `platform.js`, `providers.js`, `update-check.js`, `brand.js`, `config-home.js` | Routes in A7; config dir via `config-home.js` |
 | Forge | `forge/js/{agent,context,core,ui}/`, `forge/themes/`, `forge/css/` | Vanilla JS plus nanostores |
 | Plugins | `plugins/{code-intel,mcp-filesystem,git-auto-commit,web-dev,example-tool}/` | Own dependency directory each |
-| Scripts | `scripts/{apply-update,build-extension,build-windows,check-forge-imports,install-deps,launch-chrome,make-release,ws-probe}.js` |  |
+| Scripts | `scripts/{apply-update,build-extension,build-windows,check-forge-imports,install-deps,launch-chrome,make-release,rebrand,ws-probe}.js` | `rebrand.js` stamps the name into static artifacts |
 | Installer | `installer/launcher.cs`, `installer/setup.iss` | `build.ps1` removed; `build-windows.js` replaces it |
 | Tests | `tests/bridge.test.js`, `forge/tests.html`, `plugins/web-dev/test/run.js` | Consolidation planned in Part 1 FND |
 
@@ -163,10 +163,10 @@ qwen-manual-Harness/
 │   ├── css/               codex.css, panels.css, style.css
 │   ├── js/agent/          bridge.js, loop.js, transport.js, ws-transport.js
 │   ├── js/context/        budget, chat-state, index, log, retrieval, sections, settings, templates
-│   ├── js/core/           filesystem, parser, paths, permissions, prometheus-md, prompts, safety, state, store
+| Scripts | `scripts/{apply-update,build-extension,build-windows,check-forge-imports,install-deps,launch-chrome,make-release,rebrand,ws-probe}.js` | `rebrand.js` stamps the name into static artifacts |
 │   ├── js/ui/             chat-search, composer, consent, context-meter, dom, drawer, palette, prefs, settings, tools-modal, updater
 │   ├── themes/            _template, aurora, ember, light, midnight, nord, sakura, terminal, _kit.js, index.js
-│   ├── index.html, tests.html, js/main.js
+│   ├── brand.json, index.html, tests.html, js/main.js
 ├── installer/             launcher.cs, setup.iss
 ├── plugins/               code-intel, example-tool, git-auto-commit, mcp-filesystem, web-dev
 ├── providers/             deepseek, qwen
@@ -196,6 +196,7 @@ A failed or partial capture is not parsed as complete; Forge shows the paste-rep
 
 - Every AI response is untrusted input; validate paths, commands, tool arguments and file names before execution.
 - Forge renders Markdown through DOMPurify and uses `textContent` for ordinary event content.
+- Forge and its test page import only vendored libraries (`forge/vendor/`); no CDN code runs on the token-bearing origin (F-042).
 - The bridge is token-protected and loopback-only. Authentication is default-deny except documented health, event, preflight and static-file routes.
 - Extension WebSocket upgrades are origin-checked; Forge and probe clients supply the token.
 - AI tabs get a restricted, input-oriented CDP surface. Full CDP is reserved for local development surfaces opened through browser-control tools.
@@ -204,7 +205,7 @@ A failed or partial capture is not parsed as complete; Forge shows the paste-rep
 
 ## A7 Bridge, commands, filesystem permissions
 
-**Routes** (pre-updater routes `[V:tests/bridge.test.js 33/33 on 2026-12-08]`; updater routes `[V:source read 2026-12-09]`, live re-run pending UV-02): `GET /health`, `/events`, `/info`, `/find`, `/tree`; `POST /read`, `/write`, `/run`; `POST /run/:jobId/signal`; plugin routes and `/api/tools` registry and execution routes; updater `GET /update/status`, `POST /update/config`, `/update/check`, `/update/prepare`, `/update/quit`; WebSocket `/agent-ws`; static Forge files.
+**Routes** (pre-updater routes `[V:tests/bridge.test.js 33/33 on 2026-12-08]`; updater routes `[V:source read 2026-12-09]`, live 40/40 on Linux 2026-12-10 (UV-02 resolved)): `GET /health`, `/events`, `/info`, `/find`, `/tree`; `POST /read`, `/write`, `/run`; `POST /run/:jobId/signal`; plugin routes and `/api/tools` registry and execution routes; updater `GET /update/status`, `POST /update/config`, `/update/check`, `/update/prepare`, `/update/quit`; WebSocket `/agent-ws`; static Forge files.
 
 **Known gap `[V:source read 2026-12-09]` UV-23 (confirmed):** `POST /api/tools/:name/execute` passes `request.body` to `registry.executeTool(name, args)` with no central permission layer. `CapabilityRegistry.executeTool` only checks that the tool exists and calls `tool.handler(args || {})`: no schema validation, no policy, no audit, no timeout, no output cap (F-021). Closing this is TPL-01 (Part 3).
 
@@ -237,7 +238,7 @@ A failed or partial capture is not parsed as complete; Forge shows the paste-rep
 - **`/write` limits:** 800 000 characters; refuses `..`, `.git` and writing through a symlink; checks the nearest existing parent's real path. It has no dot-file refusal (F-008).
 - **CORS** allows `http(s)://127.0.0.1` or `localhost` on any port; the SSE route also sends `Access-Control-Allow-Origin: *`.
 - **WebSocket `/agent-ws`:** Forge clients need the token in the query string; extension clients are recognised only by an Origin that starts with `chrome-extension://` (F-007). Messages whose action starts `CDP_` go to browser-control, all others to the driver.
-- **Config path** `~/.config/qwen-cockpit` is hardcoded in four modules (`server.js`, `processes.js`, `update-check.js`, `apply-update.js`), and the command blocklist matches the literal folder name.
+- **Config path** `[R:applied 2026-12-11]` now resolved by `server/config-home.js` (reads `forge/brand.json` `configDirName`, falls back to legacy `qwen-cockpit`, copies legacy→new on first use). `server.js`, `processes.js`, `update-check.js`, `apply-update.js` call `configDir()`. Port accepts `PROMETHEUS_PORT` or `QWEN_BRIDGE_PORT`. The blocklist matches `qwen-cockpit` and `prometheus` (the bare word over-matches; F-050). Default `configDirName` is still `qwen-cockpit` until `rebrand.js` runs.
 - **No project-root concept:** `cwd` must only be an existing absolute folder, and additional directories arrive from the client (F-010).
 - **Command scope:** the allowlist covers the run route only. Managed processes (A9a) use another path (F-009). Commands such as `cp`, `mv`, `tar`, `node` and `./script` can write outside the project, so the file-permission model of Forge does not govern them.
 
@@ -263,8 +264,8 @@ Plugins live in `plugins/<id>/`; each has `plugin.json`, optional `server.js` (b
 
 - **code-intel:** `repo_map`, `search_code`, `find_symbol`, `read_code`, `check_syntax`. JS syntax check uses Node without executing the target. Secret/config paths and `.git` are excluded.
 - **mcp-filesystem:** connects via `StdioClientTransport`, forwards listed tools; `allowedDirs` must be existing absolute paths. Version pinning and hard-kill child cleanup are `[U]` (UV-20).
-- **git-auto-commit:** Forge-side auto-commit UI; behaviour not fully reviewed because its client source was not supplied `[U]` (UV-21).
-- **web-dev** (`plugins/web-dev/`, 79 tests): `web_cdp_probe`, `web_tabs`, `web_open`, `web_close`, `web_console`, `web_network`, `web_layout`, `web_eval`, `web_screenshot`, `web_present`, `web_reload`, `web_overlay`, `web_act`, `web_wait_for`, `web_viewport`, `web_serve`, `web_debug`, `web_debug_wait`, `web_scenario`, `web_responsive`, `web_audit`, `web_project_info`, `web_process`, `web_mock`. The browser-control plane is restricted to local development URLs and **refuses the Forge bridge port**; the Lab test runner must therefore use the plugin library directly (LAB-FND spike), not the AI-facing tool surface.
+- **git-auto-commit:** Forge-side plugin; commits ~1.5 s after each write/patch, `git init` with a Prometheus identity if the folder is not a repo, stages `git add .` with node_modules/`.env` excludes, sanitises the message, re-checks the repo on project switch (F-031; UV-21 resolved). Documented in the prompt AUTOMATION rule.
+- **web-dev** (`plugins/web-dev/`, 79 tests): `web_cdp_probe`, `web_tabs`, `web_open`, `web_close`, `web_console`, `web_network`, `web_layout`, `web_eval`, `web_screenshot`, `web_present`, `web_reload`, `web_overlay`, `web_act`, `web_wait_for`, `web_viewport`, `web_serve`, `web_debug`, `web_debug_wait`, `web_scenario`, `web_responsive`, `web_audit`, `web_project_info`, `web_process`, `web_mock`. The browser-control plane is restricted to local development URLs and **refuses the Forge bridge port**; the Lab test runner must therefore use the plugin library directly (LAB-FND spike), not the AI-facing tool surface. Fix pass 2026-12-10 (A15b): `web_open` fails when nothing loaded, auto-reload ignores `PROMETHEUS.md`, `web_serve`/`web_project_info`/`web_process` default `dir` to the project `cwd`, `web_process` screens pre/post scripts.
 - **example-tool:** reference plugin.
 
 ### A9a Plugin mechanics (source-verified 2026-12-09)
@@ -278,42 +279,42 @@ Plugins live in `plugins/<id>/`; each has `plugin.json`, optional `server.js` (b
 ## A10 Providers
 
 - **Qwen:** project docking works; send button works `[R]` (user-confirmed regression 2026-12-07). Selectors in `providers/qwen/`.
-- **DeepSeek:** `projects=false`; selectors depend on site class names; Chrome-driver flow and length-limit handling unverified end to end (UV-19). Test only with a throwaway account (an earlier account was suspended). DeepSeek length-limit recovery currently lives in generic `forge/js/main.js` (`buildLengthLimitReloadPrompt`, `handleLengthLimitCapture`, `LENGTH_LIMIT_MAX_CONSECUTIVE`) and violates INV-02; fix in ARC-06.
+- **DeepSeek:** DISABLED 2026-12-11 `[R:applied]` — `metadata.js` `enabled:false`, skipped by `server/providers.js`, removed from the extension manifest matches and `background.js` `AI_HOSTS`. Reason: unstable, automation risks account bans. Re-enable only after a terms/risk review (PRV-08). The DeepSeek length-limit recovery in `main.js` (`buildLengthLimitReloadPrompt`, `handleLengthLimitCapture`, `LENGTH_LIMIT_MAX_CONSECUTIVE`) is now dead code and still violates INV-02; remove in ARC-06.
 - **Adding a provider:** knowledge goes in `providers/<id>/{metadata,adapter,dom-hooks}.js`; the extension manifest must list the provider origin in host, content-script and web-accessible-resource matches; generic code stays free of selectors.
 - **Trusted input:** click, text insertion, key events and clipboard paste through Chrome/CDP; send attempts a trusted click with an Enter fallback; clicks are re-measured after main-thread idle with a bounded deadline.
 
 ## A11 Platforms
 
-**Linux** (recorded dev environment: Arch, KDE Plasma, Wayland, real Chrome with a dedicated `~/.prometheus-chrome` profile, Memory Saver disabled). Start with `npm start` or `node scripts/launch-chrome.js`. The old `qwen-bridge` user systemd unit must stay disabled because it holds port 4321. Quit existing Chrome instances first.
+**Linux** (recorded dev environment: Arch, KDE Plasma, Wayland, real Chrome with a dedicated `~/.prometheus-chrome` profile, Memory Saver disabled). Start with `npm start` or `node scripts/launch-chrome.js`. The old `qwen-bridge` user systemd unit must stay disabled because it holds port 4321. Quit existing Chrome instances first. End-to-end verified 2026-12-10 `[V:user-confirmed]`: a full agent run built a working frontend site; all three suites green; a staged update applied on launch (UV-08/UV-09). Quit now closes Chrome too (F-014 fixed).
 
 **Windows 10/11** `[V:W1 verified; installer build, install and uninstall recorded successful — that record may predate the build-windows.js replacement; fresh run pending UV-10]`: `launch-chrome.js` locates Chrome, runs updater step 0, rebuilds the bundle, starts bridge and Chrome. `server/platform.js` locates Git Bash. `installer/launcher.cs` is the native launcher: runs `node scripts/launch-chrome.js`, kill-on-close job object, optional hidden console, writes `prometheus.log` and `token.txt`, supports `--console`, resolves the app dir as `<exe>/prometheus/` (installed) or `<exe>/` (clone). `installer/setup.iss` plus `scripts/build-windows.js` build the Inno installer (`AppVer` from `package.json` via `/DAppVer=`). `npm run build:windows` after the replacement of `build.ps1` was not reported (UV-10).
 
-**First run:** Chrome opens `http://127.0.0.1:4321`; load `extension/` unpacked with Developer mode; copy the bridge token from Settings, Connection (or `token.txt`); pick a project folder; connect Qwen or DeepSeek.
+**First run:** Chrome opens `http://127.0.0.1:4321`; load `extension/` unpacked with Developer mode; copy the bridge token from Settings, Connection (or `token.txt`); pick a project folder; connect Qwen (DeepSeek disabled).
 
 **Reported environment (2026-12-07 run):** Node v26.13.1, MSYS2 UCRT64 Bash, Python absent (Store alias exits 49).
 
 ## A12 Forge, state and prompt pipeline
 
-- **Layout:** left sidebar (projects, file tree, footer controls); main column (top bar, chat, composer, bottom drawer). No right sidebar (`#rightSidebar` is the drawer host). Chat action host shows approval gates, questions, dock status, paste-reply, reports, permission cards and update cards. Drawer tabs: Reply, Activity, Terminal. Shortcuts: Ctrl+B sidebar, Ctrl+J drawer, Ctrl+K palette, Ctrl+F chat search, Ctrl+L focus composer, Esc close.
+- **Layout:** left sidebar (projects, file tree, footer controls; buttons left-aligned); main column (top bar, chat, composer); `#rightSidebar` is now a vertical RIGHT sidebar (reparented into the app row by `drawer.js`, collapses to width 0, Ctrl+J toggles, drag its left edge to resize). Opening a project scrolls the chat to the bottom; the scroll-down button floats opaque above the composer. `[R:applied 2026-12-11]` Chat action host shows approval gates, questions, dock status, paste-reply, reports, permission cards and update cards. Drawer tabs: Reply, Activity, Terminal. Shortcuts: Ctrl+B sidebar, Ctrl+J drawer, Ctrl+K palette, Ctrl+F chat search, Ctrl+L focus composer, Esc close.
 - **Hidden `#legacy-ui`** still holds bound fields; do not rename or remove IDs without moving logic and checking references. `#providerStatusText` and `#chatActionHost` must stay in the DOM.
-- **Loop:** Send becomes Stop with a timer while pending; requests are tracked by id and phase; permissions applied per action; unknown results are never treated as success. Action order per reply: files, patches, syntax checks, tool calls, commands. A reply containing `read_files` runs the reads and reports that other actions were not executed.
-- **State:** `core/store.js` (nanostores); large fields and chat history in IndexedDB, small state in localStorage; project folder handles in IndexedDB `cockpit-fs`; project memory in `PROMETHEUS.md` (fields: project, manifest, decisions, gotchas, philosophy).
+- **Loop:** Send becomes Stop with a timer while pending; requests are tracked by id and phase; permissions applied per action; unknown results are never treated as success. Action order per reply: files, patches, syntax checks, tool calls, commands. A reply containing `read_files` runs the reads and reports that other actions were not executed. Since 2026-12-10 (A15b): a failed command stops the rest of that reply's commands (NOT RUN); a tool payload reporting failure counts as failure; a reply arriving after its request was abandoned is shown but never executed; only the first line of STATUS is read.
+- **State:** `core/store.js` (nanostores); large fields and chat history in IndexedDB, small state in localStorage; project folder handles in IndexedDB `cockpit-fs`; project memory in `PROMETHEUS.md` (fields: project, manifest, decisions, gotchas, philosophy). Deleting a project scrubs its draft, folder handle and chat; the composer no longer re-saves a deleted project's draft (F-047, F-049); Load Starter keeps the project path (F-046).
 - **Prompt pipeline (`forge/js/context/`):** `sections.js` (role, rules, output format, memory, repo map, session log, tools), `templates.js` (`agent_start`, `agent_report`, `agent_reload`, `compact`, `agent_intake`), `budget.js` (tokens = chars / 3.8, trimming, clipping), `index.js` (builds context, tracks what was sent, applies budget, commits after successful send), `retrieval.js` (code-intel calls). Full context for new or reset chats; otherwise deltas. State is tracked per agent.
 
 ## A13 AI output protocol
 
-Parser headers: `STATUS`, `SUMMARY`, `PLAN STEP`, `FILES`, `FIND/REPLACE`, `COMMANDS`, `MACHINE BLOCK`, plus optional diagnostic and verification headers. `STATUS` values: `READY`, `NEED_INFO`, `BLOCKED`, `DONE`. `NEED_INFO` is for questions only the human can answer, never for file or tool reads. Use a native FILES block for new files and FIND/REPLACE for existing files; never write and patch the same file in one reply. Use `tool_calls` for registered tools and `read_files` for reads. Command annotations apply to the next command only. Memory checkpoints contain complete replacement text for changed fields.
+Parser headers: `STATUS`, `SUMMARY`, `PLAN STEP`, `FILES`, `FIND/REPLACE`, `COMMANDS`, `MACHINE BLOCK`, plus optional diagnostic and verification headers. `STATUS` values: `READY`, `NEED_INFO`, `BLOCKED`, `DONE`. `NEED_INFO` is for questions only the human can answer, never for file or tool reads. Use a native FILES block for new files and FIND/REPLACE for existing files; never write and patch the same file in one reply. Use `tool_calls` for registered tools and `read_files` for reads. Command annotations apply to the next command only. Memory checkpoints contain complete replacement text for changed fields. Parser fixes 2026-12-10 (A15b): MACHINE BLOCK JSON parsed raw before quote cleanup; an empty REPLACE parses; an unnamed PLAN STEP snippet is an example, not a file. Kept limits: numbered/bulleted headers not recognised; an unhinted bash block under FILES runs as commands; multi-line commands split per line.
 
 ## A14 Tests
 
 | Suite | Last verified | Evidence | Note |
 | --- | --- | --- | --- |
-| Bridge `node tests/bridge.test.js` | 33/33 `[V]` 2026-12-08 | live run after W2 | Suite holds exactly 40 tests (33 + 7 updater) `[V:source read 2026-12-09]`; 40/40 re-run not reported (UV-02). Writes to the real config dir and restores it; not hermetic. |
-| Forge `forge/tests.html` | 50/50 `[V]` 2026-12-08 | after B3 | Re-run after updater not reported (UV-03) |
-| Web-dev `node plugins/web-dev/test/run.js` | 79/79 `[R]` | recorded in Rev42 |  |
+| Bridge `node tests/bridge.test.js` | 40/40 `[V:user-confirmed 2026-12-10]` | Linux, after the fix pass | 40 tests (33 + 7 updater). Still writes the real config dir and restores it; not hermetic (F-020, FND-04). |
+| Forge `forge/tests.html` | all green `[V:user-confirmed 2026-12-10]` | Linux, after the fix pass | 50 + 6 new tests (A15b); exact total not pasted. Vendored imports (F-042). |
+| Web-dev `node plugins/web-dev/test/run.js` | all green `[V:user-confirmed 2026-12-10]` | Linux, after the fix pass | Extended by the fix pass plus a marker-timing poll fix; exact total not pasted. |
 | `node scripts/ws-probe.js` | n/a | end-to-end WebSocket probe |  |
 
-The 2026-12-07 Windows harness run did not execute these suites; its browser-control check was `web_cdp_probe`.
+The 2026-12-07 Windows harness run did not execute these suites; its browser-control check was `web_cdp_probe`. The 2026-12-10/11 follow-up changes (UI, brand, DeepSeek, rebrand) are applied but not suite-re-verified (UV-32); Windows has not re-run them (UV-30).
 
 ## A15 Findings history (resolved or recorded)
 
@@ -332,7 +333,7 @@ All rows are `[V:source read]`; none was exercised live.
 | F-011 | Bundle SHA-256 values ship inside the bundle: integrity, not authenticity | `update-check.js` prepare | Open: signing (LAB-12, OPS) |
 | F-012 | Allowed commands can reach secrets: `node` runs code, and the blocklist matches the literal text `qwen-cockpit`, so a glob such as `qwen-c*` should bypass it (by reading the patterns; not tested) | `DANGEROUS_PATTERNS`, `ALLOWED_PREFIXES` | Open: inherent to INV-10; needs OS-level separation for unattended agents |
 | F-013 | Every version bump changes `package.json`, so every update runs `install-deps.js` | `apply-update.js`, `make-release.js` | Open: FZ, manual release |
-| F-014 | `launch-chrome.js` `stop()` ends the bridge but not Chrome; after a clean update quit on Linux Chrome keeps running and the restart hits the already-running warning (the Windows job object closes the tree) | `launch-chrome.js` | Open: confirm with UV-09 |
+| F-014 | `launch-chrome.js` `stop()` ends the bridge but not Chrome; after a clean update quit on Linux Chrome keeps running and the restart hits the already-running warning (the Windows job object closes the tree) | `launch-chrome.js` | Fixed 2026-12-11 `[R:applied]` (FZ, human-approved): `chromeProc` tracked and killed in `stop()`; re-confirm UV-32 |
 | F-015 | The updater rolls back only a failed swap. A post-swap throw (e.g. writing the release marker) leaves new files in place and records `ok: false`; a dependency-install failure records `ok: true, depsFailed: true` and also leaves new files in place | `apply-update.js` | Open: FZ, manual release |
 | F-016 | Plugin init runs before the `browser-control` and `processes` services are registered, so plugins must resolve services lazily | `server.js` | Open: ARC-10 |
 | F-017 | Windows orphan reaping kills the recorded PID with `taskkill` and cannot detect PID reuse | `processes.js` | Open |
@@ -342,19 +343,68 @@ All rows are `[V:source read]`; none was exercised live.
 | F-021 | `executeTool` has no timeout and no output cap: a hung tool handler hangs the route; a flooding handler's result is returned unbounded (Fastify's 1 MB cap covers request bodies only) | `plugin-registry.js` | Open: TPL-01/TPL-03 (`timeoutMs`, `outputLimit`) |
 | F-022 | `processes.stop()` removes the entry and syncs the pidfile before the 2 s escalation kill; on POSIX a child that ignores SIGINT survives untracked if the bridge exits within that window (the exit handler and next-start reaping no longer know the PID) | `processes.js` | Open: TPL-11 |
 
+### A15b Findings from the Claude Code fix pass (2026-12-10)
+
+A 23-item turn-by-turn critique of the Linux end-to-end run, worked through in a Claude Code session; the user applied the edits and all three suites re-ran green (A14). Rows `[R:fix transcript 2026-12-10]`; post-edit source not re-read. SZ touched: `core/safety.js`, `core/filesystem.js` (user-approved, L0). C/P/B ids refer to the transcript.
+
+| ID | Finding | Where | Disposition |
+| --- | --- | --- | --- |
+| F-023 | Prompt accuracy: hands wording, rules 11-13 relabelled, automation documented, git subcommands documented, git refusal hint (allowlist unchanged) | `sections.js`, `server.js` | Fixed (C1,C7,C9,C12,C22) |
+| F-024 | `firstSentence()` split at abbreviations, cut mid-word | `budget.js`, `sections.js` | Fixed; test (C10) |
+| F-025 | `web_serve`/`web_project_info`/`web_process` ignored auto-filled `cwd` | web-dev lib | Fixed: `dir||cwd` (C14,C16) |
+| F-026 | `web_open` returned success when nothing loaded | web-dev `tools.js` | Fixed; dead-port test (C15) |
+| F-027 | Auto-reload reloaded pages on `PROMETHEUS.md` writes | web-dev `auto-reload.js` | Fixed; test (C20,C21) |
+| F-028 | MACHINE BLOCK lost on typographic quotes | `parser.js` | Fixed; test (P1) |
+| F-029 | Empty REPLACE dropped when last in block | `parser.js` | Fixed; test (P2) |
+| F-030 | Unnamed PLAN STEP snippet written as a file | `parser.js` | Fixed; 2 tests (P5) |
+| F-031 | git-auto-commit: forbidden chars, cached repo check, `git add -A` scope | `git-auto-commit/client.js` | Fixed (B1-B3) |
+| F-032 | Tool payload failures counted as success | `safety.js`, `loop.js` | Fixed: `payloadFailure()`; test (B4) |
+| F-033 | Commands ran after a failed command | `loop.js` | Fixed: stop + NOT RUN (B5) |
+| F-034 | Forge ws URL hardcoded | `ws-transport.js` | Fixed: from `bridgeSettings.url` (B6) |
+| F-035 | Windows root compare case-sensitive | `filesystem.js` | Fixed (B7) |
+| F-036 | Length-limit resume left composer stuck | `main.js` | Fixed (B8) |
+| F-037 | `RECEIVE_RESPONSE` bypassed the store | `main.js` | Fixed (B9) |
+| F-038 | Late reply executed twice; multi-line STATUS false DONE | `main.js` | Fixed (B11) |
+| F-039 | Path display split on `/` only | `main.js` | Fixed (B12) |
+| F-040 | `web_process` pre/post scripts unscreened | web-dev `process.js` | Fixed; test (B14) |
+| F-041 | Failed `Debugger.enable` left `enabled:true` | web-dev `debug.js` | Fixed (B15) |
+| F-042 | `tests.html` loaded CDN code on the token origin | `forge/tests.html` | Fixed: vendored (B16) |
+| F-043 | Prompt noise: empty map, skipped noise, line miscount | `sections.js`, `retrieval.js`, code-intel | Fixed (C3,C12,C17) |
+| F-044 | Empty project path ran commands in the app folder | `bridge.js` | Fixed: Forge guard; server side F-045 |
+| F-045 | `/run` with no `cwd` runs in the app root | `server.js` | Open: TPL-05, F-010 |
+| F-046 | Load Starter wiped `projectPath` | `state.js` | Fixed |
+| F-047 | `deleteProject` left draft + folder handle orphans | `state.js` | Fixed |
+| F-048 | Danger-pattern lists drift in three copies | `server.js`, `process.js`, `safety.js` | Open: TPL-04/ARC-01 (B13) |
+
+Not harness bugs: C2 (TPL-02), C4/C5/C6 (design), C8 (memory content), C11 (chat-site date), C13/C19 (site limits), B10 (withdrawn). Parser limits P3/P4/P6 kept (A13).
+
+### A15c Follow-up pass (2026-12-10/11)
+
+Applied by the user; `[R:applied]` until the suites are re-run (UV-32).
+
+| ID | Change | Where | Disposition |
+| --- | --- | --- | --- |
+| F-049 | Deleting the current project re-saved its composer draft, so a same-name project inherited the stale prompt | `composer.js` | Fixed: save the old draft only if that project still exists |
+| F-050 | Secrets blocklist matches the bare word `prometheus`, blocking shell reads of `PROMETHEUS.md` and prometheus-named paths | `server.js` `DANGEROUS_PATTERNS` | Open: scope the pattern to the config dir, not the bare app name |
+| — | Quit closes Chrome on Linux (F-014) | `launch-chrome.js` | Applied (FZ, human-approved) |
+| — | Vertical right sidebar; chat opens at bottom; opaque scroll-down button above composer; left-aligned sidebar buttons | `drawer.js`, `main.js`, `codex.css`, `panels.css` | Applied; A12, 9.2 |
+| — | Single display-name source + adapters; `config-home.js` resolves/migrates the config dir; `PROMETHEUS_PORT` alias; `rebrand.js` stamps static artifacts | `brand.json`, `brand.js`, `config-home.js`, `rebrand.js`, readers, `launcher.cs`, `package.json` | Applied; groundwork toward FND-01; A3/A4/A7a/A18 |
+| — | DeepSeek disabled | `providers/deepseek`, `providers.js`, `manifest.json`, `background.js` | Applied; A10 |
+| — | `rebrand.js` propagates the name; README body rewrite pending | `rebrand.js`, `README.md` | Applied; UV-11/UV-33 |
+
 ## A16 Unverified ledger
 
 | ID | Item |
 | --- | --- |
-| UV-01 | `refreshCached` fix applied and source-verified 2026-12-09 `[V:source read update-check.js]` (status route + throttled branch). Live behaviour confirmation rides the suite re-run (UV-02) |
-| UV-02 | Bridge suite re-run (expect 40/40) |
-| UV-03 | Forge suite re-run (expect 50/50) after updater |
+| UV-01 | Resolved 2026-12-10 `[V:user-confirmed]`: 40/40 exercised the status route + throttled branch live. The post-update stale card was the v1.0.1 test artifact predating `refreshCached`; current source is correct |
+| UV-02 | Resolved 2026-12-10 `[V:user-confirmed]`: 40/40 on Linux |
+| UV-03 | Resolved 2026-12-10 `[V:user-confirmed]`: green on Linux; six tests added (A15b) |
 | UV-04 | Tampered-bundle negative test (Hash mismatch refusal) |
 | UV-05 | Second-update deletion path |
 | UV-06 | Rollback and `depsFailed` branches |
 | UV-07 | Git-checkout override consent path |
-| UV-08 | Linux W2 smoke (current Forge and bridge suites green, one relative write, one in-project read, one outside-read consent) |
-| UV-09 | Linux updater end to end |
+| UV-08 | Resolved 2026-12-10 `[V:user-confirmed]`: suites green + full end-to-end run built a working site; the itemised outside-read consent probe was not run separately |
+| UV-09 | Resolved 2026-12-10 `[V:user-confirmed]`: staged update applied on launch on Linux. Quit-left-Chrome (F-014) fixed; re-confirm the clean quit cycle in UV-32 |
 | UV-10 | Fresh `npm run build:windows` |
 | UV-11 | `README.md` still references `build.ps1` |
 | UV-12 | Post-update sanity: log excerpt, `.prometheus-release.json` and backup folder still unconfirmed. Later-fix survival confirmed 2026-12-09 `[V:source read updater.js]` |
@@ -364,17 +414,21 @@ All rows are `[V:source read]`; none was exercised live.
 | UV-16 | Operator filter behaviour for `&&`, pipe, `>` |
 | UV-17 | Shell statelessness (`cd`) and 120 s tree kill |
 | UV-18 | Capture-loss end to end |
-| UV-19 | DeepSeek flow end to end (throwaway account) |
+| UV-19 | Superseded 2026-12-11: DeepSeek disabled (A10). Re-open only if it is re-enabled after a PRV-08 review |
 | UV-20 | MCP version pinning and hard-kill child cleanup |
-| UV-21 | git-auto-commit behaviour |
+| UV-21 | Resolved 2026-12-10 `[R:fix transcript]`: reviewed, B1-B3 fixed (F-031), documented in the prompt |
 | UV-22 | Lost closing code fence in captured replies; `forceComplete` truncation |
 | UV-23 | Question resolved 2026-12-09 `[V:source read plugin-registry.js]`: confirmed gap — `executeTool` has no validation, policy, audit, timeout or output cap. The fix is tracked by TPL-01/TPL-03 and F-021 |
 | UV-24 | Cosmetic: Inno silent upgrade leaves orphan files; console flash during `install-deps.js` |
 | UV-25 | Resolved 2026-12-09 `[V:docs/OC-00-opencode-verification.md]`: opencode license, structure and feature facts verified by live web research; corrections filed in Appendix F. Residual items moved to UV-29 |
-| UV-26 | Whether the web-dev plugin validates commands before calling the process service (needs `plugins/web-dev/lib/process.js`, `serve.js`) |
-| UV-27 | Whether the extension hardcodes port 4321 and how it authenticates (needs `extension/background.js`, `manifest.json`) |
+| UV-26 | Resolved 2026-12-10 `[R:fix transcript]`: `process.js` screens script bodies (incl. pre/post) and refuses installs; `serve.js` spawns nothing. Allowlist bypass stays open (F-009, TPL-11) |
+| UV-27 | Resolved 2026-12-11 `[R:source read]`: `background.js` hardcodes `ws://127.0.0.1:4321/agent-ws` and authenticates by `chrome-extension://` Origin only (no token, no pinned id) — F-007 stays open. Forge-side ws URL is settings-driven (F-034) |
 | UV-28 | How Forge stores and checks approvals (batch 2 files) |
 | UV-29 | opencode residuals after OC-00: V2 share links, whether `cli-rs` is the default TUI, exact provider count (homepage claims 200+); per-file license check still required at borrow time. See `docs/OC-00-opencode-verification.md` |
+| UV-30 | Windows re-run of all three suites after the 2026-12-10/11 changes |
+| UV-31 | Claude-pass manual checks not individually confirmed: NOT RUN report, payload-failure display, late-reply guard, `deleteProject` same-name recreate, `web_serve` default dir |
+| UV-32 | Re-run all three suites + a live quit/update cycle after the UI, brand, DeepSeek-disable and rebrand changes (applied, not re-verified); confirm F-014 quit closes Chrome |
+| UV-33 | `rebrand.js` end-to-end not exercised (config-dir + repo rename); README body rewrite pending (UV-11); GitHub repo rename pending; F-050 blocklist over-match to fix |
 
 
 ## A17 Technical notes
@@ -382,7 +436,7 @@ All rows are `[V:source read]`; none was exercised live.
 - Captured replies may lose closing code fences (once observed); `dom-utils.js` `toMarkdown` is the suspect.
 - `forceComplete` can finish a stable virtualised capture while content is incomplete; watch for truncated files.
 - Manual project changes in Qwen's New Chat UI are not detected mid-session; `/fresh` is the command path.
-- Updater workflow: finish edits, bump `package.json`, `make-release`, tag and attach, update. For a dev checkout `git pull` is usually better. The app checkout is at 1.0.1 (stamped by the test self-update); the GitHub v1.0.1 release is a test artifact; the next real release is 1.0.2.
+- Updater workflow: finish edits, bump `package.json`, `make-release`, tag and attach, update. For a dev checkout `git pull` is usually better. The Linux dev checkout reported `package.json` 1.0.0; a test self-update applied 1.0.1 over it (git override). The GitHub v1.0.1 release is a test artifact that predates `refreshCached`. Confirm the tree version, then bump above 1.0.1 (e.g. 1.0.2) for the next real release.
 - A private repo needs a fine-grained PAT; GitHub returns 404 for unauthenticated private resources.
 - The PowerShell terminal (drawer shell selection) was the Rev48 next item; it is now UXD-03 and may ship before the Lab as a small independent win (files: `forge/js/ui/drawer.js`, `server/platform.js`, terminal parts of `server/processes.js`).
 
@@ -390,10 +444,10 @@ All rows are `[V:source read]`; none was exercised live.
 
 - **localStorage:** `qwen-cockpit-settings`, `qwen-prompt-cockpit-v1`, `qwen-prompt-cockpit-global-v1`, `cockpit-plugin-<id>`, `prometheus-ui-layout`, `prometheus:landing-url:<project>`, `prometheus-theme`, `prometheus-prefs`, `prometheus-prompt-history`, `prometheus-draft:<project>`, `prometheus-drawer-h`, `prometheus-context`, `prometheus-permissions`, `prometheus-update-dismissed`, `prometheus-update-apply-seen`.
 - **IndexedDB:** `cockpit-fs` (`projectDir:<workspace>` handles); `idb-keyval` default store with `prometheus-idb-<project>-<field>` and chat history entries (`user`, `assistant`, `event`).
-- **Runtime paths:** bridge token `~/.config/qwen-cockpit/bridge-token`; Chrome profile `~/.prometheus-chrome`; pidfile under `~/.config/qwen-cockpit/`; env `QWEN_BRIDGE_PORT`; updater `update-config.json` (holds the PAT; same protection class as the token), `update-stage/`, `update-backup/`, `update-result.json`, `<appRoot>/.prometheus-release.json`.
+- **Runtime paths:** config dir resolved by `config-home.js` from `forge/brand.json` `configDirName` (default `qwen-cockpit`, legacy fallback + copy-migration); bridge token `<configDir>/bridge-token`; Chrome profile `~/.prometheus-chrome`; env `PROMETHEUS_PORT` or `QWEN_BRIDGE_PORT`; updater `update-config.json` (holds the PAT), `update-stage/`, `update-backup/`, `update-result.json`, `<appRoot>/.prometheus-release.json`.
 - **Message contract:** `FROM_COCKPIT` and `TO_COCKPIT` with actions `PING`, `SELECT_TARGET`, `SEND_PROMPT`, `CANCEL_CAPTURE`, `NEW_CHAT`, `CONNECT_PROVIDER`, `CLOSE_AGENT`, `DOCK_ENSURE`, `DOCK_ENSURE_AND_SYNC`, `DOCK_STATE`, `SESSION_INFO`, `SESSION_PROBE`, `SESSION_STATE_CHANGED`, `RESPONSE_PROGRESS`, `RESPONSE_SCRAPED`, `RECEIVE_RESPONSE`, `TARGET_CHANGED`, `TRANSPORT_READY`, `TRANSPORT_DOWN`, with corresponding result messages where defined (`PING_RESULT`, `SELECT_RESULT`, `SEND_RESULT`, `CANCEL_RESULT`, `CONNECT_PROVIDER_RESULT`, `DOCK_RESULT`, `NEW_CHAT_RESULT`). The agent id is the tab id. `[V:source read main.js]` — FND-06 must derive the authoritative list from source, not from this paragraph alone.
 - **Globals:** `CockpitAPI`, `CockpitDOM`, `CockpitAdapters`, `window.loopState`, `window.workspaceStore`, `__prometheusTick`.
-- **Policy:** legacy names stay. New names follow ARC naming rules (Part 2) and migrate only through the versioned storage layer.
+- **Policy:** legacy internal names stay (storage keys, `CockpitAPI`, `FROM_COCKPIT`/`TO_COCKPIT`); renaming them loses data or breaks plugins. Display name is the single source `forge/brand.json` (`appName`), read via `server/brand.js` and `forge/js/core/brand.js` (`APP_NAME`); `package.json` name is `prometheus`. `prometheus-drawer-h` now stores the sidebar WIDTH. `rebrand.js` flips `configDirName`/`repo` and stamps static artifacts; internal storage-key migration still goes only through the versioned storage layer (Part 2).
 
 ## A19 Debug and reload map
 
@@ -405,6 +459,8 @@ All rows are `[V:source read]`; none was exercised live.
 | `server/**`, bridge-side plugin code, `plugins/web-dev/lib/**` | Restart launcher |
 | `scripts/apply-update.js` | Restart launcher (runs at step 0) |
 | After moving Forge files | `node scripts/check-forge-imports.js` |
+| `forge/brand.json` | Restart launcher (bridge reads it) + reload Forge |
+| `node scripts/rebrand.js` | Manual dev tool; then restart, reload extension, and on Windows `npm run build:windows` + reinstall |
 
 Debugging rules: identify the runtime first (Forge page, extension service worker, AI-page content script, bridge). Separate observation from hypothesis. Ask for exact logs before changing provider selectors. After agent-page or provider changes confirm the bundle rebuilt. Do not reset or clean the repository without permission. For updater issues read `prometheus.log` (`[update]`, `[update-check]`) and `update-result.json`; manual Check now bypasses the hourly throttle.
 
@@ -1082,7 +1138,7 @@ Progressive disclosure; keyboard-first; status always visible (provider, role, s
 
 ## 9.2 Information architecture
 
-Left: projects, sessions, files. Centre: conversation with the Explore, Plan, Build toggle and the composer. Drawer: Reply, Activity, Terminal, Diff, Timeline, Lab. There is still no right sidebar (A12). Hidden `#legacy-ui` IDs are retired only after their logic moves and a reference check passes.
+Left: projects, sessions, files. Centre: conversation with the Explore, Plan, Build toggle and the composer. Drawer: Reply, Activity, Terminal, Diff, Timeline, Lab. The workspace is now a vertical right sidebar (A12); Diff/Timeline/Lab remain planned. Hidden `#legacy-ui` IDs are retired only after their logic moves and a reference check passes.
 
 ## 9.3 Technology and conventions
 
@@ -1199,7 +1255,7 @@ Dependency-ordered; parallel lanes where write-sets are disjoint; every mileston
 
 | M | Scope | Exit criteria | Level |
 | --- | --- | --- | --- |
-| M0 | Stabilise: UV-02, UV-03, UV-10, UV-11, UV-12 (remaining items); UXD-03 PowerShell terminal; start FND-01..04. Done 2026-12-09: UV-01 fix applied (source-verified); UV-23 registry review (confirmed gap → TPL-01) | Existing suites re-run green; config override works | L0 |
+| M0 | Stabilise: UV-10, UV-11, UV-12, UV-30..33; UXD-03 PowerShell terminal; finish FND-01..04. Done 2026-12-09: UV-01 fix, UV-23 review. Done 2026-12-10/11: Linux suites + E2E green (UV-01/02/03/08/09), Claude fix pass (A15b), quit/composer fixes, UI pass, brand/rename groundwork, DeepSeek disabled (A15c) | Existing suites re-run green; config override works | L0 |
 | M1 | Foundation complete: FND-05..17 and FND-19; Linux debt cleared (UV-08, UV-09) | LAB-00: `verify` green twice on Windows and Linux | L0 |
 | M2 | Lab v1: LAB-01..08 and LAB-13; one manual FZ release (proposed v1.1.0) covering LAB-07, LAB-08, FND-18 and the F-013/F-014/F-015 fixes | Acceptance suite S1–S13 green; first lab run on a trivial WO | L1 |
 | M3 | Lab orchestration: LAB-09..12; ARC-01..05 built **through the Lab** | S14–S17 green (full acceptance suite S1–S17); a full agent run produces a reviewable report and a promotable build | L2 |
@@ -1255,9 +1311,9 @@ FND-05 ESM and minimum Node · LAB-Q1..Q5 · TPL-02 tool tiers · REV-01 checkpo
 
 ## 12.8 Immediate next actions (first WOs)
 
-1. Re-run the three suites (UV-02, UV-03; the bridge run also confirms `refreshCached` live). 2. FND-01 config service and `PROMETHEUS_HOME`. 3. FND-02 ports. 4. FND-03 runner wrapping the existing suites. 5. FND-04 hermetic bridge tests. 6. UXD-03 PowerShell terminal (independent). 7. Done 2026-12-09: OC-00 completed — opencode license, structure and feature facts verified by live web research; report at `docs/OC-00-opencode-verification.md`; UV-25 resolved, Appendix F corrected. 8. Done 2026-12-09: `server/plugin-registry.js` reviewed — UV-23 confirmed gap, fix is TPL-01. 9. FND-05 ESM spike. 10. Draft acceptance scenarios S1–S17 as failing tests.
+1. Done 2026-12-10: three suites green on Linux; Linux E2E + update apply verified. Next: re-run after the follow-up changes (UV-32) and on Windows (UV-30); fix F-050. 2. FND-01 config service and `PROMETHEUS_HOME`. 3. FND-02 ports. 4. FND-03 runner wrapping the existing suites. 5. FND-04 hermetic bridge tests. 6. UXD-03 PowerShell terminal (independent). 7. Done 2026-12-09: OC-00 completed — opencode license, structure and feature facts verified by live web research; report at `docs/OC-00-opencode-verification.md`; UV-25 resolved, Appendix F corrected. 8. Done 2026-12-09: `server/plugin-registry.js` reviewed — UV-23 confirmed gap, fix is TPL-01. 9. FND-05 ESM spike. 10. Draft acceptance scenarios S1–S17 as failing tests.
 
-**Files to supply next:** the tool-plane batch — `forge/js/context/sections.js`, `budget.js`, `index.js`, `forge/js/ui/tools-modal.js`, `plugins/git-auto-commit/client.js`, `forge/tests.html` with its test modules, `plugins/web-dev/lib/process.js` and `serve.js` (UV-26), `extension/background.js` and `manifest.json` (UV-27). Received and reviewed: `server.js`, both `package.json`, the updater modules (Rev50); `plugin-registry.js`, `plugin-loader.js`, `processes.js`, current `bridge.test.js`, `update-check.js`, `apply-update.js`, `updater.js` (Rev52, 2026-12-09).
+**Files to supply next:** `README.md` (outdated body rewrite, UV-11/UV-33), `forge/js/context/templates.js`, `forge/js/ui/tools-modal.js`; post-edit re-reads of the A15b/A15c files (rows are `[R]`). Received and reviewed: `server.js`, both `package.json`, the updater modules (Rev50); `plugin-registry.js`, `plugin-loader.js`, `processes.js`, current `bridge.test.js`, `update-check.js`, `apply-update.js`, `updater.js` (Rev52, 2026-12-09).
 
 ---
 
@@ -1343,6 +1399,7 @@ All rows were verified by OC-00 live web research on 2026-12-09 `[V:docs/OC-00-o
 
 ## Appendix H — Revision history
 
+* **Rev54 — 2026-12-11:** Linux E2E + all three suites green (user-confirmed): UV-01/02/03/08/09 resolved, UV-19 superseded, UV-21/26/27 resolved. Claude Code fix pass recorded as A15b (F-023..F-048). Follow-up pass A15c: quit closes Chrome (F-014 fixed), composer draft fix (F-049), vertical right sidebar + chat-bottom + scroll-button + left-align, brand single-source + config-home + rebrand groundwork, DeepSeek disabled. New open items: F-050 (blocklist over-match), UV-30..33. A1/A3/A4/A6/A7/A9/A10/A11/A12/A13/A14/A17/A18/A19, 9.2, M0 and 12.8 updated. Structure unchanged.
 * **Rev53 — 2026-12-09:** OC-00 completed by live web verification (report: `docs/OC-00-opencode-verification.md`); UV-25 resolved with evidence, residuals moved to new UV-29; Appendix F intro retagged and corrected (repo `anomalyco/opencode`; OpenCode 2 rewrite; TypeScript/Bun core plus native Rust client, Go TUI gone; plural config dirs; ordered permission rules; `mcp.servers` with `disabled`; LSP off by default); OC-16 added (binary policies layer); 12.7 and 12.8 updated.
 * **Rev52 — 2026-12-09:** verification batch reviewed (`plugin-registry.js`, `plugin-loader.js`, `processes.js`, current `bridge.test.js`, `update-check.js`, `apply-update.js`, `updater.js`). UV-23 resolved as a confirmed gap and retagged in A7/A16, removed from M0/12.8 next-actions; F-009, F-017 and A9a independently confirmed (A9a manifest-key wording corrected); 40-test count confirmed; UV-01 fix applied (source-verified); UV-12 Later-fix survival confirmed; new findings F-021 (tool execution: no timeout/output cap) and F-022 (`processes.stop` orphan window); 12.8 file list updated.
 * **Rev51 — 2026-12-09:** completed the interrupted Rev50 propagation: header bump; FND-18/19 wired into LAB-00/M1/M2 and the 1.15 FZ note; M2 exit narrowed to S1–S13 (S14–S17 at M3); F-015 result shape, F-019 gate, F-020 status corrected; A7 route evidence split; A11 installer nuance; A18 message contract completed (DOCK_ENSURE_AND_SYNC, SESSION_STATE_CHANGED, result messages); evidence paths and w2-* cleanup note restored; UV-08 made count-agnostic; UV-26/27/28 moved into the ledger; Appendix F partial verification recorded; 12.8 file list refreshed. Held pending source verification: UV-23 retag cluster.

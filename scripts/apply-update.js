@@ -10,7 +10,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 
-const CFG = path.join(os.homedir(), '.config', 'qwen-cockpit');
+const CFG = require('../server/config-home').configDir();
 const STAGE = path.join(CFG, 'update-stage');
 const PENDING = path.join(STAGE, 'pending.json');
 const RESULT = path.join(CFG, 'update-result.json');

@@ -13,7 +13,7 @@ const HEAD_BYTES = 4096;
 const TAIL_BYTES = 60 * 1024;
 const READ_MAX = 3000;   // max chars per output() call
 
-const PIDFILE_DIR = path.join(os.homedir(), '.config', 'qwen-cockpit');
+const PIDFILE_DIR = require('./config-home').configDir();
 const PIDFILE = path.join(PIDFILE_DIR, 'managed-processes.json');
 
 const processes = new Map();   // pid -> { pid, command, dir, script, startedAt, platformStarttime, head, tail, bytes, cursor, alive }

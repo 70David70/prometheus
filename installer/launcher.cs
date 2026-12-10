@@ -191,9 +191,10 @@ static class PrometheusLauncher
         }
 
         // The bridge creates the token on first start. Copy it next to this exe.
-        string tokenFile = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".config", "qwen-cockpit", "bridge-token");
+        string cfgBase = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
+        string tokenFile = Path.Combine(cfgBase, "prometheus", "bridge-token");
+        if (!File.Exists(tokenFile)) tokenFile = Path.Combine(cfgBase, "qwen-cockpit", "bridge-token");
         string outToken = Path.Combine(exeDir, "token.txt");
         DateTime deadline = DateTime.UtcNow.AddSeconds(90);
         while (!p.HasExited && DateTime.UtcNow < deadline)

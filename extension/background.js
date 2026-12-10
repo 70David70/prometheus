@@ -1,6 +1,6 @@
 // Prometheus Chrome driver: WS relay, tab management, CDP trusted input,
 // unthrottled capture ticks, and a full throttle-diagnostics subsystem.
-const AI_HOSTS = ['chat.qwen.ai', 'chat.deepseek.com'];
+const AI_HOSTS = ['chat.qwen.ai'];   // DeepSeek disabled: no hardening, no capture, no automation
 const isAiUrl = (u) => { try { const h = new URL(u).hostname; return AI_HOSTS.some(x => h === x || h.endsWith('.' + x)); } catch (e) { return false; } };
 const hostOf = (u) => { try { return new URL(u).hostname; } catch (e) { return ''; } };
 const providerOf = (u) => { const h = hostOf(u); return h.includes('deepseek') ? 'DeepSeek' : h.includes('qwen') ? 'Qwen' : h || 'AI'; };
