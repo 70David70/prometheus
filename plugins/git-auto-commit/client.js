@@ -10,6 +10,7 @@
       api.log(ID, 'Loaded. Watching for file writes & patches...');
       
       let isGitRepo = null;
+      let repoCwd = null;   // isGitRepo is only valid for this folder
       let lastCommitTime = 0;
       
       async function ensureGitAndCommit(reason) {
@@ -19,6 +20,8 @@
           return;
         }
         
+        if (repoCwd !== cwd) { repoCwd = cwd; isGitRepo = null; }   // switched project: check again
+
         // Debounce: don't commit more than once every 3 seconds
         const now = Date.now();
         if (now - lastCommitTime < 3000) return;
@@ -45,9 +48,10 @@
         if (!isGitRepo) return;
         
         const task = api.getField('task') || 'agent update';
-        const msg = `agent: ${reason} - ${task.slice(0, 50)}`.replace(/"/g, '\\"');
+        // The bridge refuses ; & ` < > | $( and newlines anywhere in a command, so they must not reach the message.
+        const msg = `agent: ${reason} - ${task.slice(0, 50)}`.replace(/[;&`<>|$"'\\\r\n!]+/g, ' ').replace(/\s+/g, ' ').trim();
         
-        await api.runCommand('git add -A', { silent: true, cwd, noEvent: true });
+        await api.runCommand('git add . ":(exclude)node_modules" ":(exclude).env" ":(exclude).env.*"', { silent: true, cwd, noEvent: true });   // this folder only, never a parent repo
         const commitRes = await api.runCommand(`git commit -m "${msg}"`, { silent: true, cwd, noEvent: true });
         
         if (commitRes.code === 0) {

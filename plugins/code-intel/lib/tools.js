@@ -1,3 +1,4 @@
+// plugins/code-intel/lib/tools.js
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -65,7 +66,7 @@ function repoMap(cfg, a) {
   }).sort((x, y) => y.s - x.s || (x.f.rel < y.f.rel ? -1 : 1));
 
   const totalLines = files.reduce((n, f) => n + (f.lines || 0), 0);
-  const out = [`${files.length} files, ${totalLines.toLocaleString('en-US')} lines. Most relevant first; "12  sig" = definition at line 12 (not part of the code).`];
+  const out = [`${files.length} files (${totalLines.toLocaleString('en-US')} lines of recognised source code). Most relevant first; "12  sig" = definition at line 12 (not part of the code).`];
   let used = out[0].length;
   let i = 0;
   for (; i < scored.length; i++) {

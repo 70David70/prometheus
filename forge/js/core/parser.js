@@ -27,13 +27,13 @@ function addUniquePatch(arr, patch) {
 function parseFindReplaceBlocks(text) {
   const patches = [];
   if (!text) return patches;
-  const regex = /FILE:\s*([^\r\n]+)\s*[\r\n]+FIND:\s*[\r\n]+([\s\S]*?)[\r\n]+REPLACE:\s*[\r\n]+([\s\S]*?)(?=[\r\n]+FILE:\s*[^\r\n]+[\r\n]+FIND:|$)/gi;
+  const regex = /FILE:\s*([^\r\n]+)\s*[\r\n]+FIND:\s*[\r\n]+([\s\S]*?)[\r\n]+REPLACE:[ \t]*(?:[\r\n]+([\s\S]*?))?(?=[\r\n]+FILE:\s*[^\r\n]+[\r\n]+FIND:|$)/gi;
   let match;
   while ((match = regex.exec(text)) !== null) {
     patches.push({
       path: match[1].trim().replace(/^["'`]+|["'`]+$/g, ""),
       find: match[2].replace(/\s+$/, ""),
-      replace: match[3].replace(/\s+$/, "")
+      replace: (match[3] || "").replace(/\s+$/, "")
     });
   }
   return patches;
@@ -49,14 +49,16 @@ function extractAgentState(block) {
   const end = code.lastIndexOf("}");
   if (start === -1 || end === -1 || end <= start) return null;
 
-  let jsonStr = code.substring(start, end + 1);
-  jsonStr = jsonStr
+  const rawJson = code.substring(start, end + 1);
+  let jsonStr = rawJson
     .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"')
     .replace(/[\u2013\u2014]/g, '-').replace(/[\u2026]/g, '...')
     .replace(/[\u00A0]/g, ' ').replace(/,\s*([\]}])/g, '$1');
 
   try {
-    const parsed = JSON.parse(jsonStr);
+    let parsed;
+    try { parsed = JSON.parse(rawJson); }   // valid JSON is never rewritten: typographic quotes inside values are legitimate
+    catch (firstErr) { parsed = JSON.parse(jsonStr); }
     if (!parsed || typeof parsed !== "object") return null;
     const hasStatus = parsed.status !== undefined;
     const hasAgentKey = parsed.next_action !== undefined || parsed.questions !== undefined ||
@@ -238,8 +240,12 @@ export function parseAgentResponse(text) {
         sectionContent[currentSection].push(token.raw || '');
         continue;
       }
-      // A first-line comment FILE hint names the file AND is stripped from the
-      // written content, so "// FILE:" never lands inside a .py file as code.
+      // PLAN STEP is a one-line plan, not a file list: an UNNAMED snippet there is an example.
+      if (currentSection === 'PLAN STEP' && !fileHint && !fileCommentHint(String(code).split(/\r?\n/)[0])) {
+        sectionContent[currentSection].push(token.raw || '');
+        continue;
+      }
+      // A first-line comment FILE hint names the file AND is stripped from the      // written content, so "// FILE:" never lands inside a .py file as code.
       let fileCode = code;
       const commentHint = fileCommentHint(String(code).split(/\r?\n/)[0]);
       if (commentHint) fileCode = String(code).split(/\r?\n/).slice(1).join('\n');

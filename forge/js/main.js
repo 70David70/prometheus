@@ -177,7 +177,7 @@ function refreshFolderButton() {
   if (!b) return;
   const h = getProjectDirHandle();
   const p = String(workspaceStore.get().projectPath || '').trim();
-  const nm = h ? h.name : (p ? p.split('/').filter(Boolean).pop() : '');
+  const nm = h ? h.name : (p ? p.split(/[\\/]+/).filter(Boolean).pop() : '');
   b.title = nm
     ? 'Project folder: ' + nm + '. Click to choose a different one.'
     : 'Choose the project folder. Prometheus links it and sets where commands run.';
@@ -515,7 +515,7 @@ async function refreshFileTree() {
         treeMessage(host, 'No folder set for this project yet.', 'Set folder…', openFolderFromSidebar);
         return;
     }
-    if (title) title.textContent = cwd.split('/').filter(Boolean).pop() || cwd;
+    if (title) title.textContent = cwd.split(/[\\/]+/).filter(Boolean).pop() || cwd;
 
     if (!bridgeSettings.token) {
         treeMessage(host, 'Add your bridge token to see the files.', 'Open Settings', openSettingsModal);
@@ -1046,6 +1046,7 @@ function abandonPendingRequest(reason, opts) {
     if (pendingRequestId && !(opts && opts.skipCancel)) window.postMessage({ type: 'FROM_COCKPIT', action: 'CANCEL_CAPTURE', noStop: !!(opts && opts.noStop) }, '*');
 if (!pendingRequestId) return;
 console.warn('[Prometheus] Abandoning pending request:', reason);
+rememberAbandoned(pendingRequestId);
 pendingRequestId = null;
 pendingSince = 0;
 watchPendingAt = 0;
@@ -1194,6 +1195,12 @@ let watchLastAlive = 0;   // last time the page reported it is still busy (heart
 // Responses carrying any other requestId are ignored, so a stray capture from
 // another tab (or a late capture from an abandoned turn) cannot drive the loop.
 let pendingRequestId = null;
+const abandonedRequestIds = new Set();   // prompts we gave up on: a reply that still arrives for one is shown, never acted on
+function rememberAbandoned(id) {
+    if (!id) return;
+    abandonedRequestIds.add(id);
+    if (abandonedRequestIds.size > 20) abandonedRequestIds.delete(abandonedRequestIds.values().next().value);
+}
 let selectedTabId = null;
 let knownTabs = [];
 let availableProviders = []; // §22 Phase 4.1: full provider list from transport
@@ -1853,6 +1860,7 @@ function showPasteReplyCard(prefill) {
     use.addEventListener('click', () => {
         const text = ta.value.trim();
         if (!text) { toast('Paste the reply first.'); return; }
+        if (pendingRequestId) rememberAbandoned(pendingRequestId);
 
         pendingRequestId = null;
         clearStreamingBubble();
@@ -3114,7 +3122,7 @@ async function handleResponseReceived() {
         return;
     }
 
-    const aiStatus = ((parsed.agentState && parsed.agentState.status) || parsed.status || "").toUpperCase();
+    const aiStatus = String((parsed.agentState && parsed.agentState.status) || parsed.status || "").split('\n')[0].toUpperCase();
 
     if (aiStatus.indexOf("DONE") !== -1) {
         const curTemplate = workspaceStore.get().template;
@@ -3361,6 +3369,17 @@ window.addEventListener('message', (event) => {
         pendingRequestId = null;
         pendingSince = 0;
         clearStreamingBubble(); // §22 Phase 3: final response replaces streaming bubble
+        if (d.requestId && abandonedRequestIds.has(d.requestId)) {
+            abandonedRequestIds.delete(d.requestId);
+            if (d.captureReason !== 'Cancelled by user.' && typeof d.text === 'string' && d.text.trim() &&
+                !chatHistory.some(m => m.role === 'assistant' && m.requestId === d.requestId)) {
+                chatHistory.push({ role: 'assistant', text: d.text, timestamp: Date.now(), requestId: d.requestId, status: 'late' });
+                saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
+                renderChatHistory();
+                toast('A late reply arrived after you gave up on it. It is in the chat, not acted on: press Parse on it if you want it.');
+            }
+            return;
+        }
         watchPendingAt = 0;
         watchLastProgress = 0;
         if (d.captureReason === 'Cancelled by user.') {
@@ -3405,7 +3424,7 @@ window.addEventListener('message', (event) => {
 
         // Never erase a previously captured response with an empty failed capture.
         if (capturedText.trim()) {
-            $("aiResponse").value = capturedText;
+            workspaceStore.setKey('aiResponse', capturedText);   // via the store: a plain DOM write never reaches it
             scheduleSave();
         }
 
@@ -3666,7 +3685,11 @@ async function finishLengthLimitReload() {
     lastCaptureStatus = 'unknown';
 
     setTransport('Transport: sending resume prompt…', '#facc15');
-    await sendPromptGuarded(prompt, { waitMs: 20000, remember: false });
+    const sentOk = await sendPromptGuarded(prompt, { waitMs: 20000, remember: false });
+    if (!sentOk) {   // nothing went out: do not leave the composer stuck on the placeholder request id
+      pendingRequestId = null;
+      setTransport('Transport: resume prompt not sent. Click Send to retry.', '#f87171');
+    }
 }
 // ---------- End length-limit recovery ----------
 

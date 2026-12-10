@@ -12,6 +12,7 @@ const { reloadAndWait } = require('./page');
 
 const ENABLED = process.env.WEBDEV_AUTORELOAD !== '0';
 const DEBOUNCE_MS = 400;
+const IGNORE = [/(^|\/)PROMETHEUS\.md$/i];   // harness bookkeeping, never page content
 const timers = new Map();   // tabId -> timeout
 const reloading = new Set();   // tabs with a reload in flight
 let hooked = false;
@@ -44,6 +45,7 @@ function install(app, registry) {
       if (request.method !== 'POST' || request.url.split('?')[0] !== '/write' || reply.statusCode !== 200) return;
       const b = request.body || {};
       if (!b.cwd || !b.path) return;
+      if (IGNORE.some((re) => re.test(String(b.path).replace(/\\/g, '/')))) return;
       const svc = registry.getService('browser-control');
       if (!svc) return;
       if (!hooked) {

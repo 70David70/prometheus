@@ -235,7 +235,7 @@ export async function loadStarter() {
     template: "agent_start"
   };
 
-  const merged = { ...defaultProjectState, ...starter };
+  const merged = { ...defaultProjectState, ...starter, projectPath: String(workspaceStore.get().projectPath || '') };   // loading the example must not forget where the project lives
   globalData.projects[globalData.currentProject] = merged;
   await saveLargeFieldsToIDB(globalData.currentProject, merged); // IDB wins on hydrate, so seed it
   await loadCurrentStateToUI();
@@ -263,6 +263,27 @@ export async function deleteProject(name) {
     try {
         delete globalData.projects[name];
         await deleteLargeFieldsFromIDB(name);
+        
+        // 1. Clean up project-specific localStorage entries (e.g., composer drafts)
+        try {
+            localStorage.removeItem('prometheus-draft:' + name);
+        } catch (e) {}
+
+        // 2. Clean up the directory handle from the filesystem IDB
+        try {
+            const db = await new Promise((resolve, reject) => {
+                const req = indexedDB.open("cockpit-fs", 1);
+                req.onupgradeneeded = () => req.result.createObjectStore("handles");
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            const tx = db.transaction("handles", "readwrite");
+            tx.objectStore("handles").delete("projectDir:" + name);
+            await new Promise((resolve) => { tx.oncomplete = resolve; });
+        } catch (e) {
+            console.warn('Failed to delete directory handle from IDB:', e);
+        }
+
         if (globalData.currentProject === name) {
             globalData.currentProject = Object.keys(globalData.projects)[0];
             await loadCurrentStateToUI();

@@ -21,6 +21,19 @@ const DANGEROUS_COMMANDS = [
   { re: /\bchown\b/i, why: 'ownership change' },
 ];
 
+// A tool call can succeed at the HTTP level and still report failure in its payload
+// (web_eval {ok:false}, web_scenario {passed:false}, web_wait_for {satisfied:false} ...).
+// Returns a short reason, or '' when the payload does not report a failure.
+export function payloadFailure(r) {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return '';
+  if (r.ok === false) return String(r.error || 'the tool reported ok:false').slice(0, 160);
+  if (r.isError === true) return 'the tool reported isError';
+  if (r.passed === false) return 'the tool reported passed:false';
+  if (r.satisfied === false) return 'the wait condition was not satisfied (timed out)';
+  if (r.expect && r.expect.passed === false) return 'the expect check failed';
+  return '';
+}
+
 // Tools that are read-only and always allowed
 const READ_ONLY_TOOLS = [
   'repo_map', 'search_code', 'find_symbol', 'read_code', 'check_syntax',

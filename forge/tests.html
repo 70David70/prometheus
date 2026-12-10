@@ -8,9 +8,9 @@
   <script type="importmap">
   {
     "imports": {
-      "nanostores": "https://esm.sh/nanostores@0.10.3",
-      "idb-keyval": "https://esm.sh/idb-keyval@6.2.1",
-      "marked": "https://esm.sh/marked@12.0.2"
+      "nanostores": "/vendor/nanostores.js",
+      "idb-keyval": "/vendor/idb-keyval.js",
+      "marked": "/vendor/marked.js"
     }
   }
   </script>
@@ -32,9 +32,9 @@
   <script type="module">
     import { parseAgentResponse } from './js/core/parser.js';
     import { formatPrometheusMd, parsePrometheusMd, stripGenerated } from './js/core/prometheus-md.js';
-    import { trimText, fitToBudget, estimateTokens } from './js/context/budget.js';
+    import { trimText, fitToBudget, estimateTokens, firstSentence } from './js/context/budget.js';
     import { logDelta, dropLatestIfDup } from './js/context/log.js';
-    import { classifyAction } from './js/core/safety.js';
+    import { classifyAction, payloadFailure } from './js/core/safety.js';
     import { getPermissionMode, setPermissionMode, getAdditionalDirs, addDirectory, removeDirectory, isPathAllowed, getReadDirs, addReadDir, removeReadDir, isReadAllowed, getReadAccessDirs } from './js/core/permissions.js';
     import { isAbsolutePath, normalizePath, stripTrailingSlash, isDriveRoot, pathInside } from './js/core/paths.js';
 
@@ -592,6 +592,44 @@
         if (before === null) localStorage.removeItem(PERM_KEY);
         else localStorage.setItem(PERM_KEY, before);
       }
+    });
+
+    await test('firstSentence: abbreviations do not end a sentence; long text is cut at a word', () => {
+      const a = firstSentence('Emulate a device viewport (e.g. mobile 390x844) to test layout. Returns more.');
+      assert(a === 'Emulate a device viewport (e.g. mobile 390x844) to test layout.', 'a=' + a);
+      assert(firstSentence('Plain sentence. Another one.') === 'Plain sentence.', 'plain');
+      const text = 'One quality gate for the page: responsive overflow sweep + accessibility (accessible names, labels, heading order, target sizes, alt) + console errors / failed requests + load timings.';
+      const b = firstSentence(text);
+      assert(b.endsWith('...') && b.length <= 160, 'b=' + b);
+      assert(text.startsWith(b.slice(0, -3) + ' '), 'cut mid-word: ' + b);
+    });
+
+    await test('machine block keeps typographic quotes inside string values', () => {
+      const r = parseAgentResponse('```agent-state\n{"status":"DONE","next_action":"x","memory":{"project":"The “fast” path"}}\n```');
+      assert(r.agentState && r.agentState.memory && r.agentState.memory.project === 'The “fast” path', JSON.stringify(r.agentState));
+    });
+    await test('patch with an empty REPLACE (a deletion) is parsed', () => {
+      const r = parseAgentResponse('```patch\nFILE: a.js\nFIND:\nconsole.log(1);\nREPLACE:\n```');
+      assert(r.patches.length === 1 && r.patches[0].replace === '', JSON.stringify(r.patches));
+    });
+
+   await test('an unnamed snippet under PLAN STEP is an example, not a file', () => {
+      const r = parseAgentResponse('STATUS: READY\nPLAN STEP: Add the class.\n\n```js\nclass Player { move() {} }\n```\n\nFILES:\n\n```js\n// FILE: player.js\nclass Player {}\n```');
+      assert(r.files.length === 1 && r.files[0].filename === 'player.js', JSON.stringify(r.files.map(f => f.filename)));
+    });
+
+    await test('a snippet that names its file under PLAN STEP is still a file', () => {
+      const r = parseAgentResponse('PLAN STEP: Write it.\n\n```js\n// FILE: a.js\nconst a = 1;\n```');
+      assert(r.files.length === 1 && r.files[0].filename === 'a.js', JSON.stringify(r.files));
+    });
+
+    await test('payloadFailure: a tool that ran but reported failure is not a success', () => {
+      assert(payloadFailure({ ok: false, error: 'boom' }).includes('boom'), 'ok:false');
+      assert(payloadFailure({ passed: false, steps: [] }) !== '', 'passed:false');
+      assert(payloadFailure({ satisfied: false, timedOut: true }) !== '', 'satisfied:false');
+      assert(payloadFailure({ tabId: 1, expect: { passed: false } }) !== '', 'expect failed');
+      assert(payloadFailure({ ok: true, value: '2' }) === '' && payloadFailure({ passed: true }) === '', 'success payloads');
+      assert(payloadFailure('text') === '' && payloadFailure(null) === '' && payloadFailure([1]) === '', 'non-objects');
     });
 
     const total = passed + failed;

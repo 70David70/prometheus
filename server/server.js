@@ -126,7 +126,10 @@ function validateCommand(raw) {
   if (!segments.length) return { ok: false, reason: 'Empty command.' };
   for (const seg of segments) {
     if (!segmentAllowed(seg)) {
-      return { ok: false, reason: 'Not whitelisted: ' + seg };
+      let hint = '';
+      if (/^git\s+-/.test(seg)) hint = ' (git global flags such as -C are not supported: run bare "git <subcommand>"; commands already run in the project folder)';
+      else if (/^git\s/.test(seg)) hint = ' (allowed git subcommands: status, diff, log, branch, add, commit, rm, mv, checkout, stash, show, init, config)';
+      return { ok: false, reason: 'Not whitelisted: ' + seg + hint };
     }
   }
   return { ok: true, command: command };

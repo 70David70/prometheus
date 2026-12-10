@@ -43,14 +43,18 @@ async function ensure(svc, tabId) {
   tabId = Number(tabId);
   if (dbg.has(tabId)) return dbg.get(tabId);
   const d = create(tabId);
-  dbg.set(tabId, d);
-  d.off = svc.subscribe(tabId, (ev) => {
+  d.off = svc.subscribe(tabId, (ev) => {   // throws when the tab is not attached: nothing is stored then
     if (ev.method === 'Debugger.paused') onPause(svc, tabId, d, ev.params || {});
   });
+  dbg.set(tabId, d);
   try {
     await svc.send(tabId, 'Debugger.enable', {}, 5000);
     if (AUTOTRAP) await armTrap(svc, tabId, d, 'uncaught');
-  } catch (e) { console.warn('[web-dev] debugger enable failed on tab ' + tabId + ':', e.message); }
+  } catch (e) {
+    console.warn('[web-dev] debugger enable failed on tab ' + tabId + ':', e.message);
+    try { d.off(); } catch (e2) { }
+    dbg.delete(tabId);   // not usable: forget it so the next call retries instead of reporting enabled:true
+  }
   return d;
 }
 

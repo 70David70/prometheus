@@ -9,7 +9,7 @@ import { buildPrompt } from '../core/prompts.js';
 import { ensureProjectDir, writeFileByPath, applyPatch } from '../core/filesystem.js';
 import { executeTool } from './bridge.js';
 import { sendPrompt } from './transport.js';
-import { classifyAction } from '../core/safety.js';
+import { classifyAction, payloadFailure } from '../core/safety.js';
 import { getPermissionMode, isPathAllowed, getAllowedDirs } from '../core/permissions.js';
 import { isAbsolutePath } from '../core/paths.js';
 import { askOutsidePermission } from '../ui/consent.js';
@@ -196,9 +196,13 @@ async function loopApplyPatches(patches) {
   return { ok: results.every(r => r.ok), results };
 }
 
+const commandText = (c) => (typeof c === 'object' && c && c.text) ? c.text : String(c);
+
 async function loopRunCommands(commands) {
   const results = [];
-  for (const c of commands) {
+  let skipped = [];
+  for (let i = 0; i < commands.length; i++) {
+    const c = commands[i];
     const cmd = (typeof c === 'object' && c.text) ? c.text : c;
     const expect = (typeof c === 'object' && c.expect !== undefined) ? c.expect : 0;
     const verify = (typeof c === 'object' && c.verify) ? c.verify : null;
@@ -207,7 +211,8 @@ async function loopRunCommands(commands) {
     const check = await checkPermission({ type: 'command', command: cmd });
     if (!check.allowed) {
       results.push({ command: cmd, code: -1, ok: false, stderr: 'Permission denied: ' + check.reason, blocked: true });
-      continue;
+      skipped = commands.slice(i + 1).map(commandText);
+      break;
     }
 
     updateLoopStatus("Running: " + cmd);
@@ -251,8 +256,9 @@ async function loopRunCommands(commands) {
       ok: ok
     });
     await sleep(300);
+    if (!ok) { skipped = commands.slice(i + 1).map(commandText); break; }   // a later step must not run on top of a failed one
   }
-  return { ok: results.every(r => r.ok), results };
+  return { ok: results.every(r => r.ok), results, skipped };
 }
 
 async function loopExecuteTools(toolCalls) {
@@ -273,9 +279,10 @@ async function loopExecuteTools(toolCalls) {
     updateLoopStatus("Executing tool: " + call.name);
     try {
       const data = await executeTool(call.name, await prepareToolArgs(call.name, call.arguments));   // cwd is forced to the project root
-      const ok = data.success === true;
+      const failure = data.success === true ? payloadFailure(data.result) : '';
+      const ok = data.success === true && !failure;
       const clipped = clipToolResult(data.result !== undefined ? data.result : (data.error || "No result returned"), getContextSettings().toolResultTokens);
-      results.push({ name: call.name, args: call.arguments, ok, result: clipped });
+      results.push({ name: call.name, args: call.arguments, ok, result: failure ? '(the tool ran but reported a failure: ' + failure + ') ' + clipped : clipped });
       try { window.CockpitAPI.emit('toolExecuted', { name: call.name, args: call.arguments, ok, result: clipped }); } catch (e) {}
     } catch (e) {
       results.push({ name: call.name, args: call.arguments, ok: false, result: "Network error: " + e.message });
@@ -330,7 +337,10 @@ export async function executeLoopActions(parsed) {
     execResults.push(...pr.results);
     reportParts.push("PATCHES APPLIED:\n" + pr.results.map(r => {
       if (r.ok) return "  ✓ " + r.path;
-      const hint = /not found/i.test(r.error) ? " [HINT: FIND text didn't match exactly. Check whitespace, line endings, or request the file to see current content.]" : "";
+      const hint = /hidden|dot file/i.test(r.error) ? " [HINT: dot files cannot be read for patching. Send the whole file in a FILES block instead.]" :
+        /more than one place/i.test(r.error) ? " [HINT: include more neighbouring lines so the FIND text is unique.]" :
+        /FIND text not found/i.test(r.error) ? " [HINT: FIND text didn't match exactly. Check whitespace, line endings, or request the file to see current content.]" :
+        /not found/i.test(r.error) ? " [HINT: that file does not exist. Create it with a FILES block.]" : "";
       return "  ✗ " + r.path + " — " + r.error + hint;
     }).join("\n"));
   }
@@ -400,6 +410,9 @@ export async function executeLoopActions(parsed) {
         "\nSTDERR:\n" + errOutput +
         checksStr + notesStr;
     }).join("\n\n"));
+    if (cr.skipped && cr.skipped.length) {
+      reportParts.push("NOT RUN: " + cr.skipped.length + " later command(s) were skipped because the command above failed. Fix it, then send them again:\n" + cr.skipped.map(s => "  - " + s).join("\n"));
+    }
   }
 
   const reportOutput = reportParts.join("\n\n");

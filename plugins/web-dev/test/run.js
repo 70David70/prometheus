@@ -322,8 +322,13 @@ async function test(name, fn) {
     for (let i = 0; i < 30 && !seen; i++) { await sleep(200); seen = await bodyHas('version-two'); }
     assert(seen, 'page did not auto-reload to version-two');
     assert((await loads()) === 1, 'load count: ' + (await loads()));
-    const c = await ok('web_console', { tabId: reloadTab, limit: 200 });
-    assert(c.lines.join('\n').includes('auto-reloaded after file write'), 'no auto-reload marker');
+    let marker = false;
+    for (let i = 0; i < 20 && !marker; i++) {   // the marker is written once the reload has fully finished
+      const c = await ok('web_console', { tabId: reloadTab, limit: 200 });
+      marker = c.lines.join('\n').includes('auto-reloaded after file write');
+      if (!marker) await sleep(200);
+    }
+    assert(marker, 'no auto-reload marker');
   });
 
   await test('auto-reload: batched writes debounce to one reload', async () => {
@@ -336,6 +341,13 @@ async function test(name, fn) {
     assert(seen, 'page did not reach version-three-b');
     await sleep(600);   // a second, non-debounced reload would have landed by now
     assert((await loads()) === 1, 'debounce failed, loads: ' + (await loads()));
+  });
+
+  await test('auto-reload: writing PROMETHEUS.md (harness memory) does not reload the page', async () => {
+    await ok('web_eval', { tabId: reloadTab, expression: "localStorage.setItem('loads','0')" });
+    await bridgeWrite(reloadDir, 'PROMETHEUS.md', '# memory');
+    await sleep(900);
+    assert((await loads()) === 0, 'memory write reloaded the page, loads: ' + (await loads()));
   });
 
   await test('auto-reload: write outside the served folder does nothing', async () => {
@@ -778,6 +790,14 @@ async function test(name, fn) {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
   });
 
+  await test('web_process: a pre<script> lifecycle script is screened too', async () => {
+    const dir = makeProcDir('proc-prehook', { serve: 'node server.js', preserve: 'npm install left-pad' });
+    writeServerFile(dir, 'server.js', 'proc-prehook');
+    const r = await call('web_process', { dir, action: 'start', script: 'serve' });
+    assert(r.success === false && /install/i.test(r.error || '') && /preserve/.test(r.error || ''), 'pre-script install accepted: ' + JSON.stringify(r));
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  });
+
   await test('web_process: max-3-processes cap enforced', async () => {
     // Stop any leftover processes from earlier tests
     const before = await ok('web_process', { action: 'list' });
@@ -1125,6 +1145,12 @@ async function test(name, fn) {
   await test('allowlist: bridge port refused', async () => {
     const r = await call('web_open', { url: BASE + '/' });
     assert(r.success === false, 'bridge port was allowed');
+  });
+
+  await test('web_open: a dead localhost port is a failure, not a hollow success', async () => {
+    const free = await new Promise((res) => { const s = require('net').createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
+    const r = await call('web_open', { url: 'http://127.0.0.1:' + free + '/' });
+    assert(r.success === false, 'dead port was reported as success: ' + JSON.stringify(r).slice(0, 300));
   });
 
   await test('allowlist: https refused', async () => {

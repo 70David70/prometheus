@@ -2,6 +2,18 @@
 export const CHARS_PER_TOKEN = 3.8;
 export const estimateTokens = (s) => Math.ceil(String(s == null ? '' : s).length / CHARS_PER_TOKEN);
 
+// First sentence of a tool description for the compact tool list. Abbreviations
+// (e.g., i.e., etc., vs.) do not end a sentence; a long one is cut at a word, never mid-word.
+export function firstSentence(d, max = 160) {
+  const s = String(d || '').replace(/\s+/g, ' ').trim()
+    .replace(/\b(e\.g|i\.e|etc|vs)\./gi, (m) => m.replace(/\./g, '\u0001'));
+  const f = (s.split(/(?<=[.!?])\s/)[0] || s).replace(/\u0001/g, '.');
+  if (f.length <= max) return f;
+  const cut = f.slice(0, max - 3);
+  const sp = cut.lastIndexOf(' ');
+  return (sp > max / 2 ? cut.slice(0, sp) : cut) + '...';
+}
+
 export function trimText(text, maxTokens, mode = 'middle') {
   const s = String(text == null ? '' : text);
   const max = Math.max(200, Math.floor(maxTokens * CHARS_PER_TOKEN));

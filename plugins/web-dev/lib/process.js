@@ -31,7 +31,7 @@ const DANGEROUS_PATTERNS = [
   { re: /\bfind\b[^|]*\s-(exec|execdir|ok|okdir|delete)\b/i, why: 'find with -exec/-delete' }
 ];
 
-const INSTALL_VERBS = ['install', 'i', 'add', 'ci'];
+const INSTALL_RE = /\b(?:npm|pnpm|yarn|bun)\s+(?:install|i|ci|add)\b/;
 const ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]/g;
 const URL_RE = /https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)(?:\/[^\s]*)?/;
 const BLOCKED_PORTS = new Set([Number(process.env.QWEN_BRIDGE_PORT) || 4321, Number(process.env.WEBDEV_FIXTURE_PORT) || 4322]);
@@ -66,7 +66,7 @@ function packageManager(dir) {
 }
 
 async function processStart(svc, a) {
-  const v = serve.validateDir(a && a.dir);
+  const v = serve.validateDir(a && (a.dir || a.cwd));
   if (!v.ok) throw new Error(v.reason);
   const dir = v.real;
   const script = String((a && a.script) || '').trim();
@@ -77,16 +77,13 @@ async function processStart(svc, a) {
   const scripts = (pkg.scripts && typeof pkg.scripts === 'object') ? pkg.scripts : {};
   if (!scripts[script]) throw new Error('Script "' + script + '" not found in package.json. Available: ' + Object.keys(scripts).slice(0, 10).join(', '));
 
-  const body = String(scripts[script] || '');
-  const dang = checkDangerous(body);
-  if (!dang.ok) throw new Error(dang.reason);
-
-  const firstWord = body.split(/\s+/)[0];
-  if (INSTALL_VERBS.includes(firstWord)) {
-    throw new Error('Install commands are not allowed. This tool starts dev servers, not installers.');
-  }
-  if (/\bnpm\s+(install|i|ci|add)\b/.test(body) || /\byarn\s+add\b/.test(body) || /\bpnpm\s+add\b/.test(body)) {
-    throw new Error('Install commands in script body are not allowed.');
+  for (const name of ['pre' + script, script, 'post' + script]) {   // npm also runs the pre and post scripts
+    const body = scripts[name];
+    if (typeof body !== 'string') continue;
+    const where = name === script ? '' : ' (in the "' + name + '" script that runs with it)';
+    const dang = checkDangerous(body);
+    if (!dang.ok) throw new Error(dang.reason + where);
+    if (INSTALL_RE.test(body)) throw new Error('Install commands in script body are not allowed' + where + '.');
   }
 
   const pm = packageManager(dir);
@@ -156,7 +153,8 @@ function register(registry) {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['start', 'list', 'output', 'stop'] },
-        dir: { type: 'string', description: 'Absolute path of the project folder (for start).' },
+        dir: { type: 'string', description: 'Absolute path of the project folder (for start). Defaults to the project root.' },
+        cwd: { type: 'string', description: 'Filled in automatically with the project root; used when dir is omitted.' },
         script: { type: 'string', description: 'Script name from package.json (for start).' },
         pid: { type: 'number', description: 'Process ID (for output/stop).' },
         cursor: { type: 'number', description: 'Output cursor from previous call (for output).' }

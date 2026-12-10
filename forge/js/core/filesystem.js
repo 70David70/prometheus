@@ -234,7 +234,9 @@ function sanitizePath(p) {
     // An absolute path under the project root becomes a path relative to it.
   const root = ($("projectPath") ? $("projectPath").value : "").trim().replace(/[\\/]+$/, "").replace(/\\/g, "/");
   const unified = s.replace(/\\/g, "/");
-  if (root && unified.startsWith(root + "/")) s = unified.slice(root.length + 1);
+  const winRoot = /^[A-Za-z]:\//.test(root) || root.startsWith("//");   // Windows paths are case-insensitive
+  const same = winRoot ? unified.toLowerCase().startsWith(root.toLowerCase() + "/") : unified.startsWith(root + "/");
+  if (root && same) s = unified.slice(root.length + 1);
   s = s.replace(/^res:\/\//i, "");
   s = s.replace(/^[\\/]+/, "");
   s = s.replace(/^[A-Za-z]:\\/, "");

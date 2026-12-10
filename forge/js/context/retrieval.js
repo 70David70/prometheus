@@ -100,6 +100,10 @@ export async function runDiagnostics(paths) {
   if (!hasTool('check_syntax')) return '';
   const cwd = String(workspaceStore.get().projectPath || '').trim();
   if (!cwd) return '';
-  try { return await callTool('check_syntax', { cwd, paths: Array.from(new Set(paths)) }); }
+  try {
+    const t = await callTool('check_syntax', { cwd, paths: Array.from(new Set(paths)) });
+    if (/^SYNTAX CHECK: 0 ok, 0 error\(s\)/.test(t)) return '';   // nothing written has a checker (html/css/md...)
+    return t.replace(/^(SYNTAX CHECK: \d+ ok, 0 error\(s\)), \d+ skipped/, '$1');
+  }
   catch (e) { return ''; }
 }

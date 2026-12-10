@@ -40,7 +40,7 @@ function inside(parent, child) {
 }
 function validateDir(raw) {
   const s = String(raw || '').trim();
-  if (!s) return { ok: false, reason: 'Pass dir: the absolute path of the folder to serve (usually the project root).' };
+  if (!s) return { ok: false, reason: 'Pass dir: the absolute path of the project folder (usually the project root).' };
   if (!path.isAbsolute(s)) return { ok: false, reason: 'dir must be an absolute path.' };
   let real;
   try { real = fs.realpathSync(s); } catch (e) { return { ok: false, reason: 'Folder does not exist: ' + s }; }
@@ -132,7 +132,7 @@ async function start(rootReal, wantPort, cfg) {
 }
 
 async function webServe(a) {
-  const v = validateDir(a.dir);
+  const v = validateDir(a.dir || a.cwd);
   if (!v.ok) throw new Error(v.reason);
   let wantPort = 0;
   if (a.port != null && a.port !== '') {
@@ -170,7 +170,8 @@ function register(registry) {
     parameters: {
       type: 'object',
       properties: {
-        dir: { type: 'string', description: 'Absolute path of the folder to serve (the project root, or its build output folder).' },
+        dir: { type: 'string', description: 'Absolute path of the folder to serve (the project root, or its build output folder). Defaults to the project root.' },
+        cwd: { type: 'string', description: 'Filled in automatically with the project root; used when dir is omitted.' },
         port: { type: 'number', description: 'Optional fixed port. Default: first free from 4323. Never the bridge port.' },
         stop: { type: 'boolean', description: 'Stop serving this folder.' },
         spa: { type: 'boolean', description: 'Single-page app: unknown extension-less paths (client-side routes) serve index.html instead of 404.' }

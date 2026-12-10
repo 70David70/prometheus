@@ -342,6 +342,11 @@ export async function executeCommand(command) {
     const cwd = ($("projectPath").value || "").trim();
     const jobId = newJobId();
 
+    if (!cwd) {
+        toast('Pick the project folder first (sidebar: Open folder…). Without it the command would run inside Prometheus itself.');
+        return;
+    }
+
     // Show the live terminal
     showTerminal(jobId, command);
     toast("Running: " + command);

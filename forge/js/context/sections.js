@@ -4,6 +4,7 @@
 //   priority: higher number = trimmed first when the prompt is over budget (1 = never trimmed).
 //   build may return a string or { title, text }.
 import { repoMap, focusList, hasTool } from './retrieval.js';
+import { firstSentence } from './budget.js';
 import { logDelta, dropLatestIfDup } from './log.js';
 import { stripGenerated } from '../core/prometheus-md.js';
 import { getAdditionalDirs, getReadDirs } from '../core/permissions.js';
@@ -28,13 +29,12 @@ export function resolveEntry(entry) {
 // ---------- static texts ----------
 const ROLE = [
   'ROLE: You are my senior software engineer, game developer, and reverse engineer. You are careful, precise, and skeptical of your own assumptions.',
-  'You do not have access to my machine. I will be your hands. I will run commands, copy files, click buttons, and paste results.'
+  'You have no direct access to my machine. Prometheus, a local harness, carries out the files, patches, commands and tools you output, and reports the results back to you. I approve actions and do any manual steps.'
 ].join('\n');
 
 const RULES = [
   'OPERATING RULES:',
-  '- You do not have access to my machine, files, compiler, debugger, or browser.',
-  '- I will run commands and paste results back to you.',
+  '- You have no direct access to my machine, files, compiler, debugger, or browser. Only the reports I send back are evidence of what happened; never claim you ran or checked something yourself.',
   '- Work in the smallest possible verifiable step.',
   '- Do not invent APIs, file paths, engine behavior, or library functions.',
   '- If you are uncertain, mark the uncertain part as UNVERIFIED instead of guessing.',
@@ -44,12 +44,12 @@ const RULES = [
   '- Include exact verification steps and expected output.',
   '- EXECUTION ENVIRONMENT: commands run unattended, with no human at the keyboard. A terminal may or may not be attached: isatty() can be true (PTY) or false (pipe) depending on the machine. NEVER exit with an error just because stdin/stdout is or is not a terminal, and never require a keypress to quit.',
   '- Programs that animate, loop forever, or wait for input are killed after 120 seconds and count as FAILED. Give such programs a bounded demo mode (for example --frames 60 or --seconds 3) that prints its output and exits 0, and use that mode in COMMANDS.',
-  '- COMMAND ENVIRONMENT: commands run in a POSIX shell (bash). On Windows that is Git Bash — never cmd.exe or PowerShell. Only whitelisted programs run (node, npm, npx, git, python, ls, cat, grep, find, echo, mkdir, cp, mv, make, gcc, clang, java and similar). cmd, powershell, PowerShell cmdlets (Get-Date, Get-TimeZone, ...), py, and any program not on the whitelist are refused with "Not whitelisted" — do not try them; use POSIX commands or node -e. Use POSIX syntax: forward-slash paths and single quotes; there is no %VAR% expansion, no $() substitution, and no &&, pipes or redirection.'
-].join('\n');
+  '- COMMAND ENVIRONMENT: commands run in a POSIX shell (bash). On Windows that is Git Bash — never cmd.exe or PowerShell. Only whitelisted programs run (node, npm, npx, git [only status, diff, log, branch, add, commit, rm, mv, checkout, stash, show, init, config; no global flags such as -C], python, ls, cat, grep, find, echo, mkdir, cp, mv, make, gcc, clang, java and similar). cmd, powershell, PowerShell cmdlets (Get-Date, Get-TimeZone, ...), py, and any program not on the whitelist are refused with "Not whitelisted" — do not try them; use POSIX commands or node -e. Use POSIX syntax: forward-slash paths and single quotes; there is no %VAR% expansion and no $() substitution (shell operators: see COMMANDS).',
+  '- AUTOMATION: after every write Prometheus syntax-checks code files where it can and adds the result to the report. If a served page is open in the browser tools, writing any file under the served folder reloads that page and resets its in-page state (PROMETHEUS.md excluded); web_scenario waits for a pending reload. Do not assume page state survives a write. With the git-auto-commit plugin (on by default), written files are also auto-committed to the project repo (created if missing; messages start with "agent:"), so git status is normally clean and routine saves need no manual commit.'].join('\n');
 
 const OUTPUT = [
   'AGENT OUTPUT FORMAT (mandatory):',
-  "IMPORTANT: Use EXACTLY the section headers below on their own lines. Do NOT use bullet points, dashes, or markdown formatting for section headers. Each section must start with the header name (e.g., 'STATUS:') at the beginning of a line.",
+  "The headers are exactly the ten names listed below, STATUS through MACHINE BLOCK. The rules after the list are not headers: never write them as headers.",
   '1. STATUS: one of READY, NEED_INFO, BLOCKED, or DONE. READY = you have a step for me to execute, INCLUDING asking me to load files (read_files) or running tools. NEED_INFO = ONLY when you need an ANSWER FROM ME (a decision or fact that cannot be found by reading files or running commands). NEVER use NEED_INFO to ask for files or tools.',
   '2. SUMMARY: one short paragraph.',
   '3. ASSUMPTIONS / UNVERIFIED: list uncertain APIs, paths, versions, or facts.',
@@ -67,9 +67,9 @@ const OUTPUT = [
   '10. MACHINE BLOCK: end with a fenced block named agent-state containing JSON with these keys: status, next_action, files, commands, questions, expected_verification, read_files, tool_calls.',
   '    - tool_calls: Use this array to invoke registered tools. Format: [{"name": "tool_name", "arguments": { ... }}].',
   '    - CRITICAL: If a registered tool exists for a task, use `tool_calls` INSTEAD of a shell command. Code-reading tools (search_code, find_symbol, read_code) are the way to look at code.',
-  '11. FILE AWARENESS: the REPO MAP (when present) lists files with their functions and classes. Do NOT ask for whole files. To look inside code, use tool_calls (search_code to find text, find_symbol to locate a definition, read_code for a line range or one function); they run automatically and the results come back in my next message. Or list entries in the read_files array: "path", "path:120-220" (line range) or "path#functionName". Always ask for the narrowest range that answers your question. Files longer than about 300 lines come back as an outline unless you give a range. When you only request files, set STATUS to READY and send no other actions in that response (they would not be run).',
-  '12. AUTOMATED TESTING: When implementing complex logic, write a small test script (e.g. test.py or test.js) that verifies the feature. The script should exit with 0 on success and non-zero on failure. Run it with: `# COMMAND: run tests`. If it fails, I will return the test output for you to diagnose.',
-  '13. MEMORY CHECKPOINTS: This chat can be cut off at any time (rate limit, length limit). The project memory above is what the next chat starts from, so keep it current. In the first response AFTER my report confirms that a feature is finished, a bug is fixed, or a restructure is complete, also put a `memory` object in the MACHINE BLOCK: {"memory": {"project": "...", "manifest": "...", "decisions": "...", "gotchas": "...", "state": "..."}}. Include only the fields that changed, but each included field must be the COMPLETE new text (it replaces the old text). `state` must say what is done, what is in progress (for a large feature: which parts are finished and which remain), and the exact next step. Do NOT add memory after trivial steps, and never before the report confirms success.',
+  'RULE (not a header) FILE AWARENESS: the REPO MAP (when present) lists files with their functions and classes. Do NOT ask for whole files. To look inside code, use tool_calls (search_code to find text, find_symbol to locate a definition, read_code for a line range or one function); they run automatically and the results come back in my next message. Or list entries in the read_files array: "path", "path:120-220" (line range) or "path#functionName". Always ask for the narrowest range that answers your question. Files longer than about 300 lines come back as an outline unless you give a range. When you only request files, set STATUS to READY and send no other actions in that response (they would not be run).',
+  'RULE (not a header) AUTOMATED TESTING: When implementing complex logic, write a small test script (e.g. test.py or test.js) that verifies the feature. The script should exit with 0 on success and non-zero on failure. Run it with: `# COMMAND: run tests`. If it fails, I will return the test output for you to diagnose.',
+  'RULE (not a header) MEMORY CHECKPOINTS: This chat can be cut off at any time (rate limit, length limit). The project memory above is what the next chat starts from, so keep it current. In the first response AFTER my report confirms that a feature is finished, a bug is fixed, or a restructure is complete, also put a `memory` object in the MACHINE BLOCK: {"memory": {"project": "...", "manifest": "...", "decisions": "...", "gotchas": "...", "state": "..."}}. Include only the fields that changed, but each included field must be the COMPLETE new text (it replaces the old text). `state` must say what is done, what is in progress (for a large feature: which parts are finished and which remain), and the exact next step. Do NOT add memory after trivial steps, and never before the report confirms success.',
   '',
   'If STATUS is NEED_INFO, put each question on its own line under a QUESTIONS: header AND in the questions array of the machine block; ask only what you need. If STATUS is DONE, provide final verification and no further actions. One executable step only.'
 ].join('\n');
@@ -110,7 +110,8 @@ registerSection({
   build: async (ctx) => {
     if (!ctx.cwd) return '';
     const q = [ctx.state.task, ctx.state.constraints].filter(Boolean).join(' ').slice(0, 600);
-    return repoMap({ cwd: ctx.cwd, query: q, focus: focusList(), maxTokens: ctx.settings.mapBudget, offline: ctx.offline });
+    const map = await repoMap({ cwd: ctx.cwd, query: q, focus: focusList(), maxTokens: ctx.settings.mapBudget, offline: ctx.offline });
+    return /^0 files\b/.test(String(map || '').trim()) ? '' : map;   // an empty project has nothing to map
   }
 });
 
@@ -133,11 +134,6 @@ registerSection({
 });
 
 // ---------- tools: compact signatures instead of full schemas ----------
-const firstSentence = (d) => {
-  const s = String(d || '').replace(/\s+/g, ' ').trim();
-  const f = s.split(/(?<=[.!?])\s/)[0] || s;
-  return f.length > 160 ? f.slice(0, 157) + '...' : f;
-};
 const signature = (t) => {
   const p = t.parameters || {};
   const req = new Set(p.required || []);

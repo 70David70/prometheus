@@ -97,7 +97,7 @@ function pickBuild(real, fw) {
 }
 
 function projectInfo(a) {
-  const v = serve.validateDir(a && a.dir);
+  const v = serve.validateDir(a && (a.dir || a.cwd));
   if (!v.ok) throw new Error(v.reason);
   const real = v.real;
   const pkg = readPackage(real);
@@ -158,7 +158,8 @@ function register(registry) {
     parameters: {
       type: 'object',
       properties: {
-        dir: { type: 'string', description: 'Absolute path of the project folder (usually the project root).' }
+        dir: { type: 'string', description: 'Absolute path of the project folder. Defaults to the project root.' },
+        cwd: { type: 'string', description: 'Filled in automatically with the project root; used when dir is omitted.' }
       }
     },
     annotations: { readOnlyHint: true }

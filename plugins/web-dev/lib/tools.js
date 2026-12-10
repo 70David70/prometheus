@@ -123,6 +123,11 @@ async function webOpen(svc, a) {
   let info = {};
   try { info = JSON.parse(await evalValue(svc, tabId, 'JSON.stringify({t:document.title,u:location.href})')); } catch (e) { }
   const snap = await snapshot(svc, tabId);
+  if (!info.u && snap && snap.error) {   // nothing loaded: report a failure, not a hollow success
+    const where = a.url || ('tab ' + tabId);
+    if (isNew) { try { await svc.close(tabId); } catch (e) { } presented.delete(tabId); }
+    throw new Error('web_open could not load ' + where + ' (' + snap.error + '). Nothing is answering there, or the page left the allowed localhost list. Start or serve it first (web_serve / web_process), then open it again.');
+  }
   const out = Object.assign({ tabId, url: info.u || '', title: info.t || '', ready, reloadedOnce: isNew, snapshot: snap }, presentInfo, consoleDigest(st, 0), await debug.digest(svc, tabId));
   if (snap && snap.textChars < 20 && snap.media === 0 && snap.controls === 0) {
     out.warning = 'PAGE LOOKS EMPTY: no visible text, media or controls. Likely a script error, wrong URL, or the app was not built/served. Check errorLines before testing.';
@@ -665,7 +670,7 @@ function register(registry) {
     { tabId, action: { type: 'string', enum: ['status', 'trap', 'breakpoint', 'clear', 'resume'] }, state: { type: 'string', enum: ['uncaught', 'all', 'none'], description: 'For trap. Default uncaught.' }, url: { type: 'string', description: 'Breakpoint: exact script URL (e.g. http://127.0.0.1:4323/app.js).' }, line: { type: 'number', description: 'Breakpoint: 1-based line number.' }, breakpoints: { type: 'array', description: 'Arm several at once: [{url, line}, ...].' }, breakpointId: { type: 'string', description: 'For clear: one breakpoint id (default: all).' } }, webDebug);
   reg('web_debug_wait', 'Wait for the NEXT auto-captured pause report (returns immediately if one is already buffered). Only needed for delayed pauses (e.g. a setTimeout throw) that no other tool result has delivered yet. Bounded timeout; on timeout returns the console tail instead of nothing.',
     { tabId, timeoutMs: { type: 'number' } }, webDebugWait, true);
-  reg('web_scenario', 'Run a whole user flow (click, type, wait, expect, etc.) in ONE call. Returns a per-step pass/fail report, final snapshot, console errors, and any crash reports. Uncaught exceptions fail the scenario. Safe to batch a FIND/REPLACE patch and web_scenario in ONE reply: it waits for any pending auto-reload before the flow starts. Use this to test ambitious flows (checkout, login, multi-step forms) without stitching many web_act calls. stopOnFailure defaults to true.',
+  reg('web_scenario', 'Run a whole user flow in ONE call; steps = [{action: click|type|press|scroll|hover|wait|expect, selector?, text?, expression?, timeoutMs?}]. Returns a per-step pass/fail report, final snapshot, console errors, and any crash reports. Uncaught exceptions fail the scenario. Safe to batch a FIND/REPLACE patch and web_scenario in ONE reply: it waits for any pending auto-reload before the flow starts. Use this to test ambitious flows (checkout, login, multi-step forms) without stitching many web_act calls. stopOnFailure defaults to true.',
     {
       tabId,
       name: { type: 'string', description: 'Label for the report.' },

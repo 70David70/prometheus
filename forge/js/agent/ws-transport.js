@@ -29,7 +29,10 @@ export function initWsTransport() {
     const token = bridgeSettings.token || '';
     if (!token) { scheduleRetry(); return; }
 
-    const s = new WebSocket('ws://127.0.0.1:4321/agent-ws?token=' + encodeURIComponent(token));
+    const base = String(bridgeSettings.url || 'http://127.0.0.1:4321').replace(/^http/i, 'ws').replace(/\/+$/, '');
+    let s;
+    try { s = new WebSocket(base + '/agent-ws?token=' + encodeURIComponent(token)); }
+    catch (e) { scheduleRetry(); return; }   // a malformed URL in Settings must not end the retry loop
     sock = s;
     let wasOpen = false;
     s.onopen = () => { if (sock === s) { wasOpen = true; post({ action: 'TRANSPORT_READY', version: '2.1-chrome' }); } };
