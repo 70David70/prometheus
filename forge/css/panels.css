@@ -150,3 +150,16 @@
 
 .banner-ask { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; margin: 4px 0 10px; }
 .loop-banner .banner-ask { margin: 0; }
+
+/* ====== Vertical right sidebar (was a bottom drawer) ====== */
+#rightSidebar {
+  width: var(--right-sidebar-width); height: auto; flex-shrink: 0;
+  border-left: 1px solid var(--border-color); border-top: none;
+  transition: width var(--anim) var(--ease), opacity .2s;
+}
+#rightSidebar.collapsed { width: 0; height: auto; opacity: 0; border-left: none; }
+#rightSidebar.max { width: min(760px, 64vw); height: auto; }
+.dr-resize { top: 0; bottom: 0; left: 0; right: auto; width: 6px; height: auto; cursor: col-resize; }
+.dr-head { flex-wrap: wrap; height: auto; padding: 8px 12px; gap: 8px; }
+.dr-tabs { margin-right: auto; }
+.dr-actions { order: 5; flex-basis: 100%; margin-left: 0; flex-wrap: wrap; }

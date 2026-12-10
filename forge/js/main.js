@@ -1178,9 +1178,9 @@ function renderChatHistory() {
         panel.appendChild(row);
     }
 
-    panel.scrollTop = panel.scrollHeight;
-}
-
+    const sc = $('chatScroll');
+    if (sc) requestAnimationFrame(() => { sc.scrollTop = sc.scrollHeight; });
+    }
 // Capture completion is separate from transport connectivity and session readiness.
 // Manually pasted/edited response text is treated as user-provided input.
 let lastCaptureStatus = "unknown";
@@ -2358,7 +2358,7 @@ function setupChatScroll() {
     down.className = 'scroll-down icon-btn';
     down.title = 'Jump to the latest message';
     down.textContent = '↓';
-    area.appendChild(down);
+    ($('chatInputPanel') || area).appendChild(down);
     down.addEventListener('click', () => { stick = true; sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' }); });
 
     sc.addEventListener('scroll', () => {

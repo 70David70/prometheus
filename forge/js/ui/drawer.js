@@ -16,6 +16,10 @@ export function setupDrawer() {
   side.dataset.drawer = '1';
   const API = window.CockpitAPI;
 
+  // Stand as a vertical right sidebar: move out of the main column into the app row.
+  const app = $('appContainer');
+  if (app && side.parentElement !== app) app.appendChild(side);
+
   const refs = {
     close: $('btnCollapseRight'), parse: $('wsParseBtn'), write: $('wsWriteFilesBtn'), apply: $('wsApplyPatchesBtn'),
     report: $('wsReportBtn'), feed: $('workspaceFeed'), checklist: $('checklist'), term: $('workspaceTerminal')
@@ -28,23 +32,25 @@ export function setupDrawer() {
   side.append(handle);
   try {
     const saved = parseInt(localStorage.getItem(H_KEY), 10);
-    if (saved >= 180) document.documentElement.style.setProperty('--drawer-height', saved + 'px');
+    if (saved >= 280) document.documentElement.style.setProperty('--right-sidebar-width', saved + 'px');
   } catch (e) { }
   handle.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     handle.setPointerCapture(e.pointerId);
     handle.classList.add('dragging');
     side.classList.remove('max');
-    const bottom = side.getBoundingClientRect().bottom;
+    side.style.transition = 'none';
+    const right = side.getBoundingClientRect().right;
     const move = (ev) => {
-      const h = Math.max(180, Math.min(window.innerHeight - 160, Math.round(bottom - ev.clientY)));
-      document.documentElement.style.setProperty('--drawer-height', h + 'px');
+      const w = Math.max(280, Math.min(window.innerWidth - 320, Math.round(right - ev.clientX)));
+      document.documentElement.style.setProperty('--right-sidebar-width', w + 'px');
     };
     const up = () => {
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('pointerup', up);
       handle.classList.remove('dragging');
-      try { localStorage.setItem(H_KEY, String(Math.round(side.getBoundingClientRect().height))); } catch (e) { }
+      side.style.transition = '';
+      try { localStorage.setItem(H_KEY, String(Math.round(side.getBoundingClientRect().width))); } catch (e) { }
     };
     handle.addEventListener('pointermove', move);
     handle.addEventListener('pointerup', up);

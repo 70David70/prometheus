@@ -29,10 +29,12 @@ try {
 // 2. Bridge (Fastify + agent WebSocket hub)
 const bridge = spawn(process.execPath, [path.join(root, 'server', 'server.js')], { stdio: 'inherit' });
 let shuttingDown = false;
+let chromeProc = null;   // the Chrome we started; closed on quit (Linux has no kill-on-close job object)
 function stop(code) {
   if (shuttingDown) return;
   shuttingDown = true;
   try { bridge.kill(); } catch (e) { }
+  try { if (chromeProc) chromeProc.kill(); } catch (e) { }   // SIGTERM: Chrome closes its own children
   process.exit(code);
 }
 bridge.on('exit', () => stop(0));
@@ -54,6 +56,7 @@ function start() {
     '--no-first-run', '--no-default-browser-check',
     'http://127.0.0.1:4321/'
   ], { stdio: 'inherit' });
+  chromeProc = ch;   // tracked so stop() can close it
   ch.on('error', (e) => { console.error('[launch] Could not start Chrome:', e.message); stop(1); });
   ch.on('exit', () => {
     if (Date.now() - startedAt < 4000) {

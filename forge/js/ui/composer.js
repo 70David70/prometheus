@@ -28,7 +28,12 @@ export function setupComposer(commands) {
   };
   restoreDraft();
   window.addEventListener('project-switched', () => {
-    saveDraft();                 // under the OLD key
+    // Keep the draft of the project we're leaving only if it still exists.
+    // deleteProject removes the draft key and THEN fires this event; saving
+    // again here would resurrect the deleted project's stale draft.
+    const oldName = activeKey.slice('prometheus-draft:'.length);
+    if (getGlobalData().projects[oldName]) saveDraft();   // under the OLD key
+    else { try { localStorage.removeItem(activeKey); } catch (e) { } }
     activeKey = keyFor();
     restoreDraft();
   });
