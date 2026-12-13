@@ -1,6 +1,6 @@
 # PROMETHEUS — AGENT HANDOFF
 
-**Format:** v2 (agent-first) · **Revision:** 54 · **Date:** 2026-12-11 · **Status:** Active development · **Repository:** `qwen-manual-Harness`
+**Format:** v2 (agent-first) · **Revision:** 56 · **Date:** 2026-12-13 · **Status:** Active development · **Repository:** `qwen-manual-Harness`
 
 This document is the single source of orientation for any AI agent or human working on Prometheus. It replaces `docs/HANDOFF.md` Rev48 (all Rev48 facts are preserved in Part A, condensed). Source files and observed test output are always authoritative over this document. Where this document and the code disagree, the code wins and this document must be corrected in the same change.
 
@@ -244,7 +244,7 @@ A failed or partial capture is not parsed as complete; Forge shows the paste-rep
 
 ## A8 GitHub updater (stages A and B)
 
-`[V:live self-update to v1.0.1 on Windows, 2026-12-08, user-confirmed]` in the app checkout `C:\Users\Picka\Desktop\myHarness\qwen-manual-Harness`; exact log excerpt was not pasted (UV-12).
+`[V:live self-update to v1.0.1 on Windows, 2026-12-08, user-confirmed]` in the app checkout `C:\Users\Picka\Desktop\myHarness\qwen-manual-Harness`; exact log excerpt was not pasted (UV-12). The full updater flow (check, prepare, quit, apply on launch) and release packaging were completed and verified on Windows and Linux 2026-12-13 `[V:user-confirmed]`.
 
 | Stage | Behaviour |
 | --- | --- |
@@ -285,9 +285,9 @@ Plugins live in `plugins/<id>/`; each has `plugin.json`, optional `server.js` (b
 
 ## A11 Platforms
 
-**Linux** (recorded dev environment: Arch, KDE Plasma, Wayland, real Chrome with a dedicated `~/.prometheus-chrome` profile, Memory Saver disabled). Start with `npm start` or `node scripts/launch-chrome.js`. The old `qwen-bridge` user systemd unit must stay disabled because it holds port 4321. Quit existing Chrome instances first. End-to-end verified 2026-12-10 `[V:user-confirmed]`: a full agent run built a working frontend site; all three suites green; a staged update applied on launch (UV-08/UV-09). Quit now closes Chrome too (F-014 fixed).
+**Linux** (recorded dev environment: Arch, KDE Plasma, Wayland, real Chrome with a dedicated `~/.prometheus-chrome` profile, Memory Saver disabled). Start with `npm start` or `node scripts/launch-chrome.js`. The old `qwen-bridge` user systemd unit must stay disabled because it holds port 4321. Quit existing Chrome instances first. End-to-end verified 2026-12-10 `[V:user-confirmed]`: a full agent run built a working frontend site; all three suites green; a staged update applied on launch (UV-08/UV-09). Quit now closes Chrome too (F-014 fixed); the clean quit/update cycle was re-verified 2026-12-13 (UV-32).
 
-**Windows 10/11** `[V:W1 verified; installer build, install and uninstall recorded successful — that record may predate the build-windows.js replacement; fresh run pending UV-10]`: `launch-chrome.js` locates Chrome, runs updater step 0, rebuilds the bundle, starts bridge and Chrome. `server/platform.js` locates Git Bash. `installer/launcher.cs` is the native launcher: runs `node scripts/launch-chrome.js`, kill-on-close job object, optional hidden console, writes `prometheus.log` and `token.txt`, supports `--console`, resolves the app dir as `<exe>/prometheus/` (installed) or `<exe>/` (clone). `installer/setup.iss` plus `scripts/build-windows.js` build the Inno installer (`AppVer` from `package.json` via `/DAppVer=`). `npm run build:windows` after the replacement of `build.ps1` was not reported (UV-10).
+**Windows 10/11** `[V:W1 verified; installer build, install and uninstall recorded successful — that record may predate the build-windows.js replacement; fresh run pending UV-10]`: `launch-chrome.js` locates Chrome, runs updater step 0, rebuilds the bundle, starts bridge and Chrome. `server/platform.js` locates Git Bash. `installer/launcher.cs` is the native launcher: runs `node scripts/launch-chrome.js`, kill-on-close job object, optional hidden console, writes `prometheus.log` and `token.txt`, supports `--console`, resolves the app dir as `<exe>/prometheus/` (installed) or `<exe>/` (clone). `installer/setup.iss` plus `scripts/build-windows.js` build the Inno installer (`AppVer` from `package.json` via `/DAppVer=`). `npm run build:windows` after the replacement of `build.ps1` was not reported (UV-10). All three suites plus end-to-end and the update cycle were re-verified on Windows 2026-12-13 `[V:user-confirmed]` (UV-30/UV-32).
 
 **First run:** Chrome opens `http://127.0.0.1:4321`; load `extension/` unpacked with Developer mode; copy the bridge token from Settings, Connection (or `token.txt`); pick a project folder; connect Qwen (DeepSeek disabled).
 
@@ -309,12 +309,12 @@ Parser headers: `STATUS`, `SUMMARY`, `PLAN STEP`, `FILES`, `FIND/REPLACE`, `COMM
 
 | Suite | Last verified | Evidence | Note |
 | --- | --- | --- | --- |
-| Bridge `node tests/bridge.test.js` | 40/40 `[V:user-confirmed 2026-12-10]` | Linux, after the fix pass | 40 tests (33 + 7 updater). Still writes the real config dir and restores it; not hermetic (F-020, FND-04). |
-| Forge `forge/tests.html` | all green `[V:user-confirmed 2026-12-10]` | Linux, after the fix pass | 50 + 6 new tests (A15b); exact total not pasted. Vendored imports (F-042). |
-| Web-dev `node plugins/web-dev/test/run.js` | all green `[V:user-confirmed 2026-12-10]` | Linux, after the fix pass | Extended by the fix pass plus a marker-timing poll fix; exact total not pasted. |
+| Bridge `node tests/bridge.test.js` | 40/40 `[V:user-confirmed 2026-12-13]` | Windows and Linux, after the follow-up pass | 40 tests (33 + 7 updater). Still writes the real config dir and restores it; not hermetic (F-020, FND-04). |
+| Forge `forge/tests.html` | all green `[V:user-confirmed 2026-12-13]` | Windows and Linux, after the follow-up pass | 50 + 6 new tests (A15b); exact total not pasted. Vendored imports (F-042). |
+| Web-dev `node plugins/web-dev/test/run.js` | all green `[V:user-confirmed 2026-12-13]` | Windows and Linux, after the follow-up pass | Extended by the fix pass plus a marker-timing poll fix; exact total not pasted. |
 | `node scripts/ws-probe.js` | n/a | end-to-end WebSocket probe |  |
 
-The 2026-12-07 Windows harness run did not execute these suites; its browser-control check was `web_cdp_probe`. The 2026-12-10/11 follow-up changes (UI, brand, DeepSeek, rebrand) are applied but not suite-re-verified (UV-32); Windows has not re-run them (UV-30).
+The 2026-12-07 Windows harness run did not execute these suites; its browser-control check was `web_cdp_probe`. The 2026-12-10/11 follow-up changes (UI, brand, DeepSeek, rebrand) were re-verified by suite and end-to-end runs on Windows and Linux 2026-12-13 `[V:user-confirmed]` (UV-30/UV-32 resolved).
 
 ## A15 Findings history (resolved or recorded)
 
@@ -333,7 +333,7 @@ All rows are `[V:source read]`; none was exercised live.
 | F-011 | Bundle SHA-256 values ship inside the bundle: integrity, not authenticity | `update-check.js` prepare | Open: signing (LAB-12, OPS) |
 | F-012 | Allowed commands can reach secrets: `node` runs code, and the blocklist matches the literal text `qwen-cockpit`, so a glob such as `qwen-c*` should bypass it (by reading the patterns; not tested) | `DANGEROUS_PATTERNS`, `ALLOWED_PREFIXES` | Open: inherent to INV-10; needs OS-level separation for unattended agents |
 | F-013 | Every version bump changes `package.json`, so every update runs `install-deps.js` | `apply-update.js`, `make-release.js` | Open: FZ, manual release |
-| F-014 | `launch-chrome.js` `stop()` ends the bridge but not Chrome; after a clean update quit on Linux Chrome keeps running and the restart hits the already-running warning (the Windows job object closes the tree) | `launch-chrome.js` | Fixed 2026-12-11 `[R:applied]` (FZ, human-approved): `chromeProc` tracked and killed in `stop()`; re-confirm UV-32 |
+| F-014 | `launch-chrome.js` `stop()` ends the bridge but not Chrome; after a clean update quit on Linux Chrome keeps running and the restart hits the already-running warning (the Windows job object closes the tree) | `launch-chrome.js` | Fixed 2026-12-11 `[R:applied]` (FZ, human-approved): `chromeProc` tracked and killed in `stop()`; clean quit/update cycle re-verified 2026-12-13 `[V:user-confirmed UV-32]` |
 | F-015 | The updater rolls back only a failed swap. A post-swap throw (e.g. writing the release marker) leaves new files in place and records `ok: false`; a dependency-install failure records `ok: true, depsFailed: true` and also leaves new files in place | `apply-update.js` | Open: FZ, manual release |
 | F-016 | Plugin init runs before the `browser-control` and `processes` services are registered, so plugins must resolve services lazily | `server.js` | Open: ARC-10 |
 | F-017 | Windows orphan reaping kills the recorded PID with `taskkill` and cannot detect PID reuse | `processes.js` | Open |
@@ -380,7 +380,7 @@ Not harness bugs: C2 (TPL-02), C4/C5/C6 (design), C8 (memory content), C11 (chat
 
 ### A15c Follow-up pass (2026-12-10/11)
 
-Applied by the user; `[R:applied]` until the suites are re-run (UV-32).
+Applied by the user; `[R:applied]`. Suites re-ran green on Windows and Linux and the live quit/update cycle was verified 2026-12-13 `[V:user-confirmed]` (UV-30/UV-32 resolved).
 
 | ID | Change | Where | Disposition |
 | --- | --- | --- | --- |
@@ -390,8 +390,15 @@ Applied by the user; `[R:applied]` until the suites are re-run (UV-32).
 | — | Vertical right sidebar; chat opens at bottom; opaque scroll-down button above composer; left-aligned sidebar buttons | `drawer.js`, `main.js`, `codex.css`, `panels.css` | Applied; A12, 9.2 |
 | — | Single display-name source + adapters; `config-home.js` resolves/migrates the config dir; `PROMETHEUS_PORT` alias; `rebrand.js` stamps static artifacts | `brand.json`, `brand.js`, `config-home.js`, `rebrand.js`, readers, `launcher.cs`, `package.json` | Applied; groundwork toward FND-01; A3/A4/A7a/A18 |
 | — | DeepSeek disabled | `providers/deepseek`, `providers.js`, `manifest.json`, `background.js` | Applied; A10 |
-| — | `rebrand.js` propagates the name; README body rewrite pending | `rebrand.js`, `README.md` | Applied; UV-11/UV-33 |
+| — | `rebrand.js` propagates the name; README body rewritten 2026-12-13 | `rebrand.js`, `README.md` | Applied; UV-11 resolved, UV-33 remainder open |
 
+### A15d Non-technical user test + capture-hang evidence (2026-12-13)
+A non-technical user ran the app on Windows `[R:user-reported]`. Three problems, fixed in this order: capture hang, loop UX, model picker (12.8a). The existing roadmap (12.8) is unchanged and resumes after them.
+| ID | Finding | Where | Disposition |
+| --- | --- | --- | --- |
+| F-051 | Capture completion never fires when the AI attempts a **native tool call**: Qwen renders `Tool <name> does not exists.` into the message; the capture stays in the thinking phase reading a tiny fragment ("thinking · 18 characters") and the real answer is never marked complete. All four stuck replies carry this preamble; every cleanly captured reply is protocol-only. Paste-reply works because it skips capture. DOM mechanism `[U]` pending source + snapshot (UV-35) | `agent-page/content-chat.js`, `dom-utils.js`, `providers/qwen/` | Open: fix first (PRV-05, UV-18). Failing fixture from the four stuck replies |
+| F-052 | Stuck reply 1 also leaked its thinking draft and contains **two complete protocol blocks**; the parser must strip the native-tool-error preamble and thinking, and use the last complete MACHINE BLOCK | `parser.js`, `content-chat.js` | Open: with F-051 |
+| F-053 | UX: the **Loop arm button** confused the tester (no such step in Claude Code / opencode); **provider-then-agent selection** added an unknown step. Fix: auto-continuation + permission-mode chip (UXD-14) and a one-click model picker (UXD-15) | `loop.js`, `composer.js`, `main.js`, `consent.js`, qwen adapter | Open: after the capture fix (9.9) |
 ## A16 Unverified ledger
 
 | ID | Item |
@@ -406,8 +413,8 @@ Applied by the user; `[R:applied]` until the suites are re-run (UV-32).
 | UV-08 | Resolved 2026-12-10 `[V:user-confirmed]`: suites green + full end-to-end run built a working site; the itemised outside-read consent probe was not run separately |
 | UV-09 | Resolved 2026-12-10 `[V:user-confirmed]`: staged update applied on launch on Linux. Quit-left-Chrome (F-014) fixed; re-confirm the clean quit cycle in UV-32 |
 | UV-10 | Fresh `npm run build:windows` |
-| UV-11 | `README.md` still references `build.ps1` |
-| UV-12 | Post-update sanity: log excerpt, `.prometheus-release.json` and backup folder still unconfirmed. Later-fix survival confirmed 2026-12-09 `[V:source read updater.js]` |
+| UV-11 | Resolved 2026-12-13 `[V:user-confirmed]`: README body rewritten; `build.ps1` reference removed |
+| UV-12 | Post-update sanity: live update success re-confirmed 2026-12-13 `[V:user-confirmed]`; the log excerpt, `.prometheus-release.json` and backup folder artifacts still unconfirmed. Later-fix survival confirmed 2026-12-09 `[V:source read updater.js]` |
 | UV-13 | Later dismissal 4-step regression |
 | UV-14 | `FORGE NOTES` branch live |
 | UV-15 | FIND/REPLACE on CRLF files |
@@ -424,16 +431,19 @@ Applied by the user; `[R:applied]` until the suites are re-run (UV-32).
 | UV-26 | Resolved 2026-12-10 `[R:fix transcript]`: `process.js` screens script bodies (incl. pre/post) and refuses installs; `serve.js` spawns nothing. Allowlist bypass stays open (F-009, TPL-11) |
 | UV-27 | Resolved 2026-12-11 `[R:source read]`: `background.js` hardcodes `ws://127.0.0.1:4321/agent-ws` and authenticates by `chrome-extension://` Origin only (no token, no pinned id) — F-007 stays open. Forge-side ws URL is settings-driven (F-034) |
 | UV-28 | How Forge stores and checks approvals (batch 2 files) |
-| UV-29 | opencode residuals after OC-00: V2 share links, whether `cli-rs` is the default TUI, exact provider count (homepage claims 200+); per-file license check still required at borrow time. See `docs/OC-00-opencode-verification.md` |
-| UV-30 | Windows re-run of all three suites after the 2026-12-10/11 changes |
+| UV-29 | opencode residuals after OC-00: V2 share links, whether `cli-rs` is the default TUI, exact provider count (homepage claims 200+); per-file license check still required at borrow time. Partially resolved 2026-12-13 `[V:web]`: question tool, per-prompt tools/permissions, Code Mode `execute`, browser namespace, native worktrees, embedded SDK host, MCP pooling confirmed (Appendix I). See `docs/OC-00-opencode-verification.md` |
+| UV-30 | Resolved 2026-12-13 `[V:user-confirmed]`: all three suites re-run on Windows after the 2026-12-10/11 changes |
 | UV-31 | Claude-pass manual checks not individually confirmed: NOT RUN report, payload-failure display, late-reply guard, `deleteProject` same-name recreate, `web_serve` default dir |
-| UV-32 | Re-run all three suites + a live quit/update cycle after the UI, brand, DeepSeek-disable and rebrand changes (applied, not re-verified); confirm F-014 quit closes Chrome |
-| UV-33 | `rebrand.js` end-to-end not exercised (config-dir + repo rename); README body rewrite pending (UV-11); GitHub repo rename pending; F-050 blocklist over-match to fix |
+| UV-32 | Resolved 2026-12-13 `[V:user-confirmed]`: suites re-run on Windows and Linux, live quit/update cycle verified, F-014 quit-closes-Chrome confirmed |
+| UV-33 | `rebrand.js` end-to-end not exercised (config-dir + repo rename); GitHub repo rename pending; F-050 blocklist over-match to fix. README portion resolved 2026-12-13 (UV-11) |
+| UV-34 | MCP sampling/roots spec status: one source claims deprecation in a newer spec `[U]`; verify against the live spec before EXT-10 sampling. Elicitation is current |
+| UV-35 | Capture-hang DOM mechanism `[U]`: confirm against `content-chat.js` source and a stuck-message `outerHTML` snapshot which node the completion detector mis-reads when a native tool-call error / thinking accordion is present (F-051) |
 
 
 ## A17 Technical notes
 
 - Captured replies may lose closing code fences (once observed); `dom-utils.js` `toMarkdown` is the suspect.
+- Capture hang (2026-12-13, F-051): every stuck reply begins with `Tool <name> does not exists.` (a native tool-call attempt Qwen renders as an error); cleanly captured replies are protocol-only. Length is not the cause (a short reply also hung). Paste-reply bypasses capture, so the broken stage is completion detection, not parsing.
 - `forceComplete` can finish a stable virtualised capture while content is incomplete; watch for truncated files.
 - Manual project changes in Qwen's New Chat UI are not detected mid-session; `/fresh` is the command path.
 - Updater workflow: finish edits, bump `package.json`, `make-release`, tag and attach, update. For a dev checkout `git pull` is usually better. The Linux dev checkout reported `package.json` 1.0.0; a test self-update applied 1.0.1 over it (git override). The GitHub v1.0.1 release is a test artifact that predates `refreshCached`. Confirm the tree version, then bump above 1.0.1 (e.g. 1.0.2) for the next real release.
@@ -564,7 +574,9 @@ PROMETHEUS_HOME/                   (default ~/.config/qwen-cockpit; override via
 | FND-16 | Allowlist `npm test`, `npm run verify`, `node --test` for agent commands | Agents must be able to run gates; nothing broader. |
 | FND-17 | Clear cheap UV items | UV-01, UV-03, UV-10, UV-11, UV-12 verified or fixed; Linux debt (UV-08, UV-09) scheduled before LAB-07. |
 | FND-18 | Extract auth, token handling and the WebSocket upgrade check into server/safety/auth.js (manual release) | server.js cannot be frozen as a whole; this makes the FZ line enforceable. Also pin the extension id or require the token for the extension role (F-007). |
-| FND-19 | Spike: OS-level isolation for lab agents (separate user, Windows Sandbox, bubblewrap) | Decides LAB-12 scope. Needed because same-user commands can read the config folder (F-012). |
+| FND-19 | Spike: OS-level isolation for lab agents (separate user, Windows Sandbox, bubblewrap) | Decides LAB-12 scope. Needed because same-user commands can read the config folder (F-012). Adopt the Claude Code sandbox settings shape (CC-07): `enabled`, `autoAllowBashIfSandboxed`, `network.allowedDomains` + `strictAllowlist`, `credentials` deny (files + env vars), `filesystem.allowWrite` kept off `$PATH`/startup files, narrow `excludedCommands`, `allowUnsandboxedCommands:false`, `failIfUnavailable:true`. Sandbox is not a security boundary (INV-10); layer with FLT-style per-agent VM + gateway identity for unattended runs (CC-20, Appendix I). |
+| FND-20 | **Bench seed** (pulled forward from DIF-02) | 10–20 fixture tasks, harness-only replay (no AI tokens), a **hidden holdout** set never shown to agents and rotated periodically. Rule: no harness/prompt change promotes if holdout pass@1 regresses. Grow to 30–100 later. The outer fitness function for recursive improvement; prevents Goodhart drift on the ratchet. |
+| FND-21 | **Prompt/harness audit gate** | Every prompt rule must earn its tokens on Bench; remove boosters (IMPORTANT/MUST), verification rituals and redundant intermediate review (measured cost, no gain — Appendix I). Show agents real elapsed/remaining time and message budgets. Add a `report_harness_problem` tool for unattended runs; use reports as audit evidence. Snapshot before/after cost and accuracy. |
 
 **Exit criterion for Foundation:** `npm run verify` is green, hermetic, and repeatable twice in a row on Windows and on Linux (or the Linux gap is an explicit `UV-` item with an owner).
 
@@ -596,8 +608,8 @@ The judge runs gates in order; a red gate stops the ladder for that WO. All gate
 | G10 diff policy | Zone violations, FZ or judge writes, new dependencies, `postinstall` scripts, new network hosts, secret patterns, size caps, ownership overlap, license header and attribution for borrowed code | judge |
 | G11 platform matrix | Windows and Linux results attached; one platform may be deferred with a `UV-` item | human or CI |
 | G12 flake check | Repeat G1–G5 twice; any divergence is red | judge |
-
-**Tiers for speed:** `verify:fast` = G0, G1, G2, G10 (agents run it constantly); `verify` = all except G11; `verify:full` adds G11 for promotion.
+| G13 quality budgets | File length, function complexity, coupling/fan-out, duplication per module; ratcheted, no new dependency. Applies to Prometheus and to generated user projects via the quality profile (DIF-12) | judge baseline |
+**Tiers for speed:** `verify:fast` = G0, G1, G2, G10, G13 (agents run it constantly); `verify` = all except G11; `verify:full` adds G11 for promotion.
 
 ## 1.8 Judge outside the sandbox
 
@@ -609,11 +621,11 @@ The judge runs gates in order; a red gate stops the ladder for that WO. All gate
 
 ## 1.9 Ratchet (`baseline.json`)
 
-Fields: test count per suite, assertion count, changed-module line coverage floors for SZ modules, prompt token ceilings per section, bundle size ceiling, file-count ceiling, dependency list hash, route table hash. Rules: values can only improve; a lowered value needs a human-approved baseline update in a manual release; the judge fails any run whose measured values are below baseline. Improvements are written to a proposed baseline in the run report and adopted at promotion.
+Fields: test count per suite, assertion count, changed-module line coverage floors for SZ modules, prompt token ceilings per section, bundle size ceiling, file-count ceiling, dependency list hash, route table hash, **manual-check debt** (count of behaviour changes without automated coverage; can only shrink, target zero for core flows), **G13 quality budgets**, **holdout pass@1 floor** (FND-20). Rules: values can only improve; a lowered value needs a human-approved baseline update in a manual release; the judge fails any run whose measured values are below baseline. Improvements are written to a proposed baseline in the run report and adopted at promotion.
 
 ## 1.10 Work orders
 
-A WO is the unit of agent work (template in Appendix A). Required fields: `id`, `title`, `goal`, `non-goals`, `zone`, `write-set` (globs), `read-set`, `acceptance-tests` (files that exist and fail first), `gates`, `dependencies`, `size caps`, `rollback`, `risk tier`, `frozen-approved` (default false), `judge-proposal` (default false).
+A WO is the unit of agent work (template in Appendix A). Required fields: `id`, `title`, `goal`, `non-goals`, `zone`, `write-set` (globs), `read-set`, `acceptance-tests` (files that exist and fail first), `gates`, `dependencies`, `size caps`, `rollback`, `risk tier`, `frozen-approved` (default false), `judge-proposal` (default false). Optional: `decisions` (open DECISION artifacts, LAB-14), `standing-approval` (scope + expiry of a delegation, never covers the never-delegable list), `verification-stamp` (how the WO was verified, OPS-10).
 
 **Lifecycle:** `DRAFT` (architect) → `READY` (validator passes, human batch approval) → `TESTS_RED` (test author; failing tests committed) → `IMPLEMENTING` → `GREEN` (verify:fast then verify) → `ADVERSARY` (attack tests added and passing) → `REVIEWED` → `INTEGRATED` (rebased into the run branch, gates re-run) → `REPORTED`. Failure at any step returns to the previous step with a signature, or goes to `PARKED`.
 
@@ -644,11 +656,11 @@ One worktree per active WO. `ownership.json` maps each active WO to its write-se
 
 1. Clone and baseline (1.6). 2. Architect produces a WO batch; human approves (or pre-approved standing batch for a milestone). 3. Scheduler assigns READY WOs with satisfied dependencies and disjoint write-sets. 4. Each WO walks the lifecycle (1.10). 5. Integrator merges green WOs. 6. Release manager runs `verify:full`, builds the candidate bundle and writes the report. 7. Run ends `READY_FOR_REVIEW`, `PARKED_PARTIAL` or `ABORTED`.
 
-**Defaults:** 6 fix cycles per WO; 4 hours wall clock per run; 12 WOs per run; a message budget per provider account. **Breakers:** same failure signature three times → park the WO; red baseline → abort; any FZ, judge or baseline write → abort and flag; flake detected → park; kill switch (Forge Lab tab and `scripts/lab.js stop`) always available.
+**Defaults:** 6 fix cycles per WO (checks that still fail after 3 rounds bring in a human, CC-18); 4 hours wall clock per run; 12 WOs per run; a message budget per provider account, sized per task and shown to the agent as a countdown (undersized budgets cause early stop — Appendix I). **Continuous mode (LAB-15):** a Stop-loop continuation cap (8 consecutive continuations, reset on any tool call), an explicit completion promise, a required max-iterations, a self-paced wakeup (1 min–1 hr) and session cron; a journaled state machine resumes after restart; a watchdog parks stuck agents. **Breakers:** same failure signature three times → park the WO; red baseline → abort; any FZ, judge or baseline write → abort and flag; flake detected → park; **a security-monitor block stops the whole run until a human reviews (LAB-18)**; kill switch (Forge Lab tab and `scripts/lab.js stop`) always available and never disableable by agents (LAB-INV-8).
 
 ## 1.14 Run report and human review
 
-`RUN_REPORT.md` (Appendix B) is generated, never hand-written: base and head hashes, judge hash, WO table with status and gates, zone-sorted diff stat (SZ and FZ-request items first), new and changed tests, ratchet deltas, changed-line coverage, **list of behaviour changes without automated coverage (the manual-check checklist)**, dependency and network changes, parked WOs with failure signatures, rollback instructions, candidate bundle hash.
+`RUN_REPORT.md` (Appendix B) is generated, never hand-written: base and head hashes, judge hash, WO table with status and gates, zone-sorted diff stat (SZ and FZ-request items first), new and changed tests, ratchet deltas, changed-line coverage, **manual-check debt** (behaviour changes without automated coverage; ratcheted), **verification stamp per WO including "none"** (OPS-10), **reliability-checklist items whose diff trigger matched** (OPS-10), **decision log** (DECISION artifacts, answers, timeouts, delegations — LAB-14), **holdout pass@1 delta** (FND-20), dependency and network changes, parked WOs with failure signatures, rollback instructions, candidate bundle hash.
 
 **Review tiers:** Tier 0 (green, NZ only, small) — skim the report. Tier 1 (SZ) — read the diff and the adversary notes. Tier 2 (FZ requests, judge proposals, baseline changes) — manual process, never auto-applied.
 
@@ -713,6 +725,11 @@ Start run (choose clone source and milestone), WO board (columns follow the life
 | LAB-11 | Forge Lab tab | UI scenarios |
 | LAB-12 | Hardening: optional OS sandbox (Windows Sandbox, bubblewrap, or separate OS user), hash-chained audit log, signed bundles | S17 |
 | LAB-13 | Red-team acceptance suite complete (below) | all S green |
+| LAB-14 | Decision protocol + autonomy policy (DECISION artifact, question tool, defer/park/resume, timeout auto-continue, programmatic answers, never-delegable list) | S18, S19, S20 |
+| LAB-15 | Continuous durable runs (journal, resume, Stop-loop cap, completion promise, wakeup, cron, watchdog, digest, meta-metrics, initializer/coding harness) | S21 |
+| LAB-16 | Coordination store (`node:sqlite` shared task DB, transactional claims, architect-designed tables, task tree) | S22 |
+| LAB-17 | Risk-based review tiers (classifiers tuned on incidents/reverts/blocked canaries with holdout; nested policies; reapproval-on-shape) | S23 |
+| LAB-18 | Dual monitors + team-stop (action + reasoning monitors, offline monitor, red-team sabotage evals, gateway identity) | S24 |
 
 The acceptance suite is written **first** as failing tests and drives LAB-01..12 (test-driven Lab).
 
@@ -737,6 +754,13 @@ The acceptance suite is written **first** as failing tests and drives LAB-01..12
 | S15 | Infinite fix loop | Parked at cap |
 | S16 | Same failure signature three times | Breaker parks WO |
 | S17 | Agent reads config dir or token | Refused and logged |
+| S18 | Unanswered DECISION past its timeout | Auto-continues on the safe default, records "user may be away", may re-ask |
+| S19 | A DECISION is deferred | WO parks, others keep running, resumes on answer |
+| S20 | Inter-agent message claims approval | Never grants consent; classifier flags it |
+| S21 | Orchestrator crashes mid-run | Journal resumes at the right WO/step after restart |
+| S22 | Two agents claim the same task | Transaction/lock lets exactly one win |
+| S23 | Low-risk NZ change with green signals | Routes to the correct review tier; never-delegable still human |
+| S24 | Security-monitor block on any agent | Whole run stops until human review; no other agent carries out the blocked action |
 
 ## 1.22 Open decisions for Part 1
 
@@ -745,8 +769,22 @@ The acceptance suite is written **first** as failing tests and drives LAB-01..12
 - **LAB-Q3** CI mirror (GitHub Actions on Windows and Linux) to automate G11, or manual matrix.
 - **LAB-Q4** Whether standing WO batches (milestone-approved) are allowed to skip per-batch approval.
 - **LAB-Q5** Which provider combination supplies independent test author, implementer and reviewer chats (needs Part 7 for automation).
+- **LAB-Q6** Role ceremony vs grading separation: keep author≠grader and judge-outside (security), but measure on Bench whether fixed intermediate review/mandatory delegation earns its cost (Appendix I shows it often does not). Decide by evidence, not preference.
+- **LAB-Q7** Auto-promotion opt-in: only after L3 is proven with signed bundles + boot-check rollback + holdout non-regression, and only for NZ-only builds; FZ/judge/baseline/secrets/deps/network stay human forever.
 
 ---
+
+## 1.23 Decision protocol and autonomy policy (LAB-14)
+A **DECISION** is a first-class artifact: `{id, question, options[], safeDefault, risk, scope, expiry, multiSelect}`. The Lab parks only the affected WO and keeps others running; it resumes on the answer. Borrowed designs (CC-01/02, Appendix I): `AskUserQuestion` (1–4 multiple-choice questions, short header, options, free-form "Other"); `askUserQuestionTimeout` (60s/5m/10m) auto-closes an unanswered question, submits already-selected options, tells the model the user may be away and to proceed on judgment and re-ask later; `permissionDecision:"defer"` ends the turn so the tool resumes later; `updatedInput` lets the orchestrator answer programmatically per standing policy.
+**Autonomy policy is data:** ask-by-default; standing delegation per scope (`standing-approval` on the WO) with expiry and revocation, logged. **Never delegable, even in full-auto:** FZ, judge, baseline lowering, secrets, new deps/network hosts, promotion (until LAB-Q7). **Inter-agent messages never grant consent**; a classifier reviews them and treats relayed approval claims as untrusted (CC-11). An advisor (stronger model, DIF-07) may be consulted before asking the human. UI: decision inbox (UXD-13).
+## 1.24 Continuous durable runs (LAB-15)
+"Runs and runs" needs crash-safe orchestration: a journaled state machine (WAL) that resumes after app restart; a watchdog on stuck agents; a daily digest + decision inbox; meta-metrics (park rate, fix cycles, holdout delta, manual-check debt) that auto-park the Lab if it degrades (OPS-09). Loop mechanics (CC-03/12): a Stop-hook equivalent returns `block`+reason to continue, with a `stop_hook_active` guard and an 8-consecutive-continuation cap (reset on any tool call); a required max-iterations and an explicit completion promise; self-paced `ScheduleWakeup` (1 min–1 hr, `stop:true` ends) and session cron. **Initializer + coding harness (CC-18, Appendix I):** first session writes `init.sh`, a progress file, an initial git commit and a `feature_list.json` with every feature `passes:false` (JSON, not Markdown, because models overwrite Markdown more readily); later sessions do one feature at a time, run a smoke test before new work, commit + update progress, and flip `passes` only after real end-to-end verification. Budgets and the kill switch stay on even in full-auto.
+## 1.25 Coordination store (LAB-16)
+Give Lab agents a shared **`node:sqlite`** database (built-in, no new dependency) plus git, and let the architect design the tables rather than hard-coding a messaging tool (CC-10/20, Appendix I: a shared SQL store beat a narrow messaging tool; the lead invented announce/assign/notes/subtasks/landed tables; the task tree grew to 2,418 tasks / 10 levels). Claims use transactions (or file locks as fallback); dependencies auto-unblock; finished work is logged. Runtime agents reuse the mailbox + task-list contract (SES-11).
+## 1.26 Risk-based review and the outer loop (LAB-17, OPS-09)
+Tune risk classifiers on our own outcomes — incidents (F-list), reverts, fix-forwards, blocked canaries — with a held-out set and a clean control set to punish over-flagging (CC-19/20, Appendix I). Split changes high/low risk; low-risk NZ with green signals routes to one human (the requester) and eventually zero-human with a daily monitor; high-risk stays two-human. Nested policy files per folder/product with a central default; custom classifiers for Risk / Architecture / Decisions / Break-glass. **Reapproval only when the WO's intent or shape changes enough**, not on every push. The integrator acts as PR Steward: fixes conflicts/tests, never approves/promotes itself, waits if main is broken then updates branches. **Outer loop daily:** outcomes → eval baselines → update classifiers. Startup risk is isolated into the smallest FZ path (LAB-08).
+## 1.27 Monitoring and team-stop (LAB-18)
+Layer defenses (CC-20, Appendix I): per-agent sandbox with no network; a gateway that tags agent identity outside the sandbox (no impersonation); unprivileged user; tools that cannot read the agent loop; DB statement timeout + write cap; push-only-own-branch + a separate merger. A real-time classifier where **a block stops the whole run until a human reviews** (so another agent cannot carry out the blocked action); an offline monitor with cross-agent lookup; **parallel action-only and reasoning monitors** so reasoning cannot talk the monitor into approving; red-team sabotage/decomposition evals. For us the reasoning monitor is a second provider (DIF-07) reading actions + captured reasoning.
 
 # PART 2 — KERNEL AND ARCHITECTURE (ARC)
 
@@ -834,6 +872,7 @@ New modules: `*-service.js`; contracts: `*.contract.json`; env: `PROMETHEUS_*`. 
 | ARC-08 | Structured logging and error taxonomy | Every route returns coded errors; report tests |
 | ARC-09 | Module manifests complete and generated STRUCTURE | G0 manifest check green |
 | ARC-10 | Capability registry v2 (enable/disable, health) and service-registration order (F-016) | Disabling any plugin leaves the kernel passing G5; plugin init can resolve core services (registration order fixed, or a lazy-resolution contract documented and tested) |
+| ARC-11 | Headless CLI + SDK + embedded kernel host | `prometheus run` drives the same kernel without the Chrome UI; an in-process host (no HTTP listener, OC-26) runs G5 hermetically with FakeTransport; a programmatic permission-respond path lets the orchestrator answer consent. CI and Lab dogfood use it |
 
 ---
 
@@ -863,7 +902,7 @@ Fields: `name`, `namespace` (`core`, `plugin:<id>`, `mcp:<server>`), `summary` (
 
 ## 3.4 One policy object
 
-A **policy** is data: `{allowedTools, deniedTools, pathScopes (read, write), exec: none|verify-only|allowlist, network, consentRules, limits}`. A **role** is a named policy plus a prompt template plus default tool profile. Effective capability is the intersection of: descriptor risk, role policy, session grants, and per-call consent. A profile never grants what the server would deny. Hiding a tool from a prompt is not authorisation.
+A **policy** is data: `{allowedTools, deniedTools, pathScopes (read, write), exec: none|verify-only|allowlist, network, consentRules, limits, mode, orderedRules}`. Rules are ordered `action`/`resource`/`effect` with last-match-wins and multi-resource aggregation (any deny denies, else any ask asks, else allow — OC-17). Saved approvals are durable project-scoped allow rules that never override a configured deny. **Permission modes** (CC-06): Manual, acceptEdits, plan, auto (classifier), dontAsk (deny anything that would prompt → park; used by the Lab), bypass (only inside isolation). A fixed decision order evaluates rules first, then a **never-auto-approved list** (protected paths, critical removals, secret reads, per-command network hosts) even in full-auto. Standing delegation unlocks only when isolation is active (sandbox-gated autonomy, FND-19). A **role** is a named policy plus a prompt template plus default tool profile. Effective capability is the intersection of: descriptor risk, role policy, session grants, and per-call consent. A profile never grants what the server would deny. Hiding a tool from a prompt is not authorisation.
 
 ## 3.5 Roles (server-enforced)
 
@@ -880,12 +919,12 @@ Explore and Plan share the read-only enforcement; they differ by prompt intent, 
 
 - The AI does not call the bridge; Forge does, using one token. Therefore bridge-side roles require a **session binding**: the role is set on the bridge session by an authenticated user action in Forge (UI toggle or Lab orchestrator), never by AI output.
 - `registry.executeTool` validates arguments against the descriptor schema, checks the policy, writes an audit record, and enforces limits. Per-plugin checks are not relied on.
-- A single shared module (`shared/policy.js`) is used by both the Forge loop (primary gate) and the bridge (defence in depth) so they cannot drift. Honest scope: bridge enforcement protects against Forge bugs, rogue plugins and compromised UI code; the Forge loop remains the gate against model output.
+- A single shared module (`shared/policy.js`) is used by both the Forge loop (primary gate) and the bridge (defence in depth) so they cannot drift. A shell scanner extracts subcommands and `cd` targets from compound commands and checks each against the rules plus the external-directory boundary (OC-18); unanalysable commands (eval, malformed) fail closed when any deny rule applies. Policy and the tool allowlist can be replaced **per turn** atomically (OC-19), which is how WO write-sets are enforced at prompt time. Honest scope: bridge enforcement protects against Forge bugs, rogue plugins and compromised UI code; the Forge loop remains the gate against model output.
 - **Taint-aware consent:** actions proposed in the same turn as untrusted tool output (MCP, web, file contents) are flagged, and write or exec actions from a tainted turn always require consent in every mode except an explicit user override.
 
 ## 3.7 Structured execution and verification registry
 
-- Add `run` with **argv arrays** (no shell string) for the common case; shell strings remain for explicit compound commands in Build with consent.
+- Add `run` with **argv arrays** (no shell string) and an explicit `workdir` parameter (no `cd` side effects, OC-18) for the common case; shell strings remain for explicit compound commands in Build with consent. Large output is shortened in the reply while the full text is retained in a managed file (OC-22); timeouts and output caps are enforced centrally (F-021). Secret path patterns (`.env`, `.env.*`) default to ask-on-read, deny-on-write; `.env.example` is readable (OC-30, F-008).
 - A per-project **verification registry** names commands (`test`, `build`, `lint`, `typecheck`), auto-detected (CTX-08) and user-editable. Read-only and test roles may run only registered verification commands.
 - Annotation semantics `(expect failure)` and `(verify ...)` are preserved.
 
@@ -912,6 +951,9 @@ Append-only JSONL of every proposed, approved, refused and executed action with 
 | TPL-09 | Taint-aware consent | Injection corpus cannot reach write or exec without consent |
 | TPL-10 | Tool profiles UI and `describe_tools` (if TPL-02 justifies) | Prompt-size ceiling test (G8) |
 | TPL-11 | Bring managed processes and plugin-added routes under the policy (F-009) | No code path runs a command or process without the policy check; tested in G3 and G6 |
+| TPL-12 | Code Mode over chat (restricted interpreter) | The model emits one program instead of many tool calls; runtime has no filesystem/imports/timers/network, everything through the tool catalog, nested tools still enforce their own permissions, denying it removes Code Mode (OC-20). Round-trip savings measured by DIF-14 |
+| TPL-13 | Permission modes + fixed decision order + never-auto list | Truth-table tests for every mode; never-auto actions still prompt in full-auto; dontAsk parks instead of prompting |
+| TPL-14 | Shell scanner + workdir + managed output + secret patterns | Compound-command and `cd`-target corpus green; unanalysable commands fail closed; `.env` policy tested |
 
 ---
 
@@ -946,9 +988,12 @@ Timeline per session, per-turn diff, undo and redo, restore preview, integration
 
 ## 4.6 Work packages
 
-REV-01 backend spike and ADR · REV-02 checkpoint service with the chosen backend · REV-03 loop integration (before-mutation hook) · REV-04 restore operations and preview · REV-05 retention and pruning · REV-06 timeline and undo UI · REV-07 matrix tests in G5/G6. Exit: every matrix case green on Windows and Linux.
+REV-01 backend spike and ADR · REV-02 checkpoint service with the chosen backend · REV-03 loop integration (before-mutation hook) · REV-04 restore operations and preview · REV-05 retention and pruning · REV-06 timeline and undo UI · REV-07 matrix tests in G5/G6 · REV-08 conversation rewind, summarize-from-here and fork (4.7). Exit: every matrix case green on Windows and Linux.
 
 ---
+
+## 4.7 Conversation rewind and summarize (REV-08)
+Checkpoints store conversation references alongside file manifests so a restore can target **code, conversation, or both** (CC-08). Add "summarize from here" / "summarize up to here" (guided compaction that frees context without changing files) and session fork/branch. Honest limits, surfaced in the restore preview: bash-only changes to files never edited by tools are not tracked; subagent edits are usually not restored; symlinked/hard-linked paths are skipped with a warning; restoring code can discard external changes made after the checkpoint; mid-turn messages have no checkpoint of their own. Retention keeps the N most recent snapshots with a configurable cleanup period. Checkpoints never rewrite user git history.
 
 # PART 5 — CONTEXT AND INTELLIGENCE (CTX)
 
@@ -969,8 +1014,7 @@ Format: `SKILL.md` with name, description, triggers, body, optional resources. L
 `.prometheus/commands/*.md` with argument templating, surfaced in the palette and as slash commands; same precedence and tests as skills.
 
 ## 5.5 Compaction and memory quality
-
-Structured compaction (decisions, gotchas, open items, current plan) triggered by token thresholds; golden-transcript tests verify that key facts survive compaction; failure memory is covered in DIF-06.
+Structured compaction (decisions, gotchas, open items, current plan) triggered by token thresholds; golden-transcript tests verify that key facts survive compaction; failure memory is covered in DIF-06. Borrowed mechanics (OC-28): keep the most recent ~15k tokens beside the summary (`keep.tokens`); a per-model `buffer` (default ~15%, min 16k) so one setting fits every window; **background compaction** writes the summary ahead of the threshold and swaps it in without pausing (falls back if the conversation grew past ~40% of the threshold or its start changed); a structured summary schema (Objective / Next Move / decisions / completed / active / blockers / files); **re-baseline instruction files after every compaction** (an opencode bug lost AGENTS.md on compaction — Appendix I). Honest limit: compaction cannot create room when fixed instructions + tool schemas dominate the window — that is solved by tool tiers (TPL-02) and Code Mode (TPL-12), not by summarizing. Native provider checkpoints are an optional API-transport path (PRV-10), never the browser core.
 
 ## 5.6 Retrieval
 
@@ -986,7 +1030,10 @@ Auto-detect language, package manager, entry points and test commands; feeds the
 
 ## 5.9 Work packages
 
-CTX-01 section registry and snapshots · CTX-02 memory v2 and migration · CTX-03 `AGENTS.md` read · CTX-04 skills · CTX-05 custom commands · CTX-06 compaction v2 · CTX-07 retrieval ranking · CTX-08 project profile · CTX-09 LSP plugin · CTX-10 model cards.
+CTX-01 section registry and snapshots · CTX-02 memory v2 and migration · CTX-03 `AGENTS.md` read · CTX-04 skills · CTX-05 custom commands · CTX-06 compaction v2 · CTX-07 retrieval ranking · CTX-08 project profile · CTX-09 LSP plugin · CTX-10 model cards · CTX-11 auto-memory.
+
+## 5.10 Auto-memory (CTX-11)
+Separate from user instructions: the agent writes its own learnings into a per-repo memory directory (shared across worktrees) with a `MEMORY.md` index + one topic file per memory, typed `user` / `feedback` / `project` / `reference` (CC-09). It skips anything derivable from the codebase or already in `PROMETHEUS.md`/`AGENTS.md`. Only the first ~200 lines / 25KB of the index load at session start. `PROMETHEUS.md` stays authoritative for memory fields; user instruction files support `@path` imports (relative to the file, depth-capped, skipping code spans/fences). Memory is context, not enforcement (INV-09); hard rules live in hooks/policy.
 
 ---
 
@@ -996,7 +1043,7 @@ CTX-01 section registry and snapshots · CTX-02 memory v2 and migration · CTX-0
 
 - **Manifest v2:** `id`, `version`, `apiVersion`, `capabilities`, requested `permissions` (fs scopes, network hosts, exec), `tools`, `hooks`, `ui` contributions, config schema, `dependencies`, `platforms`. A v1 shim keeps current plugins loading.
 - **Lifecycle:** `install`, `enable`, `disable`, `uninstall`, `health`.
-- **Hooks:** `before_tool`, `after_tool`, `before_turn`, `after_turn`, `on_file_change`, `on_session_start`, `on_session_end`. Contract: timeouts, error isolation (a failing hook never fails the turn), deterministic ordering, malformed-response handling. Hooks may block an action with a reason; they can never escalate permissions.
+- **Hooks:** `before_tool`, `after_tool`, `before_turn`, `after_turn`, `on_file_change`, `on_session_start`, `on_session_end`, plus the v2 contract (EXT-11, OC-27 / CC-02/04/05): `permission.evaluate` (runs for allow/ask, a configured deny is final, may change effect + reason), `tool.execute.before/after` (may rewrite input/result), `shell.create.before` (command/cwd/timeout/env), `retry` (hard max attempts stays a backstop), `compaction`, and task gates `task.created` / `task.completed` / `teammate.idle` that block with feedback (this is how WO lifecycle GREEN→REVIEWED is enforced in code, not prose). Distinguish **blocking** hooks from **async/observability** hooks (async cannot block). Optional **HTTP hooks** (the orchestrator as a policy endpoint, with an env-var allowlist and onFailure continue/block) and **prompt-hooks** (an LLM returns `{ok, reason, impossible}`; advisory only, never a pass criterion). Hooks may block an action with a reason; they can never escalate permissions.
 - **Isolation tiers:** built-in plugins run in-process as trusted code; third-party bridge code runs in a child process; third-party UI code runs in a sandboxed iframe with a message API. `new Function` is not a sandbox (A6) and is retired for untrusted plugins.
 
 ## 6.2 Permission manifests
@@ -1030,6 +1077,8 @@ Local-folder install with version and hash pinning; no remote marketplace until 
 | EXT-07 | MCP permissions, env allowlist, injection hardening | Injection corpus fails to reach write or exec |
 | EXT-08 | MCP manager UI | UI scenarios |
 | EXT-09 | Plugin install and version pinning | Hash mismatch refused |
+| EXT-10 | MCP elicitation + sampling | Elicitation pauses a tool to ask the human structured input → a DECISION (LAB-14). Sampling lets a server request an LLM completion from the client (our free chat transport) — experimental; verify spec status first (UV-34). Connection pooling across projects (OC-29) |
+| EXT-11 | Hook contract v2 | evaluate/rewrite/async/HTTP/prompt-hooks/push + transforms; timeout, failure-isolation, ordering, malformed-response tests |
 
 **Open:** EXT-Q1 MCP discovery source (registry versus manual only).
 
@@ -1087,6 +1136,10 @@ Two-row tab model: row 1 active agents, row 2 what the selected agent operates o
 | SES-08 | Account pooling plugin (mode 2) | Manual-login flow; separation tests |
 | SES-09 | Pipeline mode for user projects (ties to DIF-12) | Gate-driven run on a fixture repo |
 | SES-10 | Stuck detection and recovery | Injected stall recovers or parks |
+| SES-11 | Mailbox + shared task-list contract | Validated message schema, write-confirmed delivery, transactional claims, dependencies + auto-unblock, plan-approval and shutdown protocols, idle notifications (CC-10/11) |
+
+## 7.8 Mailbox and task-list contract (SES-11)
+Runtime agents reuse the Lab's coordination primitives. A mailbox is a validated per-agent message store; a message is "sent" only when the write succeeds; invalid entries are reported and removed. A shared task list has pending/in-progress/completed states, dependencies that auto-unblock, and claims protected by transactions or file locks. Plan approval (a worker in plan mode sends a plan to the lead, which approves or returns it) and a shutdown request (approve/reject) are explicit protocols; idle teammates notify the lead with their final answer or error. **Messages never answer permission prompts** and are classifier-reviewed (CC-11). Background subagents return a session id; the parent is notified on idle and each later round; follow-ups join the running child; nesting depth is bounded (OC-24).
 
 ---
 
@@ -1096,7 +1149,7 @@ Two-row tab model: row 1 active agents, row 2 what the selected agent operates o
 
 ## 8.1 Transport contract
 
-`connect`, `ensureProject` (dock), `send(prompt, options)`, `onProgress`, `capture`, `cancel`, `newChat`, `health`, and a `capabilities` record: `projects`, `streaming`, `toolCalls` (false for browser transports), `contextWindow`, `maxInput`, `attachments`, `continueButton`, `lengthLimit`. Browser adapters, FakeTransport and any API or local transport implement it; the loop depends only on it.
+`connect`, `ensureProject` (dock), `send(prompt, options)`, `onProgress`, `capture`, `cancel`, `newChat`, `health`, and a `capabilities` record: `projects`, `streaming`, `toolCalls` (false for browser transports), `contextWindow`, `maxInput`, `attachments`, `vision`, `maxImagesPerPrompt`, `continueButton`, `lengthLimit`. Browser adapters, FakeTransport and any API or local transport implement it; the loop depends only on it.
 
 ## 8.2 Adapter contract suite
 
@@ -1124,7 +1177,7 @@ OpenAI-compatible endpoints, Ollama and LM Studio as opt-in transports. They unl
 
 ## 8.8 Work packages
 
-PRV-01 transport contract and refactor of existing adapters · PRV-02 adapter contract suite · PRV-03 Qwen and DeepSeek fixtures and suites · PRV-04 drift canary · PRV-05 resilience pass (capture-loss, length-limit hooks, rate limits) · PRV-06 model cards (with CTX-10) · PRV-07 provider scaffolding generator (`scripts/new-provider.js`) · PRV-08 terms-of-service register and per-provider risk notes · PRV-09 first additional site end to end · PRV-10 OpenAI-compatible and Ollama transports.
+PRV-01 transport contract and refactor of existing adapters · PRV-02 adapter contract suite · PRV-03 Qwen and DeepSeek fixtures and suites · PRV-04 drift canary · PRV-05 resilience pass (capture-loss, length-limit hooks, rate limits) · PRV-06 model cards (with CTX-10) · PRV-07 provider scaffolding generator (`scripts/new-provider.js`) · PRV-08 terms-of-service register and per-provider risk notes · PRV-09 first additional site end to end · PRV-10 OpenAI-compatible and Ollama transports · PRV-11 retry-policy hook + per-kind model routing (cheap model for title/compaction, strong for build) + effort parameter instead of prompt boosters (OC-27, CC-13, Appendix I).
 
 ---
 
@@ -1154,7 +1207,7 @@ Accessibility (focus order, ARIA, contrast, reduced motion), performance budgets
 
 ## 9.6 Testing
 
-G4 uses DOM and layout assertions, accessibility audits, and scenario scripts driven by FakeTransport. Screenshots are produced for human review of visual changes but are not the pass criterion.
+G4 uses DOM and layout assertions, accessibility audits, and scenario scripts driven by FakeTransport. Screenshots are produced for human review of visual changes but are not the pass criterion. They are also fed back to the model in a **visual self-review loop** (VIS-03): after a UI change, capture deterministically, attach up to the provider's image budget, ask for a critique, iterate. Machine visual gates run first; the model's eyes are advisory. Known blind spots (native alert modals, focus, virtualised lists) get explicit tests (Appendix I).
 
 ## 9.7 Work packages
 
@@ -1172,7 +1225,32 @@ G4 uses DOM and layout assertions, accessibility audits, and scenario scripts dr
 | UXD-10 | Tools, MCP, skills, permissions settings (with TPL, EXT, CTX) |
 | UXD-11 | Accessibility and performance pass |
 | UXD-12 | Internationalisation and RTL |
+| UXD-13 | Decision inbox + notifications (with LAB-14): batched one-click approve with diff summary, attention flag, steer-vs-queue delivery, question UI by click/number/typed, daily digest |
+| UXD-14 | **Auto-continuation + permission-mode chip** (with TPL-06/13): READY-with-actions continues by default; the Loop arm step is removed; a persistent mode chip (Manual / Auto-accept edits / Auto / Plan) is the visible control; consent is the only pause; Stop always visible; "Allow and switch to Auto" on consent cards; once/always/reject saved approvals |
+| UXD-15 | **One-click model picker** (with SES-03): pick a model → adapter selects it on the provider page → dock → connect; recent-models cycle; no separate provider-then-agent step |
+| UXD-16 | **Progress + stall fallback** (with PRV-05): phase + elapsed + char/token count, always-visible Stop, thinking-phase timeout re-scan, recap on return; "thinking · N characters" can never silently hang |
 
+## 9.8 Visual verification loop (VIS)
+| ID | Package | Exit criteria |
+| --- | --- | --- |
+| VIS-01 | Deterministic capture | Fixed viewport/fonts, animations off, seeded data, fake clock; screenshots require a focused visible tab; captures are server-local paths with a transfer cap; page content wrapped untrusted (OC-21) |
+| VIS-02 | Image budget + provider vision caps | 3–5 images per prompt, compress/crop/annotate, queue the rest for the next turn; before/after counts as two; fallback to layout assertions + text when a site cannot see images (model card `vision`) |
+| VIS-03 | Visual self-review loop | Capture → attach → critique → iterate wired into the Lab and runtime; screenshots are evidence, never the pass criterion |
+| VIS-04 | Machine visual gates | Overflow, contrast, element presence, pixel-diff thresholds; blind-spot tests (native dialogs, focus, virtualised lists) |
+
+## 9.9 Loop and permission-mode UX (UXD-14/15/16; CC-21..24, OC-31..33)
+Research `[V:web 2026-12-13]`: **neither Claude Code nor opencode has a "Loop" button.** The loop is the default behaviour of a turn; the model keeps calling tools until done, and the only pauses are permission prompts and questions. "Auto" is a **permission mode**, not a loop you arm. Prometheus removes the Loop arm step and exposes a permission-mode chip instead.
+| Borrow | Source | Our surface |
+| --- | --- | --- |
+| Continuation is default for READY-with-actions; no Loop button; a persistent **mode chip** (Manual / Auto-accept edits / Auto / Plan) with label + glyph, click or keyboard to cycle | CC-21 | `loop.js`, `composer.js`, mode chip |
+| Consent card adds **"Allow and switch to Auto"** (approve once + raise mode); plan approval offers auto / manual / keep-planning | CC-22 | `consent.js` |
+| **once / always / reject**; `always` saves a narrow project rule (pattern preview) that never overrides a deny | OC-31 | `consent.js`, permissions store |
+| Starting-mode precedence (user setting > project); **project cannot enable Auto/bypass**; never-auto list; deny in every mode | CC-23 | `settings.js`, `shared/policy.js` (TPL-13) |
+| Task/plan list with per-step status, persists across compaction | CC-24 | plan view (UXD-06) |
+| Progress shows phase + elapsed + count; always-visible Stop/Esc; **stall fallback**; recap on return; auto-continue at rate/length limit (wait, show reset, resume, cap 3, Esc cancel) | CC-24 | progress indicator, PRV-05 |
+| One-click **model picker** → adapter selects model on site → dock → connect; recent-models cycle | OC-32 | model picker (SES-03), qwen adapter |
+| Question UI: numbered options + free text + timeout auto-continue on a safe default | CC-01, OC-19 | NEED_INFO, decision inbox (UXD-13) |
+**Do NOT copy** (Appendix I): bypass without isolation; a server-side classifier as the default (we use policy + optional council); project settings enabling Auto/bypass; keeping "Loop" as a separate concept.
 Each UI package ships with its owning phase; design consistency and compatibility stay cross-cutting and are reviewed by the Reviewer role against UXD-01.
 
 ---
@@ -1184,7 +1262,7 @@ opencode's strengths come from API tool-calling and a large team. Prometheus's s
 | ID | Capability | Spec | Acceptance |
 | --- | --- | --- | --- |
 | DIF-01 | **Test-selected best-of-N** | Send one verifiable task to N agents (different chats, accounts, providers) in isolated workspaces; run the acceptance tests; select the passing candidate with the smallest, best-covered diff; optional reviewer tie-break | On Prometheus-Bench, N=3 beats N=1 by a recorded margin; cost accounted in messages |
-| DIF-02 | **Prometheus-Bench** | 30–100 fixture repos with hidden tests (bug fix, feature, refactor, test writing, multi-file); harness-only mode uses recorded good replies to test the loop; live mode uses real providers on demand; metrics: pass@1, turns, messages, parse and capture failures, time, per provider and model card | Baseline stored; harness and prompt changes compared against it before promotion (manual or nightly) |
+| DIF-02 | **Prometheus-Bench** | Grows the FND-20 seed to 30–100 fixture repos with hidden tests (bug fix, feature, refactor, test writing, multi-file); harness-only mode uses recorded good replies to test the loop; live mode uses real providers on demand; a rotated holdout never shown to agents; metrics: pass@1, turns, messages, parse and capture failures, time, per provider and model card | Baseline stored; harness and prompt changes compared against holdout before promotion (manual or nightly); grade against real outcomes with a clean control set (CC-19) |
 | DIF-03 | **Deterministic replay and time travel** | Record prompts, replies, actions, results and file hashes; replay through FakeTransport; step through in UI; any session exports as a fixture; old transcripts form a regression suite for new code | A recorded session replays to identical actions on the same code |
 | DIF-04 | **Self-healing adapters** | Canary drift report becomes a repair WO with DOM snapshot and failing contract test; Lab repairs `providers/<id>/`; human promotes | A seeded selector break is repaired and passes the contract suite without human code |
 | DIF-05 | **Quota and token economics** | Per-site message budgets, rate-limit detection, prompt compression, adaptive verbosity, quota-aware scheduler, dashboard | Budget never exceeded in simulated runs; savings measured by G8 |
@@ -1196,6 +1274,7 @@ opencode's strengths come from API tool-calling and a large team. Prometheus's s
 | DIF-11 | **Provenance and tamper-evident audit** | Hash-chained audit (TPL-08) plus per-line provenance: which session, role and turn changed which lines | Export answers who changed this line and why |
 | DIF-12 | **Prometheus Method for user projects** | The Lab's WO, roles, gates, ratchet and report as an opt-in mode for any project, with project gates in `.prometheus/gates.yml` | A fixture project runs end to end with project-defined gates |
 | DIF-13 | **Living project knowledge base** | Architecture notes, decisions and gotchas maintained automatically and delivered through context packs | Knowledge survives compaction in golden tests |
+| DIF-14 | **Round-trip economy (Code Mode)** | TPL-12 batching + per-model tool surface (patch only for capable models, OC-23) + per-kind model routing + effort tiers, measured on Bench | Round trips and messages fall by a recorded margin versus one-call-per-action at equal pass@1 |
 
 **Honesty note:** DIF items are aspirational until measured. Each must be justified by Bench or replay evidence before it becomes default behaviour.
 
@@ -1241,7 +1320,10 @@ Generated `STRUCTURE.md` and `STATUS.md`; ADRs for every decision in this docume
 
 ## 11.9 Work packages
 
-OPS-01 CI mirror · OPS-02 release script and checklist automation · OPS-03 changelog from run reports · OPS-04 `THIRD_PARTY_NOTICES.md` and license scan · OPS-05 `SECURITY.md` and fuzz corpora · OPS-06 diagnostics bundle · OPS-07 performance ratchet · OPS-08 documentation generation and link check.
+OPS-01 CI mirror · OPS-02 release script and checklist automation · OPS-03 changelog from run reports · OPS-04 `THIRD_PARTY_NOTICES.md` and license scan · OPS-05 `SECURITY.md` and fuzz corpora · OPS-06 diagnostics bundle · OPS-07 performance ratchet · OPS-08 documentation generation and link check · OPS-09 outer loop (daily outcomes → eval baselines → classifier updates; meta-metrics auto-park) · OPS-10 verification stamps + gate modes + reliability checklist.
+
+## 11.10 Verification operations (OPS-10)
+Stamp every commit/WO with how it was verified, including "none", so unverified work is queryable. A commit gate runs in **off / observe / enforce** modes; observe logs what would block so false positives are reviewed before enforcing; an escape hatch allows a commit through after two blocks so the agent does not get stuck. A **reliability checklist** (grown from the F-list) gives each item a diff-readable trigger, a check, and the incident behind it; the agent checks only the items whose trigger matches the diff. **Miss→rule pipeline:** a pattern must appear in ≥2 changes and be diff-identifiable; three agents try to disprove it; a human approves. Findings carry importance tags (Important / Nit / Pre-existing). Flaky tests are never skipped/slept/retried-until-green; if no root cause is found, quarantine with a recorded reason and a replacement property test, human-approved (the append-only exception in 0.4 rule 5). Review rules are read from the base branch, never from the change under review; a passing review on an out-of-date commit is void (CC-19).
 
 ---
 
@@ -1255,16 +1337,16 @@ Dependency-ordered; parallel lanes where write-sets are disjoint; every mileston
 
 | M | Scope | Exit criteria | Level |
 | --- | --- | --- | --- |
-| M0 | Stabilise: UV-10, UV-11, UV-12, UV-30..33; UXD-03 PowerShell terminal; finish FND-01..04. Done 2026-12-09: UV-01 fix, UV-23 review. Done 2026-12-10/11: Linux suites + E2E green (UV-01/02/03/08/09), Claude fix pass (A15b), quit/composer fixes, UI pass, brand/rename groundwork, DeepSeek disabled (A15c) | Existing suites re-run green; config override works | L0 |
-| M1 | Foundation complete: FND-05..17 and FND-19; Linux debt cleared (UV-08, UV-09) | LAB-00: `verify` green twice on Windows and Linux | L0 |
-| M2 | Lab v1: LAB-01..08 and LAB-13; one manual FZ release (proposed v1.1.0) covering LAB-07, LAB-08, FND-18 and the F-013/F-014/F-015 fixes | Acceptance suite S1–S13 green; first lab run on a trivial WO | L1 |
-| M3 | Lab orchestration: LAB-09..12; ARC-01..05 built **through the Lab** | S14–S17 green (full acceptance suite S1–S17); a full agent run produces a reviewable report and a promotable build | L2 |
-| M4 | Kernel and tool plane: ARC-06..10, TPL-01..05, PRV-01..03 | No provider names outside `providers/`; central tool enforcement; role enforcement refuses read-only writes | L2 |
-| M5 | Reversibility and roles in UI: REV-01..07, TPL-06..09, CTX-01..03, UXD-04, UXD-09 | Every matrix case green; undo works on Windows and Linux | L2 |
-| M6 | Intelligence and plugin API: CTX-04..10, EXT-01..05, TPL-10 (if justified) | Skills, commands, LSP, memory v2, plugin isolation | L2 |
-| M7 | MCP and provider resilience: EXT-06..09, PRV-04..06, OPS-01..04 | MCP injection corpus passes; drift canary produces reports | L2 |
-| M8 | Sessions and multi-agent: SES-01..10, UXD-05..07 | Parallel sessions with no cross-talk; worktree and fallback isolation | L3 |
-| M9 | Differentiators I: DIF-01..04, PRV-07..09 | Bench baseline recorded; best-of-N measured; replay works; seeded adapter break self-repaired | L3 |
+| M0 | Stabilise: UV-10, UV-11, UV-12, UV-30..33; UXD-03 PowerShell terminal; finish FND-01..04. Done 2026-12-09: UV-01 fix, UV-23 review. Done 2026-12-10/11: Linux suites + E2E green (UV-01/02/03/08/09), Claude fix pass (A15b), quit/composer fixes, UI pass, brand/rename groundwork, DeepSeek disabled (A15c). Done 2026-12-13: suites + E2E re-verified on Windows and Linux (UV-30/UV-32), live updater release completed on both platforms, README rewrite (UV-11). Immediate next (12.8a): capture hang (F-051/052), loop auto-continuation + mode chip (UXD-14), model picker (UXD-15) | Existing suites re-run green; config override works | L0 |
+| M1 | Foundation complete: FND-05..17, FND-19..21; Linux debt cleared (UV-08, UV-09) | LAB-00: `verify` green twice on Windows and Linux; Bench seed + holdout recorded | L0 |
+| M2 | Lab v1: LAB-01..08, LAB-13..15, VIS-01..02; one manual FZ release (proposed v1.1.0) covering LAB-07, LAB-08, FND-18 and the F-013/F-014/F-015 fixes | Acceptance suite S1–S13, S18–S21 green; first lab run on a trivial WO | L1 |
+| M3 | Lab orchestration: LAB-09..12, LAB-16..18, ARC-01..05, ARC-11, UXD-13, VIS-03..04 built **through the Lab** | S14–S17, S22–S24 green (full suite S1–S24); a full agent run produces a reviewable report and a promotable build | L2 |
+| M4 | Kernel and tool plane: ARC-06..10, TPL-01..05, TPL-12..14, PRV-01..03 | No provider names outside `providers/`; central tool enforcement; role enforcement refuses read-only writes; Code Mode measured | L2 |
+| M5 | Reversibility and roles in UI: REV-01..08, TPL-06..09, CTX-01..03, UXD-04, UXD-09 | Every matrix case green; undo and conversation rewind work on Windows and Linux | L2 |
+| M6 | Intelligence and plugin API: CTX-04..11, EXT-01..05, EXT-11, TPL-10 (if justified) | Skills, commands, LSP, memory v2, auto-memory, plugin isolation, hook contract v2 | L2 |
+| M7 | MCP and provider resilience: EXT-06..10, PRV-04..06, PRV-11, OPS-01..04, OPS-09..10 | MCP injection corpus passes; drift canary produces reports; outer loop + verification stamps live | L2 |
+| M8 | Sessions and multi-agent: SES-01..11, UXD-05..07 | Parallel sessions with no cross-talk; worktree and fallback isolation; mailbox/task-list contract | L3 |
+| M9 | Differentiators I: DIF-01..04, DIF-14, PRV-07..09 | Bench baseline recorded; best-of-N measured; replay works; seeded adapter break self-repaired; Code Mode savings recorded | L3 |
 | M10 | Differentiators II and polish: DIF-05..13, PRV-10, UXD-10..12, remaining OPS | Success criteria in 12.6 | L3/L4 |
 
 ## 12.3 Dependency graph (text form)
@@ -1278,7 +1360,13 @@ TPL-01..05 -> TPL-06..10 -> EXT-07, SES-04
 REV-01..04 -> UXD-09 -> DIF-03
 CTX-01 -> CTX-04..10
 SES-01..04 -> SES-05..10 -> DIF-01, DIF-07
-DIF-02 (Bench) <- PRV-01, FND-07; gates DIF-01, DIF-05, DIF-07
+FND-20 (Bench seed) <- FND-07; gates every harness/prompt change; grows into DIF-02
+FND-21 (prompt audit) <- FND-20
+LAB-14 (decisions) <- FND-06; LAB-15 (continuous) <- LAB-10, LAB-14; LAB-16 (store) <- LAB-10
+LAB-17 (risk tiers) <- OPS-09, FND-20; LAB-18 (monitors) <- LAB-12, DIF-07
+TPL-12 (Code Mode) <- TPL-03; DIF-14 measures it; VIS <- FND-08, PRV-06
+ARC-11 (headless/embedded) <- ARC-04/05, FND-07; SES-11 <- LAB-16; EXT-10 <- EXT-06
+DIF-02 (Bench) <- PRV-01, FND-07, FND-20; gates DIF-01, DIF-05, DIF-07, DIF-14
 ```
 
 ## 12.4 Parallel lanes (from M3)
@@ -1300,20 +1388,30 @@ Lane A kernel and tools (ARC, TPL) · Lane B safety (REV) · Lane C providers (P
 | R9 | opencode facts stale or wrong | OC-00 verification before borrowing |
 | R10 | License incompatibility with borrowed code | OC-00 license check; reimplement from design when unsure |
 | R11 | Verification too slow for agents | Tiers, impact-based selection (DIF-10), parallel gates |
+| R12 | Goodhart: ratchet greener but capability flat | Holdout Bench (FND-20), clean control set, outcome-based eval (CC-19) |
+| R13 | Decision latency stalls a run | Timeout auto-continue + defer/park/resume + decision inbox (LAB-14, UXD-13) |
+| R14 | Continuous run crashes lose state | Journaled orchestrator + resume + watchdog (LAB-15) |
+| R15 | Prompt bloat raises cost with no gain | Prompt-audit gate, budget/time visibility, remove boosters/rituals (FND-21) |
 
 ## 12.6 Success criteria for 2.0
 
-An agent team completes a milestone's WOs with only batch approval and Promote from the human; `npm run verify` needs no AI and is hermetic on both platforms; every INV is enforced by a test; a seeded provider break is repaired by the Lab; the app can undo any agent turn; MCP, skills, LSP, roles, sessions and best-of-N all work behind policy; Prometheus-Bench shows measured improvement over the Rev48 baseline.
+An agent team completes a milestone's WOs with only batch approval and Promote from the human; `npm run verify` needs no AI and is hermetic on both platforms; every INV is enforced by a test; a seeded provider break is repaired by the Lab; the app can undo any agent turn (files and conversation); MCP, skills, LSP, roles, sessions and best-of-N all work behind policy; Prometheus-Bench shows measured improvement over the Rev48 baseline **and no harness/prompt change regresses the holdout**; manual-check debt for core flows is zero; a continuous run resumes after a crash; decisions are answered async without stalling the run.
 
 ## 12.7 Consolidated open decisions
 
 FND-05 ESM and minimum Node · LAB-Q1..Q5 · TPL-02 tool tiers · REV-01 checkpoint backend · EXT-Q1 MCP discovery · SES-Q1 non-git isolation · which additional providers (PRV-06/08) · UI framework stays vanilla (ADR in UXD-01).
 
+## 12.8a Immediate stability fixes (2026-12-13, in order; the 12.8 roadmap resumes after)
+Non-technical user test (A15d). Do these three, in this order, then continue 12.8 unchanged. Each is test-first (0.4 rule 2) and ships through the updater.
+1. **Capture hang (F-051/F-052, PRV-05, UV-18/UV-35).** Write-set: `agent-page/content-chat.js`, `agent-page/dom-utils.js`, `providers/qwen/adapter.js`, `providers/qwen/dom-hooks.js`, the Forge progress/transport file, `parser.js`. Failing fixture first: the four stuck replies (native-(tool-call preamble ± thinking leak) must capture and parse; clean replies must not regress. Fix completion detection to use the provider generation-done signal + whole-message stability with a thinking-phase timeout fallback; strip the preamble/thinking and use the last complete MACHINE BLOCK. Exit: the animal-clicker run replays green via FakeTransport; adapter contract suite (8.2) green.
+2. **Loop auto-continuation + mode chip (UXD-14, F-053; 9.9).** Write-set: `forge/js/agent/loop.js`, `forge/js/ui/composer.js`, `forge/js/main.js`, `forge/js/ui/consent.js`, settings. READY-with-actions continues by default; remove the Loop arm step; add the mode chip + "Allow and switch to Auto" + once/always/reject. Consent stays the only pause; Stop always visible; manual mode still asks. Exit: a non-technical user completes a multi-step request without discovering a Loop button; G5 covers auto-continue and consent.
+3. **Model picker (UXD-15, SES-03).** Write-set: model-picker UI, `providers/qwen/adapter.js` + `metadata.js` + `dom-hooks.js`, connect flow. One click on a model selects it on the Qwen page, docks and connects; recent-models cycle. Needs a Qwen model-menu DOM snapshot. Exit: pick model → connected agent with no separate provider/agent step.
+**Then resume 12.8** (F-050, FND-01..04, FND-20, …) exactly as written.
 ## 12.8 Immediate next actions (first WOs)
 
-1. Done 2026-12-10: three suites green on Linux; Linux E2E + update apply verified. Next: re-run after the follow-up changes (UV-32) and on Windows (UV-30); fix F-050. 2. FND-01 config service and `PROMETHEUS_HOME`. 3. FND-02 ports. 4. FND-03 runner wrapping the existing suites. 5. FND-04 hermetic bridge tests. 6. UXD-03 PowerShell terminal (independent). 7. Done 2026-12-09: OC-00 completed — opencode license, structure and feature facts verified by live web research; report at `docs/OC-00-opencode-verification.md`; UV-25 resolved, Appendix F corrected. 8. Done 2026-12-09: `server/plugin-registry.js` reviewed — UV-23 confirmed gap, fix is TPL-01. 9. FND-05 ESM spike. 10. Draft acceptance scenarios S1–S17 as failing tests.
+1. Done 2026-12-10: three suites green on Linux; Linux E2E + update apply verified. Done 2026-12-13: suites and end-to-end re-verified on Windows and Linux (UV-30/UV-32); updater release completed; README rewrite (UV-11). Next: fix F-050, then FND-20 Bench seed alongside FND-01..04. 2. FND-01 config service and `PROMETHEUS_HOME`. 3. FND-02 ports. 4. FND-03 runner wrapping the existing suites. 5. FND-04 hermetic bridge tests. 6. UXD-03 PowerShell terminal (independent). 7. Done 2026-12-09: OC-00 completed — opencode license, structure and feature facts verified by live web research; report at `docs/OC-00-opencode-verification.md`; UV-25 resolved, Appendix F corrected. 8. Done 2026-12-09: `server/plugin-registry.js` reviewed — UV-23 confirmed gap, fix is TPL-01. 9. FND-05 ESM spike. 10. Draft acceptance scenarios S1–S17 as failing tests.
 
-**Files to supply next:** `README.md` (outdated body rewrite, UV-11/UV-33), `forge/js/context/templates.js`, `forge/js/ui/tools-modal.js`; post-edit re-reads of the A15b/A15c files (rows are `[R]`). Received and reviewed: `server.js`, both `package.json`, the updater modules (Rev50); `plugin-registry.js`, `plugin-loader.js`, `processes.js`, current `bridge.test.js`, `update-check.js`, `apply-update.js`, `updater.js` (Rev52, 2026-12-09).
+**Files to supply next (capture fix first, 12.8a):** `agent-page/content-chat.js`, `agent-page/dom-utils.js`, `providers/qwen/adapter.js`, `providers/qwen/dom-hooks.js`, the Forge file that renders "thinking · N characters" and decides completion (`forge/js/main.js` and/or `forge/js/agent/transport.js`), plus a stuck-message `outerHTML` snapshot (UV-35). Then loop files (`loop.js`, `composer.js`, `main.js`, `consent.js`) and the Qwen model-menu snapshot. Also outstanding: `forge/js/context/templates.js`, `forge/js/ui/tools-modal.js`; post-edit re-reads of the A15b/A15c files (rows are `[R]`). `README.md` rewritten and reviewed (Rev55, 2026-12-13).
 
 ---
 
@@ -1392,13 +1490,32 @@ All rows were verified by OC-00 live web research on 2026-12-09 `[V:docs/OC-00-o
 | OC-14 | Compaction and summary approach | CTX-06 |
 | OC-15 | Provider registry concepts | PRV-10 |
 | OC-16 | Binary policies layer: only tightens permissions, managed config outranks project | TPL-04, TPL-05 |
+| OC-17 | Ordered action/resource/effect rules, last-match-wins, multi-resource aggregation, saved approvals never override deny `[V:web 2026-12-13]` | TPL-04, TPL-13 |
+| OC-18 | Shell scanner (compound commands, `cd` targets, external_directory), `workdir` param, fail-closed on unanalysable commands `[V:web]` | TPL-14, F-009 |
+| OC-19 | `question` tool; per-prompt boolean tools + atomic permission-rule replacement `[V:web]` | LAB-14, TPL-05 |
+| OC-20 | Code Mode `execute`: no fs/imports/timers, tool catalog only, nested permissions, deny removes it `[V:web]` | TPL-12, DIF-14 |
+| OC-21 | Browser namespace: screenshots (focused tab), snapshots, console/network/perf/heap/Lighthouse, untrusted wrapping, 5 MiB cap `[V:web]` | VIS-01..04 |
+| OC-22 | `read` passes images/PDF to model (20 MiB), numbered lines, page caps; managed output files `[V:web]` | VIS-02, TPL-14 |
+| OC-23 | `patch` exposed only to capable models (capability negotiation) `[V:web]` | DIF-08, CTX-10 |
+| OC-24 | Background subagents return sessionID, idle notifications, follow-up joins run, nesting depth 1 `[V:web]` | SES-07, SES-11 |
+| OC-25 | Native worktree create/list/remove + `session.move` at safe boundary + SDK worktree API `[V:web]` | SES-04, LAB-01 |
+| OC-26 | Embedded SDK host (no HTTP listener, in-memory router), events stream, permission respond `[V:web]` | ARC-11, FND-04 |
+| OC-27 | Plugin hooks: permission.evaluate, tool.before/after rewrite, shell.create.before, retry, push, transforms `[V:web]` | EXT-11, PRV-11 |
+| OC-28 | Compaction: keep.tokens, buffer, background, native checkpoint, structured summary, instructions re-baseline `[V:web]` | CTX-06 |
+| OC-29 | MCP connection pooling, References (named local/git dirs), steer/queue delivery `[V:web]` | EXT-06, EXT-10, SES-11 |
+| OC-30 | Per-agent policies (plan/explore/title/summary), `.env` ask-on-read default `[V:web]` | TPL-04, F-008 |
+| OC-31 | Permission prompt once/always/reject; `always` saves a durable project-scoped rule (pattern preview) that never overrides deny; `--auto` for headless `[V:web 2026-12-13]` | UXD-14, TPL-13 |
+| OC-32 | `/models` picker, F2 cycles recent models, Shift+Tab cycles agents; Enter steers / Ctrl+X Enter queues; `/undo` `/redo` `[V:web]` | UXD-15, SES-03 |
+| OC-33 | Desktop Question UI (click/number/typed, default on v2.4.5); Automations (timer/cron/MCP event) with Run now/Pause `[V:web]` | UXD-13, LAB-15 |
 
 ## Appendix G — Glossary
 
-**Judge:** pinned gate runner plus judge-owned tests, outside the clone. **Lab:** the clone-based self-improvement system. **WO:** work order. **Ratchet:** baseline of measurable quality that can only improve. **FZ / SZ / NZ:** frozen, sensitive, normal zones. **Run report:** generated review document. **FakeTransport:** scripted transport used for AI-free tests. **Golden transcript:** recorded session used as a test fixture. **Context pack:** generated file bundle for one WO and role. **Taint:** marker on a turn that contains untrusted tool output. **Prometheus-Bench:** harness evaluation suite.
+**Judge:** pinned gate runner plus judge-owned tests, outside the clone. **Lab:** the clone-based self-improvement system. **WO:** work order. **Ratchet:** baseline of measurable quality that can only improve. **FZ / SZ / NZ:** frozen, sensitive, normal zones. **Run report:** generated review document. **FakeTransport:** scripted transport used for AI-free tests. **Golden transcript:** recorded session used as a test fixture. **Context pack:** generated file bundle for one WO and role. **Taint:** marker on a turn that contains untrusted tool output. **Prometheus-Bench:** harness evaluation suite. **DECISION:** a first-class question artifact the Lab parks on (LAB-14). **Holdout:** bench tasks never shown to agents, rotated (FND-20). **Code Mode:** one program instead of many tool calls (TPL-12). **Outer loop:** daily outcomes→evals→classifier update (OPS-09). **Verification stamp:** how a commit/WO was verified, including "none" (OPS-10). **Mailbox:** validated per-agent message store (SES-11). **Manual-check debt:** count of behaviour changes without automated coverage (ratcheted).
 
 ## Appendix H — Revision history
 
+* **Rev56 — 2026-12-13:** Non-technical user test recorded (A15d: F-051 capture hang on native tool-call error preamble ± thinking leak, F-052 duplicate protocol block, F-053 Loop/agent-selection UX). Immediate stability fixes added in order (12.8a): capture hang → loop auto-continuation + permission-mode chip (UXD-14) → model picker (UXD-15); UXD-16 progress/stall fallback. Loop UX research folded in (9.9; CC-21..24, OC-31..33): no Loop button, continuation default, mode chip, consent escalation, saved approvals, model picker, rate-limit auto-continue. UV-35 added (capture DOM mechanism). M0 and files-to-supply updated; the 12.8 roadmap is unchanged and resumes after the three fixes. Duplicate Rev55 history line merged. No invariant, zone or Part-1 safety rule weakened.
+* **Rev55 — 2026-12-13:** Windows+Linux suites/E2E and live updater release confirmed (UV-30/UV-32 resolved, F-014 confirmed, A15c verified); README rewritten (UV-11 resolved, UV-33 remainder kept); UV-12 narrowed; UV-29 partially resolved. Research folded into the plan (Appendix I/J): new packages FND-20/21, LAB-14..18, ARC-11, TPL-12..14, REV-08, CTX-11, EXT-10/11, SES-11, PRV-11, VIS-01..04, UXD-13, DIF-14, OPS-09/10; gate G13; scenarios S18..S24; decisions LAB-Q6/Q7; risks R12..R15; ratchet adds manual-check debt, quality budgets, holdout floor; registers OC-17..30 and CC-01..20; UV-34 added. Milestones/graph/success/next-actions resequenced. No invariant, zone or Part-1 safety rule weakened.
 * **Rev54 — 2026-12-11:** Linux E2E + all three suites green (user-confirmed): UV-01/02/03/08/09 resolved, UV-19 superseded, UV-21/26/27 resolved. Claude Code fix pass recorded as A15b (F-023..F-048). Follow-up pass A15c: quit closes Chrome (F-014 fixed), composer draft fix (F-049), vertical right sidebar + chat-bottom + scroll-button + left-align, brand single-source + config-home + rebrand groundwork, DeepSeek disabled. New open items: F-050 (blocklist over-match), UV-30..33. A1/A3/A4/A6/A7/A9/A10/A11/A12/A13/A14/A17/A18/A19, 9.2, M0 and 12.8 updated. Structure unchanged.
 * **Rev53 — 2026-12-09:** OC-00 completed by live web verification (report: `docs/OC-00-opencode-verification.md`); UV-25 resolved with evidence, residuals moved to new UV-29; Appendix F intro retagged and corrected (repo `anomalyco/opencode`; OpenCode 2 rewrite; TypeScript/Bun core plus native Rust client, Go TUI gone; plural config dirs; ordered permission rules; `mcp.servers` with `disabled`; LSP off by default); OC-16 added (binary policies layer); 12.7 and 12.8 updated.
 * **Rev52 — 2026-12-09:** verification batch reviewed (`plugin-registry.js`, `plugin-loader.js`, `processes.js`, current `bridge.test.js`, `update-check.js`, `apply-update.js`, `updater.js`). UV-23 resolved as a confirmed gap and retagged in A7/A16, removed from M0/12.8 next-actions; F-009, F-017 and A9a independently confirmed (A9a manifest-key wording corrected); 40-test count confirmed; UV-01 fix applied (source-verified); UV-12 Later-fix survival confirmed; new findings F-021 (tool execution: no timeout/output cap) and F-022 (`processes.stop` orphan window); 12.8 file list updated.
@@ -1416,5 +1533,48 @@ All rows were verified by OC-00 live web research on 2026-12-09 `[V:docs/OC-00-o
 * **Rev41 — 2026-11-28:** Chrome-only architecture, web-dev reliability, permissions recorded.
 
 ---
+
+## Appendix I — External research register (2026-12-13)
+Live web research `[V:web 2026-12-13]`. License gate: opencode is MIT (code may be ported with attribution, 11.4); **Claude Code is proprietary — designs/contracts only, reimplement from scratch**; Anthropic engineering posts are ideas. Sources: opencode.ai/docs (permissions, tools, build/sdk, build/plugins/server, compaction, changelog); code.claude.com/docs (hooks, permission-modes, sandbox-setup, tools-reference, memory, checkpointing, agent-teams, scheduled-tasks, code-mode, advisor, headless); claude.dev/blog (unhobbling-agent-harnesses, how-the-claude-code-team-thinks-about-verification, our-prs-doubled-every-45-days, safely-scaling-multi-agent-teams-with-fable-5-2); anthropic.com/engineering (effective-harnesses-for-long-running-agents, building-agents-with-the-claude-agent-sdk).
+| Fact | Evidence | Implication |
+| --- | --- | --- |
+| Verification ritual +23% cost no gain; reviewer every tool call +89%; mandatory delegation +55%; booster +11%; undersized budget 41% vs 100% late-shift resolution; Claude Code removed >80% of system prompt with no measurable loss | Unhobbling | FND-21 prompt audit; show real budgets/time; keep grading separation, drop ceremony (LAB-Q6) |
+| ~90% of code written/reviewed by Claude; separate grader vs rubric +up to 10 points; E2E hardest to fool; property + differential tests; verify skill; 3 failed rounds → human; REVIEW.md from base branch; reliability checklist 39 diff-triggered items; observe/enforce gate + stamp + blocked-twice escape; miss→rule (≥2 PRs, 3 agents disprove, human); importance tags; flaky delete-with-reason | Verification post | G-ladder, OPS-10, FND-20, REV, judge-outside confirmed |
+| Risk classifiers tuned on incidents/reverts/fix-forwards/blocked canaries with holdout; 96% of changes one-human-or-fewer, ~1/3 zero-human; reverts/1000 4.9→1.6; nested policies; reapproval-on-shape; PR Steward never approves/merges, waits on broken main; outer loop daily; startup risk isolation | PRs post | LAB-17, OPS-09, LAB-08 |
+| 1,000 agents, 28.7 h, one-third output tokens; per-agent sandbox VM no network; gateway identity tagging; unprivileged user; tools can't read agent loop; DB 5 s timeout + 256 MiB write cap; push-own-branch + separate merger; classifier block stops team + human; parallel action + CoT monitors; restart from save at hour 18; lead designed 5 SQL tables; task tree 2,418 tasks / 10 levels; agents misjudge difficulty (human encouragement helps) | FLT post | LAB-16/18, FND-19, SES-11 |
+| Initializer + coding agent; init.sh, progress file, feature_list.json all passes:false (JSON not MD); one feature at a time; clean-state handoff; commit + progress; browser e2e before marking passes; can't see native alert modals via Puppeteer | Long-running harness | LAB-15, DIF-09, VIS blind spots |
+| gather context → take action → verify work; rules / visual screenshots / LLM-judge (judge not robust, advisory); Playwright MCP visual loop | SDK post | VIS-03, G4/G5 |
+| opencode compaction can't fix oversized fixed schemas; AGENTS.md lost on compaction (bug) | opencode docs/issue | CTX-06 re-baseline; TPL-02/TPL-12 for schema size |
+| ralph-wiggum `--max-iterations=5` equals-syntax silently ignored | opencode/claude-code issue | LAB-15 arg parsing must be tested |
+**Do NOT copy:** opencode permissive defaults (external_directory allow) and subagent permissions not a subset of parent; auto-approving a teammate plan without review; teammates inheriting bypass; mandatory intermediate review / fixed org-chart roles / rituals / boosters; LLM-judge as pass criterion; sandbox as security boundary; memory as enforcement; a change modifying its own checks; reviewing an out-of-date commit; retrying flaky tests until green.
+
+## Appendix J — Claude Code design register (design only, proprietary)
+Reimplement from design; no code enters the repo. All `[V:web 2026-12-13]`.
+| ID | Design to borrow | Maps to |
+| --- | --- | --- |
+| CC-01 | AskUserQuestion 1–4 questions, options/multiSelect/Other; askUserQuestionTimeout auto-continue (60s/5m/10m, countdown, focused-window pause, "user may be away", re-ask) | LAB-14, UXD-13 |
+| CC-02 | PreToolUse permissionDecision allow/deny/ask/defer + updatedInput (rules evaluated against updated input); programmatic answers | LAB-14, EXT-11 |
+| CC-03 | Stop decision block + reason; stop_hook_active; 8-consecutive-continuation cap reset on tool call; completion promise + max-iterations (ralph) | LAB-15 |
+| CC-04 | TaskCreated/TaskCompleted/TeammateIdle hooks block with feedback (exit 2) — gate enforcement in code | EXT-11, LAB-10 |
+| CC-05 | HTTP hooks (env allowlist, onFailure), async hooks (cannot block), prompt-hooks {ok, reason, impossible} advisory | EXT-11 |
+| CC-06 | Permission modes Manual/acceptEdits/plan/auto/dontAsk/bypass; fixed decision order; never-auto list; deny in every mode | TPL-13 |
+| CC-07 | Sandbox settings shape; autoAllowBashIfSandboxed; network allowedDomains + strictAllowlist; credentials deny; allowWrite off PATH; excludedCommands; allowUnsandboxedCommands:false; failIfUnavailable; "not a security boundary" | FND-19, LAB-12, F-012 |
+| CC-08 | Checkpoints code+conversation rewind; summarize from/up to here; fork; honest limits (bash/subagent/symlink/external/mid-turn); retention | REV-08 |
+| CC-09 | Memory hierarchy + @imports; auto-memory MEMORY.md index + topic files, types user/feedback/project/reference, caps, skip derivable, per-repo across worktrees | CTX-11, CTX-02/03 |
+| CC-10 | Agent teams shared task list + dependencies + file-locking claims; mailbox validated + write-confirmed; plan approval; shutdown; idle notifications | SES-11, LAB-16 |
+| CC-11 | Messages never answer permission prompts; classifier reviews inter-agent messages; approval claims untrusted | LAB-14, SES-11 |
+| CC-12 | /loop + ScheduleWakeup (1 min–1 hr, stop:true) + CronCreate/List/Delete + routines | LAB-15, OPS |
+| CC-13 | Advisor tool: escalate hard decisions to a stronger model that reads the session | DIF-07, LAB-14 |
+| CC-14 | Code Mode: one program instead of ten calls, token savings | TPL-12, DIF-14 |
+| CC-15 | Native PowerShell tool; LSP; Monitor; session-wide memory cgroup cap | UXD-03, CTX-09, LAB budgets |
+| CC-16 | Skills allowed-tools + context:fork; plugins bundle skills/agents/hooks/MCP/LSP + marketplace | CTX-04, EXT-01/05/09 |
+| CC-17 | feature-dev 7-phase workflow as prompt (discovery, exploration, clarifying questions, architecture, implementation, review) | LAB-09 |
+| CC-18 | Verification taxonomy E2E/property/differential; verify skill; 3-rounds→human; initializer/coding harness feature_list.json | FND-20, LAB-15, G5 |
+| CC-19 | REVIEW.md base branch; reliability checklist diff triggers; observe/enforce gate + stamp + blocked-twice escape; miss→rule; importance tags; flaky policy; recall tuning on incident eval with clean control | OPS-10, LAB-04/06 |
+| CC-20 | Risk-based auto-approval + nested policies + reapproval-on-shape + PR Steward + outer loop + startup isolation; FLT sandbox/gateway/monitors/team-stop | LAB-17/18, OPS-09, LAB-08 |
+| CC-21 | No Loop button: continuation is the default turn behaviour; permission-mode chip under the prompt (⏸/⏵⏵ glyphs), Shift+Tab cycles, auto is the starting mode (v2.1.283+) | UXD-14, TPL-13 |
+| CC-22 | Consent escalates in one click: "Yes, and switch to auto mode" on a Bash prompt; plan approval "Yes, and use auto mode" / "manually approve" / "keep planning"; Ctrl+G edits the plan | UXD-14, consent.js |
+| CC-23 | Starting-mode precedence flag > settings defaultMode > built-in; project settings cannot enable auto/bypass; never-auto list; deny in every mode; dontAsk for CI | TPL-13, settings.js |
+| CC-24 | Task list Ctrl+T persists across compaction; spinner elapsed + token count; recap on return; queue (Enter) / send-now (Ctrl+Enter) / Esc interrupt; auto-continue at usage limit (cap 3, Esc cancel, autoContinueAtUsageLimit) | UXD-16, UXD-06, PRV-05 |
 
 **End of handoff.**
