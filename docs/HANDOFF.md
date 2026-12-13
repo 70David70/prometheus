@@ -1,6 +1,6 @@
 # PROMETHEUS — AGENT HANDOFF
 
-**Format:** v2 (agent-first) · **Revision:** 56 · **Date:** 2026-12-13 · **Status:** Active development · **Repository:** `qwen-manual-Harness`
+* **Rev56 — 2026-12-13:** Non-technical user test recorded (A15d). **F-051 capture hang fixed and verified end to end**: `content-chat.js` now joins every `.response-message-content` segment (was reading only the first). **F-052: parser needs no change** — last MACHINE BLOCK already wins, leaked thinking is inert (UV-36 records the latent draft-duplication risk). F-053 Loop/agent-selection UX and F-054 stale Updates text opened. Provider-local fixtures decided (8.3): `providers/<id>/tests/fixtures/`. Immediate fixes ordered in 12.8a (capture done, loop next, model picker after); UXD-14/15/16 added; loop borrow recorded in 9.9 with CC-21..24 and OC-31..33; UV-35 resolved, UV-36 added. The 12.8 roadmap is unchanged. Duplicate Rev55 history line merged. No invariant, zone or Part-1 safety rule weakened.
 
 This document is the single source of orientation for any AI agent or human working on Prometheus. It replaces `docs/HANDOFF.md` Rev48 (all Rev48 facts are preserved in Part A, condensed). Source files and observed test output are always authoritative over this document. Where this document and the code disagree, the code wins and this document must be corrected in the same change.
 
@@ -399,6 +399,14 @@ A non-technical user ran the app on Windows `[R:user-reported]`. Three problems,
 | F-051 | Capture completion never fires when the AI attempts a **native tool call**: Qwen renders `Tool <name> does not exists.` into the message; the capture stays in the thinking phase reading a tiny fragment ("thinking · 18 characters") and the real answer is never marked complete. All four stuck replies carry this preamble; every cleanly captured reply is protocol-only. Paste-reply works because it skips capture. DOM mechanism `[U]` pending source + snapshot (UV-35) | `agent-page/content-chat.js`, `dom-utils.js`, `providers/qwen/` | Open: fix first (PRV-05, UV-18). Failing fixture from the four stuck replies |
 | F-052 | Stuck reply 1 also leaked its thinking draft and contains **two complete protocol blocks**; the parser must strip the native-tool-error preamble and thinking, and use the last complete MACHINE BLOCK | `parser.js`, `content-chat.js` | Open: with F-051 |
 | F-053 | UX: the **Loop arm button** confused the tester (no such step in Claude Code / opencode); **provider-then-agent selection** added an unknown step. Fix: auto-continuation + permission-mode chip (UXD-14) and a one-click model picker (UXD-15) | `loop.js`, `composer.js`, `main.js`, `consent.js`, qwen adapter | Open: after the capture fix (9.9) |
+### A15d Non-technical user test and capture-hang fix (2026-12-13)
+A non-technical user ran the app on Windows `[R:user-reported]`. Fix order: capture hang, loop UX, model picker (12.8a); the 12.8 roadmap is unchanged and resumes after them.
+| ID | Finding | Where | Disposition |
+| --- | --- | --- | --- |
+| F-051 | Capture never completed when the model attempted a **native tool call**: Qwen splits one turn into several `.response-message-content` siblings (tool-error cards, then the real answer), but `contentOf()` used `D.firstVisible`, so only the first ~30-char segment was read. It never changed and had no MACHINE BLOCK, so the watcher sat in SETTLING to the 15-min cap ("thinking · N characters"). Paste-reply worked because it skips capture | `agent-page/content-chat.js` | **Fixed 2026-12-13** `[R:user-confirmed]`: added `contentNodes()`/`markdownOf()` and joined all segments in text, progress, structural check, virtualization detection/recovery, length-limit partial and final capture. Single-segment replies unchanged. End-to-end run green after the fix. Fixture: `providers/qwen/tests/fixtures/` |
+| F-052 | Stuck reply 1 also leaked its thinking draft and carried two complete protocol blocks | `forge/js/core/parser.js` | **No change needed** `[V:source read 2026-12-13]`: `result.agentState` is assigned unconditionally per valid block, so the last MACHINE BLOCK already wins; leaked thinking and the numbered header list fall into narrative sections and are never executed; multi-line STATUS is handled by main.js (F-038). Residual draft-duplication risk is UV-36 |
+| F-053 | UX: the **Loop arm button** confused the tester (no such step in Claude Code or opencode); provider-then-agent selection added an unknown step | `loop.js`, `main.js`, `composer.js`, `consent.js`, qwen adapter | Open: UXD-14 then UXD-15 (9.9) |
+| F-054 | Settings, Updates still says "Applying updates automatically is not implemented yet", contradicting A8 (prepare/quit/apply implemented and verified) | `forge/js/ui/settings.js` `buildUpdates` | Open: cosmetic text fix with the loop UI pass |
 ## A16 Unverified ledger
 
 | ID | Item |
@@ -437,6 +445,8 @@ A non-technical user ran the app on Windows `[R:user-reported]`. Three problems,
 | UV-32 | Resolved 2026-12-13 `[V:user-confirmed]`: suites re-run on Windows and Linux, live quit/update cycle verified, F-014 quit-closes-Chrome confirmed |
 | UV-33 | `rebrand.js` end-to-end not exercised (config-dir + repo rename); GitHub repo rename pending; F-050 blocklist over-match to fix. README portion resolved 2026-12-13 (UV-11) |
 | UV-34 | MCP sampling/roots spec status: one source claims deprecation in a newer spec `[U]`; verify against the live spec before EXT-10 sampling. Elicitation is current |
+| UV-35 | Resolved 2026-12-13 `[V:source read + DOM snapshot]`: the completion detector read only the first content segment; Qwen emits several per turn. Fixed in F-051; automated assertion still owed to the adapter contract suite (PRV-02/03) |
+| UV-36 | Latent, no evidence yet: a leaked thinking draft containing a FILES or shell block would execute twice (draft + final). Parser already prefers the last MACHINE BLOCK; do not change the parser speculatively. Revisit only with a real fixture |
 | UV-35 | Capture-hang DOM mechanism `[U]`: confirm against `content-chat.js` source and a stuck-message `outerHTML` snapshot which node the completion detector mis-reads when a native tool-call error / thinking accordion is present (F-051) |
 
 
@@ -1157,7 +1167,7 @@ Runs per provider against a sanitised DOM fixture served locally: input injectio
 
 ## 8.3 Fixtures
 
-DOM snapshots (sanitised, no personal data) stored in `tests/fixtures/providers/<id>/`; each selector failure becomes a new fixture and test.
+DOM snapshots (sanitised, no personal data) live **with the provider**: `providers/<id>/tests/fixtures/` `[D:2026-12-13, user decision]`. Reason: deleting or adding a provider must not leave orphan tests behind in the app. Consequences: the runner (FND-03) and the adapter contract suite (PRV-02/03) discover `providers/*/tests/`; provider fixtures and suites are owned by that provider's `module.json` and move with the folder. Each selector failure becomes a new fixture and test. First fixture: the Qwen multi-segment native-tool-error reply (F-051).
 
 ## 8.4 Selector-drift canary
 
@@ -1227,6 +1237,9 @@ G4 uses DOM and layout assertions, accessibility audits, and scenario scripts dr
 | UXD-12 | Internationalisation and RTL |
 | UXD-13 | Decision inbox + notifications (with LAB-14): batched one-click approve with diff summary, attention flag, steer-vs-queue delivery, question UI by click/number/typed, daily digest |
 | UXD-14 | **Auto-continuation + permission-mode chip** (with TPL-06/13): READY-with-actions continues by default; the Loop arm step is removed; a persistent mode chip (Manual / Auto-accept edits / Auto / Plan) is the visible control; consent is the only pause; Stop always visible; "Allow and switch to Auto" on consent cards; once/always/reject saved approvals |
+| UXD-15 | **One-click model picker** (with SES-03): pick a model, the adapter selects it on the provider page, docks and connects; recent-models cycle; no separate provider-then-agent step. Qwen model-menu DOM captured 2026-12-13 |
+| UXD-16 | **Progress + stall fallback** (with PRV-05): phase, elapsed and count, always-visible Stop, thinking-phase timeout re-scan, recap on return; a stalled capture can never hang silently |
+| UXD-14 | **Auto-continuation + permission-mode chip** (with TPL-06/13): READY-with-actions continues by default; the Loop arm step is removed; a persistent mode chip (Manual / Auto-accept edits / Auto / Plan) is the visible control; consent is the only pause; Stop always visible; "Allow and switch to Auto" on consent cards; once/always/reject saved approvals |
 | UXD-15 | **One-click model picker** (with SES-03): pick a model → adapter selects it on the provider page → dock → connect; recent-models cycle; no separate provider-then-agent step |
 | UXD-16 | **Progress + stall fallback** (with PRV-05): phase + elapsed + char/token count, always-visible Stop, thinking-phase timeout re-scan, recap on return; "thinking · N characters" can never silently hang |
 
@@ -1251,6 +1264,19 @@ Research `[V:web 2026-12-13]`: **neither Claude Code nor opencode has a "Loop" b
 | One-click **model picker** → adapter selects model on site → dock → connect; recent-models cycle | OC-32 | model picker (SES-03), qwen adapter |
 | Question UI: numbered options + free text + timeout auto-continue on a safe default | CC-01, OC-19 | NEED_INFO, decision inbox (UXD-13) |
 **Do NOT copy** (Appendix I): bypass without isolation; a server-side classifier as the default (we use policy + optional council); project settings enabling Auto/bypass; keeping "Loop" as a separate concept.
+## 9.9 Loop and permission-mode UX (UXD-14/15/16; CC-21..24, OC-31..33)
+Research `[V:web 2026-12-13]`: **neither Claude Code nor opencode has a Loop button.** The loop is the default behaviour of a turn; the model keeps calling tools until done, and the only pauses are permission prompts and questions. "Auto" is a permission mode, not a loop the user arms. Prometheus removes the Loop arm step and exposes a permission-mode chip instead.
+| Borrow | Source | Our surface |
+| --- | --- | --- |
+| Continuation is default for READY-with-actions; persistent mode chip with label and glyph, click or keyboard to cycle | CC-21 | `loop.js`, `composer.js`, mode chip |
+| Consent escalates in one click: "Allow and switch to Auto"; plan approval offers auto / manual / keep-planning | CC-22 | `consent.js` |
+| once / always / reject; `always` saves a narrow project rule with a pattern preview and never overrides a deny | OC-31 | `consent.js`, permissions store |
+| Starting-mode precedence (user over project); project cannot enable Auto/bypass; never-auto list; deny in every mode | CC-23 | `settings.js`, `shared/policy.js` (TPL-13) |
+| Task/plan list with per-step status that survives compaction | CC-24 | plan view (UXD-06) |
+| Progress shows phase, elapsed and count; always-visible Stop; stall fallback; recap on return; auto-continue at a rate/length limit (wait, show reset, resume, cap 3, cancel) | CC-24 | progress indicator, PRV-05 |
+| One-click model picker; recent-models cycle | OC-32 | model picker (SES-03), qwen adapter |
+| Question UI: numbered options, free text, timeout auto-continue on a safe default | CC-01, OC-19 | NEED_INFO, decision inbox (UXD-13) |
+**Do NOT copy** (Appendix I): bypass without isolation; a server-side classifier as the default; project settings enabling Auto/bypass; keeping Loop as a separate concept.
 Each UI package ships with its owning phase; design consistency and compatibility stay cross-cutting and are reviewed by the Reviewer role against UXD-01.
 
 ---
@@ -1407,11 +1433,17 @@ Non-technical user test (A15d). Do these three, in this order, then continue 12.
 2. **Loop auto-continuation + mode chip (UXD-14, F-053; 9.9).** Write-set: `forge/js/agent/loop.js`, `forge/js/ui/composer.js`, `forge/js/main.js`, `forge/js/ui/consent.js`, settings. READY-with-actions continues by default; remove the Loop arm step; add the mode chip + "Allow and switch to Auto" + once/always/reject. Consent stays the only pause; Stop always visible; manual mode still asks. Exit: a non-technical user completes a multi-step request without discovering a Loop button; G5 covers auto-continue and consent.
 3. **Model picker (UXD-15, SES-03).** Write-set: model-picker UI, `providers/qwen/adapter.js` + `metadata.js` + `dom-hooks.js`, connect flow. One click on a model selects it on the Qwen page, docks and connects; recent-models cycle. Needs a Qwen model-menu DOM snapshot. Exit: pick model → connected agent with no separate provider/agent step.
 **Then resume 12.8** (F-050, FND-01..04, FND-20, …) exactly as written.
+## 12.8a Immediate stability fixes (2026-12-13, in order; the 12.8 roadmap resumes after)
+From the non-technical user test (A15d). Test-first (0.4 rule 2); each ships through the updater.
+1. **Capture hang (F-051/F-052) — DONE 2026-12-13** `[R:user-confirmed]`. Joined all content segments in `content-chat.js`; parser needed no change (F-052). Fixture in `providers/qwen/tests/fixtures/`. Owed: the automated completion assertion in the adapter contract suite (PRV-02/03, UV-35).
+2. **Loop auto-continuation + mode chip (UXD-14, F-053; 9.9) — NEXT.** Write-set: `forge/js/agent/loop.js`, `forge/js/main.js`, `forge/js/ui/composer.js`, `forge/js/ui/consent.js`, `forge/js/ui/settings.js` (also F-054), `forge/index.html`, `forge/css/codex.css`. READY-with-actions continues by default; remove the Loop arm step; add the mode chip, "Allow and switch to Auto", once/always/reject. Consent stays the only pause; Stop always visible; Manual still asks. Exit: a non-technical user completes a multi-step request without discovering a Loop button; G5 covers auto-continue and consent.
+3. **Model picker (UXD-15, SES-03).** Write-set: model-picker UI, `providers/qwen/{adapter,metadata,dom-hooks}.js`, connect flow. One click selects the model on the Qwen page, docks and connects. Qwen model-menu DOM already captured. Exit: pick model to connected agent with no separate provider/agent step.
+**Then resume 12.8** (F-050, FND-01..04, FND-20, ...) exactly as written.
 ## 12.8 Immediate next actions (first WOs)
 
 1. Done 2026-12-10: three suites green on Linux; Linux E2E + update apply verified. Done 2026-12-13: suites and end-to-end re-verified on Windows and Linux (UV-30/UV-32); updater release completed; README rewrite (UV-11). Next: fix F-050, then FND-20 Bench seed alongside FND-01..04. 2. FND-01 config service and `PROMETHEUS_HOME`. 3. FND-02 ports. 4. FND-03 runner wrapping the existing suites. 5. FND-04 hermetic bridge tests. 6. UXD-03 PowerShell terminal (independent). 7. Done 2026-12-09: OC-00 completed — opencode license, structure and feature facts verified by live web research; report at `docs/OC-00-opencode-verification.md`; UV-25 resolved, Appendix F corrected. 8. Done 2026-12-09: `server/plugin-registry.js` reviewed — UV-23 confirmed gap, fix is TPL-01. 9. FND-05 ESM spike. 10. Draft acceptance scenarios S1–S17 as failing tests.
 
-**Files to supply next (capture fix first, 12.8a):** `agent-page/content-chat.js`, `agent-page/dom-utils.js`, `providers/qwen/adapter.js`, `providers/qwen/dom-hooks.js`, the Forge file that renders "thinking · N characters" and decides completion (`forge/js/main.js` and/or `forge/js/agent/transport.js`), plus a stuck-message `outerHTML` snapshot (UV-35). Then loop files (`loop.js`, `composer.js`, `main.js`, `consent.js`) and the Qwen model-menu snapshot. Also outstanding: `forge/js/context/templates.js`, `forge/js/ui/tools-modal.js`; post-edit re-reads of the A15b/A15c files (rows are `[R]`). `README.md` rewritten and reviewed (Rev55, 2026-12-13).
+**Files to supply next (loop step, 12.8a):** `forge/js/main.js`, `forge/js/ui/composer.js`, `forge/js/ui/consent.js`. Received and read 2026-12-13: `parser.js`, `index.html`, `tests.html`, `bridge.test.js`, `settings.js`, `prefs.js`, `drawer.js`, `context-meter.js`, `content-chat.js`, `dom-utils.js`, qwen `adapter.js`/`dom-hooks.js`, `transport.js`, `ws-transport.js`, `loop.js`, Qwen reply and model-menu DOM. Still outstanding: `forge/js/context/templates.js`, `forge/js/ui/tools-modal.js`; post-edit re-reads of the A15b/A15c files (rows are `[R]`).
 
 ---
 
@@ -1504,6 +1536,9 @@ All rows were verified by OC-00 live web research on 2026-12-09 `[V:docs/OC-00-o
 | OC-28 | Compaction: keep.tokens, buffer, background, native checkpoint, structured summary, instructions re-baseline `[V:web]` | CTX-06 |
 | OC-29 | MCP connection pooling, References (named local/git dirs), steer/queue delivery `[V:web]` | EXT-06, EXT-10, SES-11 |
 | OC-30 | Per-agent policies (plan/explore/title/summary), `.env` ask-on-read default `[V:web]` | TPL-04, F-008 |
+| OC-31 | Permission prompt once/always/reject; `always` saves a durable project rule (pattern preview) that never overrides deny; `--auto` for headless `[V:web 2026-12-13]` | UXD-14, TPL-13 |
+| OC-32 | `/models` picker, F2 cycles recent models, Shift+Tab cycles agents; Enter steers, Ctrl+X Enter queues; `/undo` `/redo` `[V:web]` | UXD-15, SES-03 |
+| OC-33 | Desktop Question UI (click/number/typed, default on v2.4.5); Automations (timer/cron/MCP event) with Run now / Pause `[V:web]` | UXD-13, LAB-15 |
 | OC-31 | Permission prompt once/always/reject; `always` saves a durable project-scoped rule (pattern preview) that never overrides deny; `--auto` for headless `[V:web 2026-12-13]` | UXD-14, TPL-13 |
 | OC-32 | `/models` picker, F2 cycles recent models, Shift+Tab cycles agents; Enter steers / Ctrl+X Enter queues; `/undo` `/redo` `[V:web]` | UXD-15, SES-03 |
 | OC-33 | Desktop Question UI (click/number/typed, default on v2.4.5); Automations (timer/cron/MCP event) with Run now/Pause `[V:web]` | UXD-13, LAB-15 |
@@ -1572,6 +1607,10 @@ Reimplement from design; no code enters the repo. All `[V:web 2026-12-13]`.
 | CC-18 | Verification taxonomy E2E/property/differential; verify skill; 3-rounds→human; initializer/coding harness feature_list.json | FND-20, LAB-15, G5 |
 | CC-19 | REVIEW.md base branch; reliability checklist diff triggers; observe/enforce gate + stamp + blocked-twice escape; miss→rule; importance tags; flaky policy; recall tuning on incident eval with clean control | OPS-10, LAB-04/06 |
 | CC-20 | Risk-based auto-approval + nested policies + reapproval-on-shape + PR Steward + outer loop + startup isolation; FLT sandbox/gateway/monitors/team-stop | LAB-17/18, OPS-09, LAB-08 |
+| CC-21 | No Loop button: continuation is the default turn behaviour; permission-mode chip under the prompt with glyphs, Shift+Tab cycles, auto is the starting mode (v2.1.283+) | UXD-14, TPL-13 |
+| CC-22 | Consent escalates in one click ("Yes, and switch to auto mode"); plan approval auto / manual / keep-planning; Ctrl+G edits the plan | UXD-14, consent.js |
+| CC-23 | Starting-mode precedence flag > settings defaultMode > built-in; project settings cannot enable auto/bypass; never-auto list; deny in every mode; dontAsk for CI | TPL-13, settings.js |
+| CC-24 | Task list persists across compaction; spinner elapsed + token count; recap on return; queue / send-now / Esc interrupt; auto-continue at a usage limit (cap 3, Esc cancel) | UXD-16, UXD-06, PRV-05 |
 | CC-21 | No Loop button: continuation is the default turn behaviour; permission-mode chip under the prompt (⏸/⏵⏵ glyphs), Shift+Tab cycles, auto is the starting mode (v2.1.283+) | UXD-14, TPL-13 |
 | CC-22 | Consent escalates in one click: "Yes, and switch to auto mode" on a Bash prompt; plan approval "Yes, and use auto mode" / "manually approve" / "keep planning"; Ctrl+G edits the plan | UXD-14, consent.js |
 | CC-23 | Starting-mode precedence flag > settings defaultMode > built-in; project settings cannot enable auto/bypass; never-auto list; deny in every mode; dontAsk for CI | TPL-13, settings.js |

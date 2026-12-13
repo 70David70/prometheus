@@ -154,25 +154,41 @@
   }
 
   function contentOf(root) {
-    if (!root) return null;
-    const hit = D.firstVisible(S.assistantContent, root);
-    return hit ? hit.el : root;
-  }
-
-  function textOf(root) {
-    if (!root) return '';
-    const c = contentOf(root) || root;
-    const inner = c.innerText || '';
-    if (inner.trim()) return inner;
-    const raw = c.textContent || '';
-    if (raw.trim()) return raw;
-    if (c !== root) {
-      const rootInner = root.innerText || '';
-      if (rootInner.trim()) return rootInner;
-      return root.textContent || '';
-    }
-    return '';
-  }
+if (!root) return null;
+const hit = D.firstVisible(S.assistantContent, root);
+return hit ? hit.el : root;
+}
+// Qwen can split ONE assistant turn into several .response-message-content
+// siblings (native tool-call errors, thinking, then the real answer). Reading
+// only the first segment is what hung the capture (F-051). Read them all, in
+// document order, and join.
+function contentNodes(root) {
+if (!root) return [];
+const nodes = D.collectVisible(S.assistantContent, root);
+return nodes.length ? nodes : [root];
+}
+function markdownOf(root, opts) {
+const parts = [];
+for (const n of contentNodes(root)) {
+const md = D.toMarkdown(n, opts || { selectors: S });
+if (md && md.trim()) parts.push(md.trim());
+}
+return parts.join('\n\n');
+}
+function textOf(root) {
+if (!root) return '';
+const parts = [];
+for (const n of contentNodes(root)) {
+const inner = n.innerText || '';
+if (inner.trim()) { parts.push(inner); continue; }
+const raw = n.textContent || '';
+if (raw.trim()) parts.push(raw);
+}
+if (parts.length) return parts.join('\n');
+const rootInner = root.innerText || '';
+if (rootInner.trim()) return rootInner;
+return root.textContent || '';
+}
 
   function generationSignals() {
     const out = { stop: false, marker: false, locked: false, missingSend: false, any: false, reason: '' };
@@ -407,7 +423,7 @@
       const now = Date.now();
       if (pending && pending.requestId && now - lastProgressAt >= PROGRESS_THROTTLE_MS) {
         lastProgressAt = now;
-        const md = D.toMarkdown(contentOf(root), { selectors: S }) || text;
+        const md = markdownOf(root, { selectors: S }) || text;
         try {
           chrome.runtime.sendMessage({
             action: 'RESPONSE_PROGRESS',
@@ -457,10 +473,10 @@
 
     // Re-build text for the structural check using recovered overrides if available
     let textForCheck = text;
-    if (pending.codeOverrides && pending.codeOverrides.size > 0) {
-      const md = D.toMarkdown(contentOf(root), { selectors: S, codeOverrides: pending.codeOverrides });
-      if (md) textForCheck = md;
-    }
+if (pending.codeOverrides && pending.codeOverrides.size > 0) {
+const md = markdownOf(root, { selectors: S, codeOverrides: pending.codeOverrides });
+if (md) textForCheck = md;
+}
     const structurallyCompleteCheck = isStructurallyComplete(textForCheck);
 
     // If we have virtualized blocks and the text is stable, FORCE completion
@@ -556,19 +572,21 @@
   }
 
   function hasVirtualizedCode(root) {
-    const content = contentOf(root);
-    if (!content) return false;
-    return D.queryAll('pre', content).some(p => p.querySelector('.view-lines, [class*="view-lines"]'));
-  }
+return contentNodes(root).some(content =>
+D.queryAll('pre', content).some(p => p.querySelector('.view-lines, [class*="view-lines"]')));
+}
 
   // Recover the FULL code of virtualized blocks via the block's own Copy button
   // (trusted CDP click, works in a hidden tab) + offscreen clipboard read. A guard
   // rejects stale clipboard content so a failed copy can never corrupt the capture.
   async function recoverVirtualizedCode(root) {
     const overrides = new Map();
-    const content = contentOf(root);
-    if (!content) return overrides;
-    const pres = D.queryAll('pre', content).filter(p => p.querySelector('.view-lines, [class*="view-lines"]'));
+const pres = [];
+for (const content of contentNodes(root)) {
+for (const p of D.queryAll('pre', content)) {
+if (p.querySelector('.view-lines, [class*="view-lines"]')) pres.push(p);
+}
+}
     const copySels = S.codeCopyButton || ['button[aria-label="Copy"]'];
     for (const pre of pres) {
       try {
@@ -604,7 +622,7 @@
     let limitExtra = null;
 
     if (captureStatus === 'length-limit') {
-      const partial = root ? (D.toMarkdown(contentOf(root), { selectors: S }) || '').trim() : '';
+      const partial = root ? (markdownOf(root, { selectors: S }) || '').trim() : '';
       const MAX = adapter.LL_PARTIAL_MAX || 8000;
       limitExtra = {
         partialAnswer: partial ? partial.slice(-MAX) : '',
@@ -613,7 +631,7 @@
     } else if (root && pending && (roots.length > pending.baselineRoots || textOf(root) !== pending.baselineText)) {
       // Only a NEW reply counts; never hand back the previous turn as this one's text.
       // Extract via DOM walking
-      const md = D.toMarkdown(contentOf(root), { selectors: S, codeOverrides: (pending && pending.codeOverrides) || null });
+      const md = markdownOf(root, { selectors: S, codeOverrides: (pending && pending.codeOverrides) || null });
       if (md && md.trim()) {
         text = md.trim();
         log('Extracted response via DOM walk | length', text.length);
