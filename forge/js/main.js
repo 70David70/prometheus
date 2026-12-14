@@ -31,10 +31,12 @@ import {
     executeLoopActions, showApprovalGate
 } from './agent/loop.js';
 import { setPromptSender, sendPrompt } from './agent/transport.js';
+import { decideTurn, isBusy, shouldCompact, taskJournalEntry, hasExecutableActions } from './agent/turn.js';
 import { initWsTransport } from './agent/ws-transport.js';
 import { listThemes, applyTheme } from '../themes/index.js';
 import { setupPalette } from './ui/palette.js';
 import { initContext, commitPrompt, resetChat, noteReply, forceFullNext } from './context/index.js';
+import { templateForNewMessage } from './context/templates.js';
 import { setupChatSearch } from './ui/chat-search.js';
 import { setupComposer } from './ui/composer.js';
 import { setupContextMeter } from './ui/context-meter.js';
@@ -48,6 +50,10 @@ import { setupDrawer } from './ui/drawer.js';
 import { setGenerating as themeSetGenerating, emit as themeEmit, themeString } from '../themes/index.js';
 
 let lastParsed = null;
+// One-shot permission for a manual Parse to continue the loop. Only the
+// paste-reply card and a confirmed per-message Parse set it; the workspace
+// "Parse reply" button must not run actions from an old reply (F-057).
+let allowLoopOnParse = false;
 let composerApi = null;           // slash commands, history, drafts, file drop (composer.js)
 const openReplies = new Set();    // replies whose "Show full reply" is open, so a redraw keeps them open
 let lastTypedForRestore = ''; // the text of the last typed message, restored if the send fails
@@ -731,10 +737,9 @@ function setupChatInput() {
     const stopBtn = $('chatStopBtn');
     if (stopBtn) {
         stopBtn.addEventListener('click', () => {
-            if (loopState.enabled) { const l = $('loopStopBtn'); if (l) l.click(); }
-            const c = $('cancelCaptureBtn');
-            if (c) c.click();
-        });
+if (loopState.enabled) { const l = $('loopStopBtn'); if (l) l.click(); }
+if (pendingRequestId) { const c = $('cancelCaptureBtn'); if (c) c.click(); }
+});
     }
 
     const pasteBtn = $('pasteReplyBtn');
@@ -792,21 +797,25 @@ async function sendChatInput() {
     // After the loop sends a report, the template stays on "agent_report" (or
     // "compact"). A new typed task needs the normal start template.
     if (typed) {
-        const tpl = workspaceStore.get().template;
-        if (tpl === 'agent_report' || tpl === 'compact') {
-            workspaceStore.setKey('template', 'agent_start');
-        }
-    }
-
-    if (typed) {
-        // The visible chat message is exactly what the user typed.
-        lastUserDisplayText = typed;
-
-        // For now, typed chat messages become the TASK field.
-        // Phase 5/6 may introduce a richer message model.
-        workspaceStore.setKey('task', typed);
-        scheduleSave();
-    } else {
+// A new typed message starts a fresh prompt: the loop may have left the
+// template on agent_report or compact (F-056).
+const tpl = workspaceStore.get().template;
+const nextTpl = templateForNewMessage(tpl);
+if (nextTpl !== tpl) workspaceStore.setKey('template', nextTpl);
+// The visible chat message is exactly what the user typed.
+lastUserDisplayText = typed;
+// For now, typed chat messages become the TASK field.
+// Phase 5/6 may introduce a richer message model.
+workspaceStore.setKey('task', typed);
+scheduleSave();
+// Structural loop: a new message starts it; it ends when a reply has no actions.
+loopState.autoTurns = 0;
+loopState.taskMutations = 0;
+loopState.taskJournal = [];
+loopState.journalRecorded = false;
+loopState.memorySaved = false;
+if (!loopState.enabled) startLoop();
+} else {
         toast('Type a message first.');   // an empty Enter used to resend a stale prompt
         return;
     }
@@ -1587,7 +1596,6 @@ function initWorkspacePanel() {
     const wsParseBtn = $('wsParseBtn');
     const wsWriteFilesBtn = $('wsWriteFilesBtn');
     const wsApplyPatchesBtn = $('wsApplyPatchesBtn');
-    const wsLoopToggleBtn = $('wsLoopToggleBtn');
     const wsReportBtn = $('wsReportBtn');
     if (wsReportBtn) {
         wsReportBtn.addEventListener('click', () => showReportCard($('reportOutput') ? $('reportOutput').value : ''));
@@ -1621,35 +1629,6 @@ function initWorkspacePanel() {
         });
     }
 
-    if (wsLoopToggleBtn) {
-        const loopLabel = wsLoopToggleBtn.querySelector('.btn-label');
-        const syncLoopButton = () => {
-            const on = !!loopState.enabled;
-            wsLoopToggleBtn.classList.toggle('on', on);
-            if (loopLabel) loopLabel.textContent = on ? 'Auto-loop: ON' : 'Auto-loop';
-
-            const banner = $('loopBanner');
-            if (banner) {
-                banner.style.display = on ? 'flex' : 'none';
-                const bt = $('loopBannerText');
-                if (bt) bt.textContent = ($('loopStatus') || {}).textContent || 'Loop: armed';
-                const stopBtn = $('loopBannerStop');
-                if (stopBtn) stopBtn.onclick = () => { const b = $('loopStopBtn'); if (b) b.click(); };
-            }
-        };
-        wsLoopToggleBtn.addEventListener('click', () => {
-            const loopToggleBtn = $('loopToggleBtn');
-            if (loopToggleBtn) loopToggleBtn.click();
-            syncLoopButton();
-        });
-        // The loop can also stop by itself (DONE, errors), so watch the legacy loop controls.
-        const loopWatch = new MutationObserver(syncLoopButton);
-        for (const id of ['loopToggleBtn', 'loopStatus']) {
-            const el = $(id);
-            if (el) loopWatch.observe(el, { childList: true, characterData: true, subtree: true, attributes: true });
-        }
-        syncLoopButton();
-    }
 }
 
 
@@ -1881,10 +1860,10 @@ function showPasteReplyCard(prefill) {
         lastCaptureStatus = 'manual';
         scheduleSave();
         card.remove();
-
-        // The existing Parse handler also continues the loop when it is armed.
-        const parseBtn = $('parseBtn');
-        if (parseBtn) parseBtn.click();
+// The user supplied this reply deliberately: let the Parse handler continue.
+allowLoopOnParse = true;
+const parseBtn = $('parseBtn');
+if (parseBtn) parseBtn.click();
     });
     buttons.appendChild(cancel);
     buttons.appendChild(use);
@@ -2321,13 +2300,17 @@ function attachCopyButton(bubble, text) {
 // Send turns into Stop while a request is pending.
 function setupComposerState() {
     const sync = () => {
-        const generating = !!pendingRequestId;
-        const send = $('chatSendBtn'), stop = $('chatStopBtn'), box = $('chatInputBox');
-        if (send) send.style.display = generating ? 'none' : 'grid';
-        if (stop) stop.style.display = generating ? 'grid' : 'none';
-        if (box) box.classList.toggle('generating', generating);
-        updateGenTimer(generating);
-        if (!generating) { stallShown = false; }
+        // Send when idle, Stop while Prometheus is working: a reply is pending OR the
+// loop is executing actions / sending a report. The stall watchdog below stays
+// keyed on the pending reply only.
+const awaiting = !!pendingRequestId;
+const working = isBusy({ pendingRequestId, loopEnabled: loopState.enabled });
+const send = $('chatSendBtn'), stop = $('chatStopBtn'), box = $('chatInputBox');
+if (send) send.style.display = working ? 'none' : 'grid';
+if (stop) stop.style.display = working ? 'grid' : 'none';
+if (box) box.classList.toggle('generating', working);
+updateGenTimer(working);
+if (!awaiting) { stallShown = false; }
         else if (!stallShown && watchPendingAt) {
             const waited = Date.now() - watchPendingAt;
             const quiet = Date.now() - Math.max(watchLastProgress, watchLastAlive, watchPendingAt);
@@ -2342,7 +2325,7 @@ toast('No reply is arriving. Paste it by hand to continue.');
 showPasteReplyCard(watchLastText);
 }
         }
-        themeSetGenerating(generating);
+        themeSetGenerating(working);
     };
     sync();
     setInterval(sync, 200);
@@ -2409,7 +2392,7 @@ function paletteCommands() {
         { label: 'Write parsed files', run: click('wsWriteFilesBtn') },
         { label: 'Apply parsed patches', run: click('wsApplyPatchesBtn') },
         { label: 'Send results to the AI', run: click('wsReportBtn') },
-        { label: loopState.enabled ? 'Stop auto-loop' : 'Start auto-loop', run: click('wsLoopToggleBtn') },
+        { label: 'Stop the loop', run: click('loopStopBtn') },
         { label: 'Stop generating', run: click('chatStopBtn') },
         { label: 'Refresh file list', run: click('btnRefreshFiles') },
         { label: 'Export backup', run: click('exportBtn') },
@@ -2427,19 +2410,6 @@ function paletteCommands() {
     return cmds;
 }
 
-function setupBannerApproval() {
-    const banner = $('loopBanner'), stop = $('loopBannerStop'), legacy = $('loopRequireApproval');
-    if (!banner || !stop || !legacy) return;
-    const lab = document.createElement('label');
-    lab.className = 'banner-ask';
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.checked = legacy.checked;
-    lab.append(cb, document.createTextNode(' Ask me before running'));
-    banner.insertBefore(lab, stop);
-    cb.addEventListener('change', () => { legacy.checked = cb.checked; legacy.dispatchEvent(new Event('change', { bubbles: true })); });
-    legacy.addEventListener('change', () => { cb.checked = legacy.checked; });
-}
 
 let openContextPanel = null;
 let genStart = 0, genEl = null;
@@ -2527,12 +2497,17 @@ function attachReplyActions(bubble, msg) {
         bar.appendChild(b);
     };
     mk('Parse', 'Parse this reply again (files, patches, commands)', () => {
-        if (loopState.enabled && !confirm('The loop is armed: parsing continues the loop with this reply. Continue?')) return;
-        workspaceStore.setKey('aiResponse', msg.text || '');
-        lastCaptureStatus = 'manual';
-        const p = $('parseBtn');
-        if (p) p.click();
-    });
+// An old reply must never run its actions without an explicit yes (F-057).
+let willAct = false;
+try { willAct = loopState.autoParse && hasExecutableActions(parseAgentResponse(msg.text || '')); } catch (e) { }
+if (willAct && !confirm('This reply contains actions. Parsing it will run them' +
+(loopState.enabled ? ' while the loop is running' : '') + '. Continue?')) return;
+workspaceStore.setKey('aiResponse', msg.text || '');
+lastCaptureStatus = 'manual';
+allowLoopOnParse = true;
+const p = $('parseBtn');
+if (p) p.click();
+});
     const lastAi = [...chatHistory].reverse().find(m => m.role === 'assistant');
     if (lastAi === msg) mk('Retry', 'Send the last prompt again', retryLastPrompt);
     bubble.appendChild(bar);
@@ -2597,7 +2572,7 @@ function setupAppExtras() {
     const slashCommands = {
         preview: { hint: 'Show the prompt that would be sent next', run: previewPrompt },
         paste: { hint: 'Paste the AI reply by hand', run: () => { const b = $('pasteReplyBtn'); if (b) b.click(); } },
-        loop: { hint: 'Turn the auto-loop on or off', run: () => { const b = $('wsLoopToggleBtn'); if (b) b.click(); } },
+        loop: { hint: 'Stop the loop', run: () => { const b = $('loopStopBtn'); if (b) b.click(); } },
         stop: { hint: 'Stop the AI', run: () => { if (pendingRequestId) { const b = $('chatStopBtn'); if (b) b.click(); } else toast('Nothing is running.'); } },
         retry: { hint: 'Send the last prompt again', run: retryLastPrompt },
         clear: { hint: "Clear this project's chat", run: clearChat },
@@ -2732,7 +2707,6 @@ async function init() {
     setupFileTree();
     initContext({ getChatKey: () => selectedTabId });
     refreshFolderButton();
-    setupBannerApproval();
     setupAppExtras();
     showWelcome();  // §22 Phase 6: Wire up the right sidebar workspace
 
@@ -2888,26 +2862,29 @@ async function init() {
             lastCaptureStatus = "manual-reviewed";
         }
 
-        const parsed = parseAgentResponse($("aiResponse").value);
-        lastParsed = parsed;
-        if (parsed.agentState) {
-            updateLastAgentState(JSON.stringify(parsed.agentState, null, 2));
-        }
-        renderChecklist(parsed);
-        applyInterviewMemory(parsed);
-        toast("Parsed");
-        {
-            const st = ((parsed.agentState && parsed.agentState.status) || parsed.status || '').toUpperCase();
-            const loopHandles = loopState.enabled && loopState.autoParse;
-            if (!loopHandles && st.indexOf('NEED_INFO') !== -1 && parsed.questions && parsed.questions.trim()) {
-                showQuestionsCard(parsed.questions);
-            }
-        }
-        // The loop handler performs parsing and requested-file loading itself.
-        if (loopState.enabled && loopState.autoParse) {
-            await handleResponseReceived();
-            return;
-        }
+        // A manual Parse continues the loop only when the caller opted in (F-057).
+const continueLoop = allowLoopOnParse;
+allowLoopOnParse = false;
+const parsed = parseAgentResponse($("aiResponse").value);
+lastParsed = parsed;
+if (parsed.agentState) {
+updateLastAgentState(JSON.stringify(parsed.agentState, null, 2));
+}
+renderChecklist(parsed);
+applyInterviewMemory(parsed);
+toast("Parsed");
+{
+const st = ((parsed.agentState && parsed.agentState.status) || parsed.status || '').toUpperCase();
+const loopHandles = loopState.autoParse && continueLoop;
+if (!loopHandles && st.indexOf('NEED_INFO') !== -1 && parsed.questions && parsed.questions.trim()) {
+showQuestionsCard(parsed.questions);
+}
+}
+// The loop handler performs parsing and requested-file loading itself.
+if (loopState.autoParse && continueLoop) {
+await handleResponseReceived();
+return;
+}
 
         // Manual parse: load requested files once.
         if (parsed.readFiles && parsed.readFiles.length) {
@@ -3091,10 +3068,50 @@ checkBridgeConnection(true);
 
 
 
+// Turn end (no actions left): record notable commands, then decide memory from
+// evidence. done, stop and blocked all come here; STATUS never drives it.
+async function finishTurn(turn) {
+const mutations = Number(loopState.taskMutations || 0);
+const journal = Array.isArray(loopState.taskJournal) ? loopState.taskJournal : [];
+const entry = taskJournalEntry(journal);
+if (entry && !loopState.journalRecorded) {
+loopState.journalRecorded = true;
+const prev = String(workspaceStore.get().sessionLog || '').trim();
+workspaceStore.setKey('sessionLog', prev ? prev + '\n\n' + entry : entry);
+scheduleSave();
+}
+const curTemplate = workspaceStore.get().template;
+const compact = shouldCompact({
+ended: true,
+mutations,
+autoCompact: loopState.autoCompact,
+isMemoryTurn: curTemplate === 'compact' || curTemplate === 'agent_intake',
+alreadySaved: loopState.memorySaved,
+pendingCompact: loopState.pendingCompact
+});
+if (compact) {
+loopState.memorySaved = true;
+loopState.pendingCompact = true;
+workspaceStore.setKey('template', 'compact');
+updateLoopStatus('Saving project memory…');
+const prompt = await buildPrompt();
+const sent = await sendPrompt(prompt, { waitMs: 20000 });
+if (!sent) {
+loopState.pendingCompact = false;
+workspaceStore.setKey('template', 'agent_start');
+stopLoop('⚠️ Could not send the memory-compact prompt. Loop stopped.');
+}
+return;
+}
+loopState.pendingCompact = false;
+workspaceStore.setKey('template', 'agent_start');
+if (turn.kind === 'blocked') { stopLoop('🛑 AI reports BLOCKED. Respond manually.'); return; }
+if (mutations > 0 || journal.length > 0) { stopLoop('✅ Task complete.'); return; }
+// A plain answer with nothing to run: end quietly, not an error.
+loopState.enabled = false;
+updateLoopStatus('Reply ready.');
+}
 // ---------- Phase 7.5: Project Awareness ----------
-
-
-
 async function handleResponseReceived() {
     updateLoopStatus("Parsing response...");
     for (const staleId of ['loopApprovalGate', 'questionsCard']) {
@@ -3122,104 +3139,46 @@ async function handleResponseReceived() {
         return;
     }
 
-    const aiStatus = String((parsed.agentState && parsed.agentState.status) || parsed.status || "").split('\n')[0].toUpperCase();
-
-    if (aiStatus.indexOf("DONE") !== -1) {
-        const curTemplate = workspaceStore.get().template;
-        const isMemoryTurn = curTemplate === 'compact' || curTemplate === 'agent_intake';
-        if (loopState.enabled && loopState.autoCompact && !loopState.pendingCompact && !isMemoryTurn) {
-            loopState.pendingCompact = true;
-            workspaceStore.setKey('template', 'compact');
-            updateLoopStatus("Compacting memory...");
-            const prompt = await buildPrompt();
-            const sent = await sendPrompt(prompt, { waitMs: 20000 });
-            if (!sent) {
-                loopState.pendingCompact = false;
-                workspaceStore.setKey('template', 'agent_start');
-                stopLoop("⚠️ Could not send the memory-compact prompt. Loop stopped.");
-            }
-            return;
-        } else {
-            loopState.pendingCompact = false;
-            workspaceStore.setKey('template', 'agent_start');
-            stopLoop("✅ AI reports DONE. Task complete!");
-            return;
-        }
-    }
-    if (aiStatus.indexOf("BLOCKED") !== -1) {
-        stopLoop("🛑 AI reports BLOCKED. Respond manually.");
-        return;
-    }
-    // NEED_INFO means "I need an ANSWER from the human". If the AI used it while only
-    // asking for files or tools, fall through so those requests are handled below.
-    const hasQuestions = !!(parsed.questions && parsed.questions.trim());
-    if (aiStatus.indexOf("NEED_INFO") !== -1 && hasQuestions) {
-        // Files requested alongside questions travel with the answer report.
-        if (parsed.readFiles && parsed.readFiles.length) await loadRequestedFiles(parsed.readFiles);
-        updateLoopStatus("AI is asking questions — answer below; loop stays armed.");
-
-        showQuestionsCard(parsed.questions);
-        return;
-    }
-
-    if (parsed.readFiles && parsed.readFiles.length) {
-        updateLoopStatus("Loading requested files...");
-
-        const loadResult = await loadRequestedFiles(parsed.readFiles);
-
-        if (loopState.autoReport) {
-            let msg = $("reportOutput").value;
-            // One step at a time: tell the AI if it also asked for actions we did not run.
-            const skipped = parsed.files.length || parsed.patches.length || parsed.commands.length ||
-                (parsed.agentState && parsed.agentState.tool_calls && parsed.agentState.tool_calls.length);
-            if (skipped) {
-                msg += "\n\nNOTE: This response also contained files/patches/commands/tool_calls. " +
-                    "They were NOT executed because you requested files first. Re-issue them in your next response if still needed.";
-            }
-            const sent = await buildAndSendReport(loadResult?.status || "failed", msg);
-            if (sent) updateLoopStatus("File-read report sent. Waiting for AI...");
-        }
-
-        return;
-    }
-
-    const hasToolCalls = parsed.agentState && parsed.agentState.tool_calls && parsed.agentState.tool_calls.length > 0;
-    const hasActions = (parsed.files && parsed.files.length) ||
-        (parsed.patches && parsed.patches.length) ||
-        (parsed.commands && parsed.commands.length) || hasToolCalls;
-
-    if (!hasActions) {
-        stopLoop("No executable actions in response. Review manually.");
-        return;
-    }
-
-    // Diagnostic: make it obvious when the gate is or isn't taken.
-    console.log('[Prometheus] Approval check:', {
-        enabled: loopState.enabled,
-        autoExecute: loopState.autoExecute,
-        requireApproval: loopState.requireApproval,
-        aiStatus,
-        hasQuestions,
-        files: (parsed.files || []).length,
-        patches: (parsed.patches || []).length,
-        commands: (parsed.commands || []).length,
-        toolCalls: (parsed.agentState && parsed.agentState.tool_calls ? parsed.agentState.tool_calls.length : 0),
-        hasGateEl: !!document.getElementById('loopApprovalGate')
-    });
-    if (loopState.autoExecute) {
-        if (loopState.requireApproval) {
-            updateLoopStatus("Awaiting your approval...");
-            showApprovalGate(parsed);
-        } else {
-            updateLoopStatus("Auto-executing in 1.5s...");
-            await sleep(1500);
-            if (loopState.enabled) {
-                await executeLoopActions(parsed);
-            }
-        }
-    } else {
-        updateLoopStatus("Actions parsed. Run them manually.");
-    }
+    // Structural control (Claude Code): actions present => continue; none => stop.
+// STATUS is only a hint (DONE => save memory, BLOCKED => stop), never the driver.
+const turn = decideTurn(parsed);
+if (turn.kind === 'question') {
+if (parsed.readFiles && parsed.readFiles.length) await loadRequestedFiles(parsed.readFiles);
+updateLoopStatus("AI is asking questions — answer below; loop stays armed.");
+showQuestionsCard(parsed.questions);
+return;
+}
+// done, stop or blocked: one evidence-based end path (F-055).
+if (turn.kind !== 'continue') { await finishTurn(turn); return; }
+// continue: reads first, then actions.
+if (parsed.readFiles && parsed.readFiles.length) {
+updateLoopStatus("Loading requested files...");
+const loadResult = await loadRequestedFiles(parsed.readFiles);
+if (loopState.autoReport) {
+let msg = $("reportOutput").value;
+const skipped = parsed.files.length || parsed.patches.length || parsed.commands.length ||
+(parsed.agentState && parsed.agentState.tool_calls && parsed.agentState.tool_calls.length);
+if (skipped) {
+msg += "\nNOTE: This response also contained files/patches/commands/tool_calls. " +
+"They were NOT executed because you requested files first. Re-issue them in your next response if still needed.";
+}
+const sent = await buildAndSendReport(loadResult?.status || "failed", msg);
+if (sent) updateLoopStatus("File-read report sent. Waiting for AI...");
+}
+return;
+}
+if (loopState.autoExecute) {
+if (loopState.requireApproval) {
+updateLoopStatus("Awaiting your approval...");
+showApprovalGate(parsed);
+} else {
+updateLoopStatus("Auto-executing in 1.5s...");
+await sleep(1500);
+if (loopState.enabled) await executeLoopActions(parsed);
+}
+} else {
+updateLoopStatus("Actions parsed. Run them manually.");
+}
 }
 
 // Wire up the loop controls

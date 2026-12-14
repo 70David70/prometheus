@@ -31,6 +31,8 @@
 
   <script type="module">
     import { parseAgentResponse } from './js/core/parser.js';
+import { templateForNewMessage } from './js/context/templates.js';
+    import { decideTurn, hasExecutableActions, isBusy, isNotableCommand, journalLine, shouldCompact, taskJournalEntry  } from './js/agent/turn.js';
     import { formatPrometheusMd, parsePrometheusMd, stripGenerated } from './js/core/prometheus-md.js';
     import { trimText, fitToBudget, estimateTokens, firstSentence } from './js/context/budget.js';
     import { logDelta, dropLatestIfDup } from './js/context/log.js';
@@ -632,7 +634,109 @@
       assert(payloadFailure('text') === '' && payloadFailure(null) === '' && payloadFailure([1]) === '', 'non-objects');
     });
 
-    const total = passed + failed;
+    section('Turn decision — structural loop');
+await test('actions present => continue even if STATUS is wrong', () => {
+  const r = decideTurn(parseAgentResponse('STATUS: DONE\nFILES:\n```js\n// FILE: a.js\nconst a=1;\n```'));
+  assert(r.kind === 'continue', r.kind);
+});
+await test('no actions, no questions => stop', () => {
+  assert(decideTurn(parseAgentResponse('STATUS: READY\nSUMMARY: Just an answer.')).kind === 'stop', 'stop');
+});
+await test('questions pause the loop', () => {
+  assert(decideTurn(parseAgentResponse('STATUS: NEED_INFO\nQUESTIONS:\nWhich engine?')).kind === 'question', 'question');
+});
+await test('DONE with no actions => done (memory)', () => {
+  assert(decideTurn(parseAgentResponse('STATUS: DONE\nSUMMARY: Finished.')).kind === 'done', 'done');
+});
+await test('read_files counts as an action', () => {
+  assert(hasExecutableActions(parseAgentResponse('```json\n{"status":"READY","read_files":["a.js"]}\n```')), 'reads');
+});
+section('Busy state — one Send/Stop control');
+await test('idle is not busy', () => {
+  assert(isBusy({ pendingRequestId: null, loopEnabled: false }) === false, 'idle');
+});
+await test('a pending reply is busy', () => {
+  assert(isBusy({ pendingRequestId: 'r1', loopEnabled: false }) === true, 'pending');
+});
+await test('executing actions with no pending reply is STILL busy (Stop must stay)', () => {
+  assert(isBusy({ pendingRequestId: null, loopEnabled: true }) === true, 'executing');
+});
+await test('both is busy', () => {
+  assert(isBusy({ pendingRequestId: 'r1', loopEnabled: true }) === true, 'both');
+});
+await test('missing state is not busy', () => {
+  assert(isBusy(null) === false, 'null');
+});
+section('Task ledger — notable commands');
+await test('installs, tests, builds and git writes are notable', () => {
+  for (const c of ['npm install', 'npm i left-pad', 'npm test', 'npm run build', 'yarn add x',
+                   'pip install requests', 'npx prisma migrate dev', 'pytest', 'node test.js',
+                   'git commit -m "x"', 'git init', './run-tests.sh']) {
+    assert(isNotableCommand(c) === true, c);
+  }
+});
+await test('routine reads are not notable', () => {
+  for (const c of ['ls -la', 'cat test.js', 'grep -r foo src', 'echo hello',
+                   'git status', 'git diff', 'git log --oneline', 'pwd']) {
+    assert(isNotableCommand(c) === false, c);
+  }
+});
+await test('a failed command is always notable', () => {
+  assert(isNotableCommand('ls -la', false) === true, 'failed ls');
+});
+await test('empty command is not notable', () => {
+  assert(isNotableCommand('') === false, 'empty');
+});
+await test('journal line records command, outcome and exit code', () => {
+  const line = journalLine('npm   test', 1, false);
+  assert(line.includes('npm test') && line.includes('FAILED') && line.includes('exit 1'), line);
+});
+section('Memory from evidence — shouldCompact');
+await test('ended + file changes => compact', () => {
+  assert(shouldCompact({ ended: true, mutations: 2, autoCompact: true }) === true, 'changed');
+});
+await test('ended + no file changes => no compact (a plain DONE answer)', () => {
+  assert(shouldCompact({ ended: true, mutations: 0, autoCompact: true }) === false, 'unchanged');
+});
+await test('a question or a continuing turn never compacts', () => {
+  assert(shouldCompact({ ended: false, mutations: 3, autoCompact: true }) === false, 'not ended');
+});
+await test('already saved this task => no second compact', () => {
+  assert(shouldCompact({ ended: true, mutations: 1, autoCompact: true, alreadySaved: true }) === false, 'already');
+});
+await test('auto-compact off => never compacts', () => {
+  assert(shouldCompact({ ended: true, mutations: 5, autoCompact: false }) === false, 'off');
+});
+await test('a compact or intake turn never compacts again', () => {
+  assert(shouldCompact({ ended: true, mutations: 1, autoCompact: true, isMemoryTurn: true }) === false, 'memory turn');
+});
+await test('one compact in flight at a time', () => {
+  assert(shouldCompact({ ended: true, mutations: 1, autoCompact: true, pendingCompact: true }) === false, 'pending');
+});
+await test('missing state does not compact', () => {
+  assert(shouldCompact(null) === false, 'null');
+});
+await test('journal entry formats the actions block', () => {
+  assert(taskJournalEntry([]) === '' && taskJournalEntry(null) === '', 'empty');
+  const e = taskJournalEntry(['- npm test -> ok (exit 0)']);
+  assert(e.includes('ACTIONS THIS TASK') && e.includes('npm test'), e);
+});
+section('Template reset on a new message');
+await test('a loop template resets to agent_start', () => {
+  assert(templateForNewMessage('agent_report') === 'agent_start', 'report');
+  assert(templateForNewMessage('compact') === 'agent_start', 'compact');
+});
+await test('a template the user picked is kept', () => {
+  for (const t of ['agent_start', 'agent_reload', 'agent_intake', 'review', 'bug', 'universal']) {
+    assert(templateForNewMessage(t) === t, t);
+  }
+});
+await test('empty or missing template falls back to agent_start', () => {
+  assert(templateForNewMessage('') === 'agent_start', 'empty');
+  assert(templateForNewMessage(null) === 'agent_start', 'null');
+  assert(templateForNewMessage(undefined) === 'agent_start', 'undefined');
+});
+const total = passed + failed;
     summary.innerHTML = `<strong>Results: ${passed}/${total} passed, ${failed} failed</strong>`;
     summary.style.borderColor = failed > 0 ? '#f87171' : '#4ade80';
   </script>

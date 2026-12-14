@@ -390,7 +390,7 @@ function buildLoop(pane) {
   for (const [id, title, desc] of [
     ['loopAutoParse', 'Read replies automatically', 'Extract files, patches and commands from each reply.'],
     ['loopAutoExecute', 'Run actions automatically', 'Write files, apply patches, run commands.'],
-    ['loopRequireApproval', 'Ask me before running', 'Shows an approval card in the chat first. Recommended.'],
+    ['loopRequireApproval', 'Ask me before running', 'Off by default: actions run automatically. On: an approval card appears first. Out-of-project and dangerous actions always ask.'],
     ['loopAutoReport', 'Send results back to the AI', 'Reports command output so the AI can continue.']
   ]) {
     toggleRow(pane, {

@@ -1176,23 +1176,7 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-
     border-color: var(--border-color);
 }
 
-/* ---------- Loop banner + action cards (approval gate, AI questions) ---------- */
-.loop-banner {
-    display: none;
-    align-items: center;
-    gap: 10px;
-    width: calc(100% - 48px);
-    max-width: var(--chat-max-width);
-    margin: 0 auto 8px;
-    padding: 7px 12px;
-    background: rgba(63, 207, 142, 0.1);
-    border: 1px solid var(--accent-green);
-    border-radius: var(--radius-md);
-    font-size: 13px;
-    flex-shrink: 0;
-}
-#loopBannerText { flex: 1; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.loop-banner button { padding: 3px 12px; }
+/* ---------- Action cards (approval gate, AI questions) ---------- */
 
 .chat-action-host {
     width: calc(100% - 48px);

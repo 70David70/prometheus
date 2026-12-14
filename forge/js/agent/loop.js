@@ -16,19 +16,28 @@ import { askOutsidePermission } from '../ui/consent.js';
 import { clipOutput, clipToolResult, clipLogEntry } from '../context/budget.js';
 import { getContextSettings } from '../context/settings.js';
 import { prepareToolArgs, runDiagnostics, touchFile } from '../context/retrieval.js';
+import { isNotableCommand, journalLine } from './turn.js';
 
 export const loopState = {
   enabled: false,
   autoParse: true,
   autoExecute: true,
-  requireApproval: true,
+    requireApproval: false,   // ask toggle lives in Settings; out-of-project + dangerous still ask/block
   autoReport: true,
-  autoCompact: true,      // NEW: Automatically compact memory on DONE
-  pendingCompact: false,  // NEW: True while waiting for the compact response
+  autoCompact: true,      // Automatically compact memory on DONE
+  pendingCompact: false,  // True while waiting for the compact response
   maxRetries: 2,
   consecutiveFailures: 0,
-  lastErrorSig: null
+  lastErrorSig: null,
+  autoTurns: 0,           // automatic action rounds since the user's last message (safety cap)
+  taskMutations: 0,       // successful file writes + patches this task (memory evidence)
+  taskJournal: [],        // notable command outcomes this task
+  journalRecorded: false, // journal already written to the session log for this task
+  memorySaved: false      // memory compact already run for this task
 };
+
+// Safety cap: stop after this many automatic action rounds for one user message.
+export const LOOP_TURN_CAP = 25;
 
 export function startLoop() {
   loopState.enabled = true;
@@ -211,8 +220,9 @@ async function loopRunCommands(commands) {
     const check = await checkPermission({ type: 'command', command: cmd });
     if (!check.allowed) {
       results.push({ command: cmd, code: -1, ok: false, stderr: 'Permission denied: ' + check.reason, blocked: true });
-      skipped = commands.slice(i + 1).map(commandText);
-      break;
+loopState.taskJournal.push(journalLine(cmd, -1, false) + ' [refused]');
+skipped = commands.slice(i + 1).map(commandText);
+break;
     }
 
     updateLoopStatus("Running: " + cmd);
@@ -255,8 +265,11 @@ async function loopRunCommands(commands) {
       blocked: blocked,
       ok: ok
     });
-    await sleep(300);
-    if (!ok) { skipped = commands.slice(i + 1).map(commandText); break; }   // a later step must not run on top of a failed one
+    if (isNotableCommand(cmd, ok)) {
+loopState.taskJournal.push(journalLine(cmd, failed ? -1 : (interactive ? 0 : res.code), ok));
+}
+await sleep(300);
+if (!ok) { skipped = commands.slice(i + 1).map(commandText); break; }   // a later step must not run on top of a failed one
   }
   return { ok: results.every(r => r.ok), results, skipped };
 }
@@ -313,6 +326,11 @@ function diagnosisHints(stdout, stderr) {
 
 export async function executeLoopActions(parsed) {
   if (!parsed) return;
+  loopState.autoTurns = (loopState.autoTurns || 0) + 1;
+  if (loopState.autoTurns > LOOP_TURN_CAP) {
+    stopLoop("⏸ Paused after " + LOOP_TURN_CAP + " automatic rounds. Send a message to continue.");
+    return;
+  }
   let allOk = true;
   const reportParts = [];
   const execResults = [];
@@ -320,8 +338,9 @@ export async function executeLoopActions(parsed) {
   if (parsed.files && parsed.files.length) {
     updateLoopStatus("Writing " + parsed.files.length + " file(s)...");
     const wr = await loopWriteFiles(parsed.files);
-    if (!wr.ok) allOk = false;
-    execResults.push(...wr.results);
+if (!wr.ok) allOk = false;
+execResults.push(...wr.results);
+loopState.taskMutations += wr.results.filter(r => r.ok).length;
     reportParts.push("FILES WRITTEN:\n" + wr.results.map(r => {
       if (r.ok) return "  ✓ " + r.path;
       const hint = /no such file|ENOENT/i.test(r.error) ? " [HINT: Parent directory might not exist. Create it first.]" :
@@ -333,8 +352,9 @@ export async function executeLoopActions(parsed) {
   if (parsed.patches && parsed.patches.length) {
     updateLoopStatus("Applying " + parsed.patches.length + " patch(es)...");
     const pr = await loopApplyPatches(parsed.patches);
-    if (!pr.ok) allOk = false;
-    execResults.push(...pr.results);
+if (!pr.ok) allOk = false;
+execResults.push(...pr.results);
+loopState.taskMutations += pr.results.filter(r => r.ok).length;
     reportParts.push("PATCHES APPLIED:\n" + pr.results.map(r => {
       if (r.ok) return "  ✓ " + r.path;
       const hint = /hidden|dot file/i.test(r.error) ? " [HINT: dot files cannot be read for patching. Send the whole file in a FILES block instead.]" :
@@ -444,10 +464,17 @@ export async function executeLoopActions(parsed) {
     loopState.lastErrorSig = null;
   }
 
-  if (loopState.autoReport) {
-    updateLoopStatus("Sending report to AI...");
-    const sent = await buildAndSendReport(status, finalReport);
-    if (sent) updateLoopStatus("Waiting for AI response...");
+  if (!loopState.enabled) {
+// F-058: Stop was pressed while these actions ran. Keep the results for the
+// user, but do not send them to the AI or start another turn.
+$("reportOutput").value = finalReport;
+updateLoopStatus("Stopped. Results are in the report box.");
+return;
+}
+if (loopState.autoReport) {
+updateLoopStatus("Sending report to AI...");
+const sent = await buildAndSendReport(status, finalReport);
+if (sent) updateLoopStatus("Waiting for AI response...");
   } else {
     $("reportOutput").value = finalReport;
     const radio = document.querySelector('input[name="stepStatus"][value="' + status + '"]');

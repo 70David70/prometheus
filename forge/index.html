@@ -98,11 +98,6 @@
         </div>
 
         <div class="chat-input-area" id="chatInputPanel">
-          <div class="loop-banner" id="loopBanner">
-            <span class="status-dot green"></span>
-            <span id="loopBannerText">Loop: armed</span>
-            <button id="loopBannerStop">Stop</button>
-          </div>
 
           <div class="chat-input-box" id="chatInputBox">
             <textarea id="chatInput" dir="auto" placeholder="Ask Prometheus to build something…   (Enter to send, Shift+Enter for a new line)"></textarea>
@@ -120,9 +115,6 @@
                   <div id="templateSelectHost"></div>
                 </div>
 
-                <button id="wsLoopToggleBtn" class="toolbar-btn loop-chip" title="Let Prometheus parse, execute and report automatically">
-                  <span class="btn-label">Auto-loop</span>
-                </button>
                 <button id="pasteReplyBtn" class="btn-ghost" title="Paste the AI's answer by hand if automatic capture failed">Paste reply</button>
               </div>
 
@@ -304,7 +296,7 @@
             <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox"
                 id="loopAutoExecute" checked style="cursor:pointer;"> Auto-execute</label>
             <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox"
-                id="loopRequireApproval" checked style="cursor:pointer;"> Require approval</label>
+                id="loopRequireApproval" style="cursor:pointer;"> Require approval</label>
             <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox"
                 id="loopAutoReport" checked style="cursor:pointer;"> Auto-report</label>
             <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">Max retries: <input type="number"

@@ -5,6 +5,16 @@ export function registerTemplate(t) { if (t && t.id) templates.set(t.id, t); }
 export const getTemplate = (id) => templates.get(id) || null;
 export const listTemplates = () => Array.from(templates.values());
 
+// A new typed message starts a fresh task. The loop leaves the template on
+// agent_report or compact; those must not leak into the next request (F-056).
+// A template the user picked deliberately is kept.
+const MACHINE_TEMPLATES = new Set(['agent_report', 'compact']);
+export function templateForNewMessage(current) {
+const id = String(current || '').trim();
+if (!id) return 'agent_start';
+return MACHINE_TEMPLATES.has(id) ? 'agent_start' : id;
+}
+
 const MEM = ['mem.root', 'mem.project', 'mem.manifest', 'mem.decisions', 'mem.gotchas', 'mem.state'];
 const code = (title) => ({ field: 'currentCode', title, priority: 6, maxTokens: 12000, minTokens: 500, trim: 'middle' });
 const report = (title) => ({ field: 'errorLog', title, cadence: 'always', priority: 5, maxTokens: 6000, minTokens: 800, trim: 'middle' });

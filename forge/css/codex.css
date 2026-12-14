@@ -146,6 +146,8 @@ html[data-input="glow"] .chat-input-box:focus-within {
 .loop-chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); }
 .loop-chip.on { border-color: var(--accent-green); color: var(--accent-green); background: color-mix(in srgb, var(--accent-green) 12%, transparent); }
 .loop-chip.on::before { background: var(--accent-green); animation: dotPulse 1.4s ease-in-out infinite; }
+.loop-chip.ask { border-color: var(--accent-yellow); color: var(--accent-yellow); background: color-mix(in srgb, var(--accent-yellow) 12%, transparent); }
+.loop-chip.ask::before { background: var(--accent-yellow); }
 @keyframes dotPulse { 50% { transform: scale(1.5); opacity: .5; } }
 
 .send-slot { display: flex; align-items: center; }
@@ -162,10 +164,7 @@ html[data-input="glow"] .chat-input-box:focus-within {
     align-items: center;
 }
 
-.chat-input-area .loop-banner {
-  display: none; max-width: var(--chat-max-width); width: 100%; margin: 0 auto 8px;
-  border-radius: 12px; animation: cardIn .3s var(--ease);
-}
+
 
 .scroll-down {
   position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%);
