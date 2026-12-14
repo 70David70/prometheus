@@ -24,13 +24,13 @@ const cons = (title) => ({ field: 'constraints', title, priority: 3 });
 registerTemplate({
   id: 'agent_start', label: '🤖 Agent: Start / Continue',
   sections: ['role', { text: 'AGENT MODE: You are operating as a manual agent. I will execute your proposed actions, then return action results.' },
-    ...MEM, 'repoMap', goal('GOAL / OBJECTIVE'), cons('CONSTRAINTS'), 'sessionLog', code('RELEVANT CODE'), report('LAST ERROR'), 'rules', 'output', 'tools']
+    ...MEM, 'repoMap', goal('GOAL / OBJECTIVE'), cons('CONSTRAINTS'), 'sessionLog', code('RELEVANT CODE'), report('LAST ERROR'), 'rules', 'output', 'tools', 'memoryDue']
 });
 
 registerTemplate({
   id: 'agent_report', label: '🤖 Agent: Report Results',
   sections: ['role', { text: 'AGENT MODE: Continuing existing loop. Do not restart plan unless invalid.' },
-    ...MEM, 'repoMap', goal('GOAL'), 'sessionLog', report('ACTIONS PERFORMED / OUTPUT'), code('RELEVANT CODE'), cons('CONSTRAINTS'), 'rules', 'output', 'tools',
+    ...MEM, 'repoMap', goal('GOAL'), 'sessionLog', report('ACTIONS PERFORMED / OUTPUT'),code('RELEVANT CODE'), cons('CONSTRAINTS'), 'rules', 'output', 'tools', 'memoryDue',
     { text: "Continue from the last step. If successful, propose next step. If the report says 'DIAGNOSIS REQUIRED', you MUST analyze the error output, identify the root cause (e.g. syntax error, missing file, wrong path), and propose a corrected file or command. Do NOT blindly retry the exact same failing action.", cadence: 'always' }]
 });
 

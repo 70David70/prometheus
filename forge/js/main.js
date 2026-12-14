@@ -31,7 +31,11 @@ import {
     executeLoopActions, showApprovalGate
 } from './agent/loop.js';
 import { setPromptSender, sendPrompt } from './agent/transport.js';
-import { decideTurn, isBusy, shouldCompact, taskJournalEntry, hasExecutableActions } from './agent/turn.js';
+import { decideTurn, isBusy, memoryPlan, taskJournalEntry, hasExecutableActions } from './agent/turn.js';
+import { isMemoryDue, setMemoryDue, noteMemoryAsked } from './context/flags.js';
+import { getProjectPath, getProjectName } from './core/project.js';
+import { estimateTokens } from './context/budget.js';
+import { getContextSettings } from './context/settings.js';
 import { initWsTransport } from './agent/ws-transport.js';
 import { listThemes, applyTheme } from '../themes/index.js';
 import { setupPalette } from './ui/palette.js';
@@ -179,14 +183,14 @@ function settingsActions() {
 
 // ---- project folder: one pick links the folder AND sets where commands run ----
 function refreshFolderButton() {
-  const b = $('btnReselectFolder');
-  if (!b) return;
-  const h = getProjectDirHandle();
-  const p = String(workspaceStore.get().projectPath || '').trim();
-  const nm = h ? h.name : (p ? p.split(/[\\/]+/).filter(Boolean).pop() : '');
-  b.title = nm
-    ? 'Project folder: ' + nm + '. Click to choose a different one.'
-    : 'Choose the project folder. Prometheus links it and sets where commands run.';
+    const b = $('btnReselectFolder');
+    if (!b) return;
+    const h = getProjectDirHandle();
+    const p = String(workspaceStore.get().projectPath || '').trim();
+    const nm = h ? h.name : (p ? p.split(/[\\/]+/).filter(Boolean).pop() : '');
+    b.title = nm
+        ? 'Project folder: ' + nm + '. Click to choose a different one.'
+        : 'Choose the project folder. Prometheus links it and sets where commands run.';
 }
 
 async function autoPathForHandle(h) {
@@ -651,10 +655,10 @@ function setupLayoutResize() {
 
 // --- Wire up Phase 2 buttons ---
 function setupPhase2Buttons() {
-  // Sidebar: pick the project folder (icon button in the Files header)
-  const btnFolder = $('btnReselectFolder');
-  if (btnFolder) btnFolder.addEventListener('click', openFolderFromSidebar);
-  refreshFolderButton();
+    // Sidebar: pick the project folder (icon button in the Files header)
+    const btnFolder = $('btnReselectFolder');
+    if (btnFolder) btnFolder.addEventListener('click', openFolderFromSidebar);
+    refreshFolderButton();
 
     // Sidebar: New Project
     const btnNew = $('btnNewProject');
@@ -737,9 +741,9 @@ function setupChatInput() {
     const stopBtn = $('chatStopBtn');
     if (stopBtn) {
         stopBtn.addEventListener('click', () => {
-if (loopState.enabled) { const l = $('loopStopBtn'); if (l) l.click(); }
-if (pendingRequestId) { const c = $('cancelCaptureBtn'); if (c) c.click(); }
-});
+            if (loopState.enabled) { const l = $('loopStopBtn'); if (l) l.click(); }
+            if (pendingRequestId) { const c = $('cancelCaptureBtn'); if (c) c.click(); }
+        });
     }
 
     const pasteBtn = $('pasteReplyBtn');
@@ -797,25 +801,27 @@ async function sendChatInput() {
     // After the loop sends a report, the template stays on "agent_report" (or
     // "compact"). A new typed task needs the normal start template.
     if (typed) {
-// A new typed message starts a fresh prompt: the loop may have left the
-// template on agent_report or compact (F-056).
-const tpl = workspaceStore.get().template;
-const nextTpl = templateForNewMessage(tpl);
-if (nextTpl !== tpl) workspaceStore.setKey('template', nextTpl);
-// The visible chat message is exactly what the user typed.
-lastUserDisplayText = typed;
-// For now, typed chat messages become the TASK field.
-// Phase 5/6 may introduce a richer message model.
-workspaceStore.setKey('task', typed);
-scheduleSave();
-// Structural loop: a new message starts it; it ends when a reply has no actions.
-loopState.autoTurns = 0;
-loopState.taskMutations = 0;
-loopState.taskJournal = [];
-loopState.journalRecorded = false;
-loopState.memorySaved = false;
-if (!loopState.enabled) startLoop();
-} else {
+        // A new typed message starts a fresh prompt: the loop may have left the
+        // template on agent_report or compact (F-056).
+        const tpl = workspaceStore.get().template;
+        const nextTpl = templateForNewMessage(tpl);
+        if (nextTpl !== tpl) workspaceStore.setKey('template', nextTpl);
+        // The visible chat message is exactly what the user typed.
+        lastUserDisplayText = typed;
+        // For now, typed chat messages become the TASK field.
+        // Phase 5/6 may introduce a richer message model.
+        workspaceStore.setKey('task', typed);
+        scheduleSave();
+        // Structural loop: a new message starts it; it ends when a reply has no actions.
+        loopState.autoTurns = 0;
+        loopState.taskMutations = 0;
+        loopState.taskJournal = [];
+        loopState.journalRecorded = false;
+        loopState.memorySaved = false;
+        loopState.taskFiles = [];
+loopState.consecutiveFailures = 0;
+loopState.lastErrorSig = null;
+    } else {
         toast('Type a message first.');   // an empty Enter used to resend a stale prompt
         return;
     }
@@ -824,7 +830,10 @@ if (!loopState.enabled) startLoop();
     await loadProjectTree({ silent: true });   // keep the manifest fresh
     const promptText = await buildPrompt();
 
+    if (!loopState.enabled) startLoop({ silent: true });
     const sent = await sendPromptGuarded(promptText);
+    if (!sent) stopLoop();   // nothing went out: do not leave the composer stuck on Stop
+    else noteMemoryAsked();
 
     if (sent && typed && composerApi) composerApi.remember(typed);
     if (sent && typed) {
@@ -1039,11 +1048,11 @@ function fillAssistantBubble(bubble, text, streaming) {
 }
 
 function clearStreamingBubble() {
-if (streamingDiv) {
-streamingDiv.remove();
-streamingDiv = null;
-streamingRequestId = null;
-}
+    if (streamingDiv) {
+        streamingDiv.remove();
+        streamingDiv = null;
+        streamingRequestId = null;
+    }
 }
 
 // A reply that can never arrive (the AI page was reloaded, the capture was
@@ -1053,16 +1062,16 @@ streamingRequestId = null;
 function abandonPendingRequest(reason, opts) {
     // Release the AI page too, or it stays "busy" (settling) and every later send is refused.
     if (pendingRequestId && !(opts && opts.skipCancel)) window.postMessage({ type: 'FROM_COCKPIT', action: 'CANCEL_CAPTURE', noStop: !!(opts && opts.noStop) }, '*');
-if (!pendingRequestId) return;
-console.warn('[Prometheus] Abandoning pending request:', reason);
-rememberAbandoned(pendingRequestId);
-pendingRequestId = null;
-pendingSince = 0;
-watchPendingAt = 0;
-watchLastProgress = 0;
-clearStreamingBubble();
-lastCaptureStatus = 'unknown';
-setTransport('Transport: ' + reason, '#facc15');
+    if (!pendingRequestId) return;
+    console.warn('[Prometheus] Abandoning pending request:', reason);
+    rememberAbandoned(pendingRequestId);
+    pendingRequestId = null;
+    pendingSince = 0;
+    watchPendingAt = 0;
+    watchLastProgress = 0;
+    clearStreamingBubble();
+    lastCaptureStatus = 'unknown';
+    setTransport('Transport: ' + reason, '#facc15');
 }
 
 function renderStreamingProgress(text, requestId) {
@@ -1189,7 +1198,7 @@ function renderChatHistory() {
 
     const sc = $('chatScroll');
     if (sc) requestAnimationFrame(() => { sc.scrollTop = sc.scrollHeight; });
-    }
+}
 // Capture completion is separate from transport connectivity and session readiness.
 // Manually pasted/edited response text is treated as user-provided input.
 let lastCaptureStatus = "unknown";
@@ -1275,7 +1284,7 @@ function renderTargetTabs(tabs, selected) {
         // Use the pre-built displayLabel if available, otherwise build it
         const label = t.displayLabel || ((t.title || 'Chat').slice(0, 30) +
             (t.state && t.state !== 'unknown' ? ' [' + t.state + ']' : '') +
-            ' (' + (t.url ? new URL(t.url).pathname.slice(0, 20) : '/') + ')');
+            ' (' + (() => { try { return new URL(t.url).pathname.slice(0, 20); } catch (e) { return '/'; } })() + ')');
         opt.textContent = `${t.provider || '?'} · ${label}`;
         opt.title = t.url || '';
         if (t.tabId === selectedTabId) opt.selected = true;
@@ -1303,9 +1312,9 @@ let autoDockAgentId = null;
 let autoDockTimer = null;
 
 function autoDockNow(agentId) {
-const projectName = $("projectSelect") ? $("projectSelect").value : '';
-if (!projectName) { console.warn('[Prometheus] Auto-dock skipped: no project selected'); return; }
-console.log('[Prometheus] Auto-dock: syncing agent', agentId, 'to project', projectName);
+    const projectName = $("projectSelect") ? $("projectSelect").value : '';
+    if (!projectName) { console.warn('[Prometheus] Auto-dock skipped: no project selected'); return; }
+    console.log('[Prometheus] Auto-dock: syncing agent', agentId, 'to project', projectName);
     window.postMessage({
         type: 'FROM_COCKPIT',
         action: 'DOCK_ENSURE_AND_SYNC',
@@ -1338,7 +1347,7 @@ function requestDock(force) {
         type: 'FROM_COCKPIT',
         action: 'DOCK_ENSURE',
         tabId: selectedTabId,
-        projectName: $("projectSelect") ? $("projectSelect").value : '',
+        projectName: getProjectName(),
         force: !!force
     }, '*');
 }
@@ -1444,11 +1453,11 @@ function isSendable(state) {
 window.CockpitAPI = {
     version: "2.0.0",
     _plugins: {},
-  _listeners: {
-    'promptBuilt': [], 'commandExecuted': [], 'responseParsed': [],
-    'fileWritten': [], 'patchApplied': [], 'pluginLoaded': [], 'projectSwitched': [],
-    'toolExecuted': []
-  },
+    _listeners: {
+        'promptBuilt': [], 'commandExecuted': [], 'responseParsed': [],
+        'fileWritten': [], 'patchApplied': [], 'pluginLoaded': [], 'projectSwitched': [],
+        'toolExecuted': []
+    },
     _templates: {},
 
     on: function (event, cb) {
@@ -1512,7 +1521,7 @@ window.CockpitAPI = {
     },
 
     runCommand: async function (cmd, opts = {}) {
-        const cwd = opts.cwd || $("projectPath").value;
+        const cwd = opts.cwd || getProjectPath();
         if (!String(cwd || '').trim()) {
             toast('Pick the project folder first (sidebar: Open folder…).');
             return { code: -1, blocked: true, error: 'No project folder is set, so the command was NOT run (it would have run inside Prometheus itself). Ask the user to pick the project folder.', stdout: '', stderr: '' };
@@ -1540,7 +1549,7 @@ window.CockpitAPI = {
     },
 
     readFile: async function (path, cwd) {
-        return await fetchFileContent(path, cwd || $("projectPath").value);
+        return await fetchFileContent(path, cwd || getProjectPath());
     },
 
     toast: toast,
@@ -1691,21 +1700,21 @@ window.CockpitAPI.on('patchApplied', (data) => {
     pushChatEvent('patch', 'patched ' + data.path, '', true);
 });
 window.CockpitAPI.on('toolExecuted', (data) => {
-  const name = data.name || 'tool';
-  const argsStr = JSON.stringify(data.args || {}).slice(0, 120);
-  const resultStr = typeof data.result === 'string' ? data.result : JSON.stringify(data.result || '').slice(0, 1500);
-  addActivity('tool', `Tool ${data.ok === false ? '❌' : '✅'}`, name);
-  pushChatEvent('tool', name + ' ' + argsStr, resultStr, data.ok !== false);
+    const name = data.name || 'tool';
+    const argsStr = JSON.stringify(data.args || {}).slice(0, 120);
+    const resultStr = typeof data.result === 'string' ? data.result : JSON.stringify(data.result || '').slice(0, 1500);
+    addActivity('tool', `Tool ${data.ok === false ? '❌' : '✅'}`, name);
+    pushChatEvent('tool', name + ' ' + argsStr, resultStr, data.ok !== false);
 });
 window.CockpitAPI.on('commandExecuted', (data) => {
-  const r = (data && data.result) || {};
-  const notRun = r.code === undefined && !r.interactive;   // blocked/rejected: the server never ran it
-  if (!loopState.enabled) toast(notRun ? 'Command not run: ' + (r.error || 'unknown reason') : 'Command finished. Press "Report results" to send the output to the AI.');
-  const ok = !!r.interactive || r.code === 0;
-  addActivity('command', `Command ${ok ? '✅' : '❌'}`, `$ ${data.command}`);
-  const out = r.interactive ? String(r.brief || '') : (notRun ? String(r.error || '') : ((r.stdout || '') + (r.stderr ? '\n' + r.stderr : '')).trim());
-  const tag = r.interactive ? '   (stopped automatically)' : (notRun ? '   (not run)' : '   (exit ' + r.code + ')');
-  pushChatEvent('command', data.command + tag, out.slice(-1500), ok);
+    const r = (data && data.result) || {};
+    const notRun = r.code === undefined && !r.interactive;   // blocked/rejected: the server never ran it
+    if (!loopState.enabled) toast(notRun ? 'Command not run: ' + (r.error || 'unknown reason') : 'Command finished. Press "Report results" to send the output to the AI.');
+    const ok = !!r.interactive || r.code === 0;
+    addActivity('command', `Command ${ok ? '✅' : '❌'}`, `$ ${data.command}`);
+    const out = r.interactive ? String(r.brief || '') : (notRun ? String(r.error || '') : ((r.stdout || '') + (r.stderr ? '\n' + r.stderr : '')).trim());
+    const tag = r.interactive ? '   (stopped automatically)' : (notRun ? '   (not run)' : '   (exit ' + r.code + ')');
+    pushChatEvent('command', data.command + tag, out.slice(-1500), ok);
 });
 // -------------------------------------------------------------------
 
@@ -1715,7 +1724,7 @@ window.CockpitAPI.on('commandExecuted', (data) => {
 // --- PHASE 2: PROMETHEUS.md ---
 const PROMETHEUS_MD_PATH = 'PROMETHEUS.md';
 
-import { formatPrometheusMd, parsePrometheusMd } from './core/prometheus-md.js';
+import { formatPrometheusMd, parsePrometheusMd, clampMemory } from './core/prometheus-md.js';
 async function savePrometheusMd() {
     if (!hasProjectFiles()) return false;
     const state = getCurrentState();
@@ -1765,7 +1774,9 @@ let lastMemorySig = '';
 function applyInterviewMemory(parsed) {
     if (!parsed || !parsed.agentState || !parsed.agentState.memory) return false;
 
-    const m = parsed.agentState.memory;
+    const clamped = clampMemory(parsed.agentState.memory);
+    const m = clamped.memory;
+    if (clamped.warnings.length) toast('Memory field longer than its limit: ' + clamped.warnings.join(', ') + '. Ask the AI to prune it.');
     // Loop mode parses the same reply twice (Parse handler + loop handler).
     const sig = JSON.stringify(m);
     if (sig === lastMemorySig) return false;
@@ -1785,6 +1796,8 @@ function applyInterviewMemory(parsed) {
     }
 
     if (filled > 0) {
+        loopState.memorySaved = true;   // this reply carried the memory: no extra turn needed
+        setMemoryDue(false);
         // Trigger auto-grow manually since setKey doesn't trigger DOM input events
         ['project', 'decisions', 'gotchas', 'manifest', 'philosophy'].forEach(id => {
             const el = $(id);
@@ -1860,10 +1873,10 @@ function showPasteReplyCard(prefill) {
         lastCaptureStatus = 'manual';
         scheduleSave();
         card.remove();
-// The user supplied this reply deliberately: let the Parse handler continue.
-allowLoopOnParse = true;
-const parseBtn = $('parseBtn');
-if (parseBtn) parseBtn.click();
+        // The user supplied this reply deliberately: let the Parse handler continue.
+        allowLoopOnParse = true;
+        const parseBtn = $('parseBtn');
+        if (parseBtn) parseBtn.click();
     });
     buttons.appendChild(cancel);
     buttons.appendChild(use);
@@ -1998,7 +2011,7 @@ function showQuestionsCard(questionsText) {
     const hint = document.createElement('p');
     hint.className = 'hint';
     hint.style.margin = '0 0 8px';
-    hint.textContent = 'Type your answer after each "A:" line, then send. The loop stays armed.';
+    hint.textContent = 'Type your answer after each "A:" line, then send. The AI continues after your answer.';
     card.appendChild(hint);
 
     const ta = document.createElement('textarea');
@@ -2019,6 +2032,7 @@ function showQuestionsCard(questionsText) {
             return;
         }
         send.disabled = true;
+        if (!loopState.enabled) startLoop({ silent: true });
         const ok = await buildAndSendReport('success', ta.value);
         if (ok) card.remove();
         else send.disabled = false;
@@ -2301,16 +2315,16 @@ function attachCopyButton(bubble, text) {
 function setupComposerState() {
     const sync = () => {
         // Send when idle, Stop while Prometheus is working: a reply is pending OR the
-// loop is executing actions / sending a report. The stall watchdog below stays
-// keyed on the pending reply only.
-const awaiting = !!pendingRequestId;
-const working = isBusy({ pendingRequestId, loopEnabled: loopState.enabled });
-const send = $('chatSendBtn'), stop = $('chatStopBtn'), box = $('chatInputBox');
-if (send) send.style.display = working ? 'none' : 'grid';
-if (stop) stop.style.display = working ? 'grid' : 'none';
-if (box) box.classList.toggle('generating', working);
-updateGenTimer(working);
-if (!awaiting) { stallShown = false; }
+        // loop is executing actions / sending a report. The stall watchdog below stays
+        // keyed on the pending reply only.
+        const awaiting = !!pendingRequestId;
+        const working = isBusy({ pendingRequestId, loopEnabled: loopState.enabled });
+        const send = $('chatSendBtn'), stop = $('chatStopBtn'), box = $('chatInputBox');
+        if (send) send.style.display = working ? 'none' : 'grid';
+        if (stop) stop.style.display = working ? 'grid' : 'none';
+        if (box) box.classList.toggle('generating', working);
+        updateGenTimer(working);
+        if (!awaiting) { stallShown = false; }
         else if (!stallShown && watchPendingAt) {
             const waited = Date.now() - watchPendingAt;
             const quiet = Date.now() - Math.max(watchLastProgress, watchLastAlive, watchPendingAt);
@@ -2318,12 +2332,12 @@ if (!awaiting) { stallShown = false; }
             // (b) nothing has streamed for a long time, whatever the page claims.
             const idleReady = lastSessionState === 'ready' && waited > 20000;
             const silent = waited > 60000 && quiet > 60000;
-if (idleReady || silent) {
-stallShown = true;
-abandonPendingRequest(idleReady ? 'reply lost — the AI page is idle' : 'reply lost — no response is arriving', { noStop: true });
-toast('No reply is arriving. Paste it by hand to continue.');
-showPasteReplyCard(watchLastText);
-}
+            if (idleReady || silent) {
+                stallShown = true;
+                abandonPendingRequest(idleReady ? 'reply lost — the AI page is idle' : 'reply lost — no response is arriving', { noStop: true });
+                toast('No reply is arriving. Paste it by hand to continue.');
+                showPasteReplyCard(watchLastText);
+            }
         }
         themeSetGenerating(working);
     };
@@ -2497,17 +2511,17 @@ function attachReplyActions(bubble, msg) {
         bar.appendChild(b);
     };
     mk('Parse', 'Parse this reply again (files, patches, commands)', () => {
-// An old reply must never run its actions without an explicit yes (F-057).
-let willAct = false;
-try { willAct = loopState.autoParse && hasExecutableActions(parseAgentResponse(msg.text || '')); } catch (e) { }
-if (willAct && !confirm('This reply contains actions. Parsing it will run them' +
-(loopState.enabled ? ' while the loop is running' : '') + '. Continue?')) return;
-workspaceStore.setKey('aiResponse', msg.text || '');
-lastCaptureStatus = 'manual';
-allowLoopOnParse = true;
-const p = $('parseBtn');
-if (p) p.click();
-});
+        // An old reply must never run its actions without an explicit yes (F-057).
+        let willAct = false;
+        try { willAct = loopState.autoParse && hasExecutableActions(parseAgentResponse(msg.text || '')); } catch (e) { }
+        if (willAct && !confirm('This reply contains actions. Parsing it will run them' +
+            (loopState.enabled ? ' while the loop is running' : '') + '. Continue?')) return;
+        workspaceStore.setKey('aiResponse', msg.text || '');
+        lastCaptureStatus = 'manual';
+        allowLoopOnParse = true;
+        const p = $('parseBtn');
+        if (p) p.click();
+    });
     const lastAi = [...chatHistory].reverse().find(m => m.role === 'assistant');
     if (lastAi === msg) mk('Retry', 'Send the last prompt again', retryLastPrompt);
     bubble.appendChild(bar);
@@ -2595,29 +2609,46 @@ function setupAppExtras() {
         },
         fresh: { hint: 'Send the full context in the next prompt (after opening a new chat by hand)', run: () => { forceFullNext(); toast('The next prompt will carry the full context.'); } },
         'add-dir': {
-  hint: 'Allow a folder. No path = open picker. E.g. /add-dir /home/you/notes', args: true,
-  run: async (a) => {
-    const raw = String(a || '').trim();
-    if (!raw) {
-      // No path typed: open the native folder picker.
-      const r = await pickFolderForPermission();
-      if (r.ok === true) {
-        const clean = r.path.replace(/\/+$/, '');
-        if (getAdditionalDirs().includes(clean)) { toast('Already allowed: ' + clean); return; }
-        try { addDirectory(r.path); toast('Folder allowed: ' + clean); }
-        catch (e) { toast(e.message); }
-      } else if (r.ok === false) {
-        toast(r.msg);
-      }
-      return;
-    }
-    const clean = raw.replace(/\/+$/, '');
-    if (clean && getAdditionalDirs().includes(clean)) { toast('Already allowed: ' + clean); return; }
-    try {
-      addDirectory(raw);
-      toast('Folder allowed: ' + clean);
-    } catch (e) {
-      toast(e.message);
+            hint: 'Allow a folder. No path = open picker. E.g. /add-dir /home/you/notes', args: true,
+            run: async (a) => {
+                const raw = String(a || '').trim();
+                if (!raw) {
+                    // No path typed: open the native folder picker.
+                    const r = await pickFolderForPermission();
+                    if (r.ok === true) {
+                        const clean = r.path.replace(/\/+$/, '');
+                        if (getAdditionalDirs().includes(clean)) { toast('Already allowed: ' + clean); return; }
+                        try { addDirectory(r.path); toast('Folder allowed: ' + clean); }
+                        catch (e) { toast(e.message); }
+                    } else if (r.ok === false) {
+                        toast(r.msg);
+                    }
+                    return;
+                }
+                const clean = raw.replace(/\/+$/, '');
+                if (clean && getAdditionalDirs().includes(clean)) { toast('Already allowed: ' + clean); return; }
+                try {
+                    addDirectory(raw);
+                    toast('Folder allowed: ' + clean);
+                } catch (e) {
+                    toast(e.message);
+                }
+            }
+        },
+        memory: {
+  hint: 'Save project memory now (one extra turn)',
+  run: async () => {
+    if (pendingRequestId || loopState.enabled) { toast('Wait for the current work to finish.'); return; }
+    loopState.pendingCompact = true;
+    loopState.memorySaved = true;
+    lastUserDisplayText = '';
+    workspaceStore.setKey('template', 'compact');
+    startLoop({ silent: true });
+    const sent = await sendPromptGuarded(await buildPrompt(), { waitMs: 20000 });
+    if (!sent) {
+      loopState.pendingCompact = false; loopState.memorySaved = false;
+      workspaceStore.setKey('template', 'agent_start');
+      stopLoop();
     }
   }
 },
@@ -2661,6 +2692,7 @@ async function init() {
         renderProjectSelect();
         renderProjectList(); // §22 Phase 2: Update sidebar highlight
         resetChat('project switched');
+        setMemoryDue(false);
         requestDock(false);
         await restoreDirectoryHandle(); // folder handle belongs to the workspace
         refreshFolderButton();
@@ -2863,28 +2895,28 @@ async function init() {
         }
 
         // A manual Parse continues the loop only when the caller opted in (F-057).
-const continueLoop = allowLoopOnParse;
-allowLoopOnParse = false;
-const parsed = parseAgentResponse($("aiResponse").value);
-lastParsed = parsed;
-if (parsed.agentState) {
-updateLastAgentState(JSON.stringify(parsed.agentState, null, 2));
-}
-renderChecklist(parsed);
-applyInterviewMemory(parsed);
-toast("Parsed");
-{
-const st = ((parsed.agentState && parsed.agentState.status) || parsed.status || '').toUpperCase();
-const loopHandles = loopState.autoParse && continueLoop;
-if (!loopHandles && st.indexOf('NEED_INFO') !== -1 && parsed.questions && parsed.questions.trim()) {
-showQuestionsCard(parsed.questions);
-}
-}
-// The loop handler performs parsing and requested-file loading itself.
-if (loopState.autoParse && continueLoop) {
-await handleResponseReceived();
-return;
-}
+        const continueLoop = allowLoopOnParse;
+        allowLoopOnParse = false;
+        const parsed = parseAgentResponse($("aiResponse").value);
+        lastParsed = parsed;
+        if (parsed.agentState) {
+            updateLastAgentState(JSON.stringify(parsed.agentState, null, 2));
+        }
+        renderChecklist(parsed);
+        applyInterviewMemory(parsed);
+        toast("Parsed");
+        {
+            const st = ((parsed.agentState && parsed.agentState.status) || parsed.status || '').toUpperCase();
+            const loopHandles = loopState.autoParse && continueLoop;
+            if (!loopHandles && st.indexOf('NEED_INFO') !== -1 && parsed.questions && parsed.questions.trim()) {
+                showQuestionsCard(parsed.questions);
+            }
+        }
+        // The loop handler performs parsing and requested-file loading itself.
+        if (loopState.autoParse && continueLoop) {
+            await handleResponseReceived();
+            return;
+        }
 
         // Manual parse: load requested files once.
         if (parsed.readFiles && parsed.readFiles.length) {
@@ -3017,7 +3049,7 @@ return;
                         for (const [key, schema] of Object.entries(toolDef.parameters.properties)) {
                             // Auto-fill 'cwd' from the Execution Targets UI to save time
                             if (key === 'cwd') {
-                                args[key] = $("projectPath").value;
+                                args[key] = getProjectPath();
                                 if (!args[key]) {
                                     toast("Please set a Project Path in Execution Targets first.");
                                     return;
@@ -3062,54 +3094,61 @@ return;
         loadPlugins();
     });
     initUpdater();   // GitHub update check on the first authenticated bridge connection
-checkBridgeConnection(true);
+    checkBridgeConnection(true);
 }
 
 
 
 
-// Turn end (no actions left): record notable commands, then decide memory from
-// evidence. done, stop and blocked all come here; STATUS never drives it.
+// Turn end (no actions left): record the work, then decide memory from evidence.
+// STATUS never drives this (F-055). Memory costs no extra turn unless the log is large (F-059).
 async function finishTurn(turn) {
-const mutations = Number(loopState.taskMutations || 0);
-const journal = Array.isArray(loopState.taskJournal) ? loopState.taskJournal : [];
-const entry = taskJournalEntry(journal);
-if (entry && !loopState.journalRecorded) {
-loopState.journalRecorded = true;
-const prev = String(workspaceStore.get().sessionLog || '').trim();
-workspaceStore.setKey('sessionLog', prev ? prev + '\n\n' + entry : entry);
-scheduleSave();
-}
-const curTemplate = workspaceStore.get().template;
-const compact = shouldCompact({
-ended: true,
-mutations,
-autoCompact: loopState.autoCompact,
-isMemoryTurn: curTemplate === 'compact' || curTemplate === 'agent_intake',
-alreadySaved: loopState.memorySaved,
-pendingCompact: loopState.pendingCompact
-});
-if (compact) {
-loopState.memorySaved = true;
-loopState.pendingCompact = true;
-workspaceStore.setKey('template', 'compact');
-updateLoopStatus('Saving project memory…');
-const prompt = await buildPrompt();
-const sent = await sendPrompt(prompt, { waitMs: 20000 });
-if (!sent) {
-loopState.pendingCompact = false;
-workspaceStore.setKey('template', 'agent_start');
-stopLoop('⚠️ Could not send the memory-compact prompt. Loop stopped.');
-}
-return;
-}
-loopState.pendingCompact = false;
-workspaceStore.setKey('template', 'agent_start');
-if (turn.kind === 'blocked') { stopLoop('🛑 AI reports BLOCKED. Respond manually.'); return; }
-if (mutations > 0 || journal.length > 0) { stopLoop('✅ Task complete.'); return; }
-// A plain answer with nothing to run: end quietly, not an error.
-loopState.enabled = false;
-updateLoopStatus('Reply ready.');
+    const mutations = Number(loopState.taskMutations || 0);
+    const journal = Array.isArray(loopState.taskJournal) ? loopState.taskJournal : [];
+    const files = Array.isArray(loopState.taskFiles) ? loopState.taskFiles : [];
+    const entry = taskJournalEntry(journal, files);
+    if (entry && !loopState.journalRecorded) {
+        loopState.journalRecorded = true;
+        const prev = String(workspaceStore.get().sessionLog || '').trim();
+        workspaceStore.setKey('sessionLog', prev ? prev + '\n\n' + entry : entry);
+        scheduleSave();
+    }
+    const curTemplate = workspaceStore.get().template;
+    const plan = memoryPlan({
+        ended: true,
+        mutations,
+        autoCompact: loopState.autoCompact,
+        isMemoryTurn: curTemplate === 'compact' || curTemplate === 'agent_intake',
+        memorySaved: loopState.memorySaved,
+        pendingCompact: loopState.pendingCompact,
+        logTokens: estimateTokens(workspaceStore.get().sessionLog || ''),
+        compactAtTokens: getContextSettings().memoryCompactTokens
+    });
+    if (plan === 'compact') {
+        loopState.memorySaved = true;
+        loopState.pendingCompact = true;
+        workspaceStore.setKey('template', 'compact');
+        updateLoopStatus('Saving project memory…');
+        const prompt = await buildPrompt();
+        const sent = await sendPrompt(prompt, { waitMs: 20000 });
+        if (!sent) {
+            loopState.pendingCompact = false;
+            loopState.memorySaved = false;   // so a later task can retry
+            workspaceStore.setKey('template', 'agent_start');
+            stopLoop('⚠️ Could not send the memory-compact prompt. Loop stopped.');
+        }
+        return;
+    }
+    if (plan === 'defer') setMemoryDue(true);   // rides the next prompt
+    loopState.pendingCompact = false;
+    workspaceStore.setKey('template', 'agent_start');
+    if (turn.kind === 'blocked') { stopLoop('🛑 AI reports BLOCKED. Respond manually.'); return; }
+    if (mutations > 0 || journal.length > 0) {
+        stopLoop(plan === 'defer' ? '✅ Task complete. Memory is saved with your next message.' : '✅ Task complete.');
+        return;
+    }
+    loopState.enabled = false;   // a plain answer: end quietly
+    updateLoopStatus('Reply ready.');
 }
 // ---------- Phase 7.5: Project Awareness ----------
 async function handleResponseReceived() {
@@ -3140,45 +3179,46 @@ async function handleResponseReceived() {
     }
 
     // Structural control (Claude Code): actions present => continue; none => stop.
-// STATUS is only a hint (DONE => save memory, BLOCKED => stop), never the driver.
-const turn = decideTurn(parsed);
-if (turn.kind === 'question') {
-if (parsed.readFiles && parsed.readFiles.length) await loadRequestedFiles(parsed.readFiles);
-updateLoopStatus("AI is asking questions — answer below; loop stays armed.");
-showQuestionsCard(parsed.questions);
-return;
-}
-// done, stop or blocked: one evidence-based end path (F-055).
-if (turn.kind !== 'continue') { await finishTurn(turn); return; }
-// continue: reads first, then actions.
-if (parsed.readFiles && parsed.readFiles.length) {
-updateLoopStatus("Loading requested files...");
-const loadResult = await loadRequestedFiles(parsed.readFiles);
-if (loopState.autoReport) {
-let msg = $("reportOutput").value;
-const skipped = parsed.files.length || parsed.patches.length || parsed.commands.length ||
-(parsed.agentState && parsed.agentState.tool_calls && parsed.agentState.tool_calls.length);
-if (skipped) {
-msg += "\nNOTE: This response also contained files/patches/commands/tool_calls. " +
-"They were NOT executed because you requested files first. Re-issue them in your next response if still needed.";
-}
-const sent = await buildAndSendReport(loadResult?.status || "failed", msg);
-if (sent) updateLoopStatus("File-read report sent. Waiting for AI...");
-}
-return;
-}
-if (loopState.autoExecute) {
-if (loopState.requireApproval) {
-updateLoopStatus("Awaiting your approval...");
-showApprovalGate(parsed);
-} else {
-updateLoopStatus("Auto-executing in 1.5s...");
-await sleep(1500);
-if (loopState.enabled) await executeLoopActions(parsed);
-}
-} else {
-updateLoopStatus("Actions parsed. Run them manually.");
-}
+    // STATUS is only a hint (DONE => save memory, BLOCKED => stop), never the driver.
+    const turn = decideTurn(parsed);
+    if (turn.kind === 'question') {
+        if (parsed.readFiles && parsed.readFiles.length) await loadRequestedFiles(parsed.readFiles);
+        loopState.enabled = false;   // Send comes back while the AI waits; the card re-arms the loop
+updateLoopStatus("The AI is asking questions. Answer in the card below.");
+        showQuestionsCard(parsed.questions);
+        return;
+    }
+    // done, stop or blocked: one evidence-based end path (F-055).
+    if (turn.kind !== 'continue') { await finishTurn(turn); return; }
+    // continue: reads first, then actions.
+    if (parsed.readFiles && parsed.readFiles.length) {
+        updateLoopStatus("Loading requested files...");
+        const loadResult = await loadRequestedFiles(parsed.readFiles);
+        if (loopState.autoReport) {
+            let msg = $("reportOutput").value;
+            const skipped = parsed.files.length || parsed.patches.length || parsed.commands.length ||
+                (parsed.agentState && parsed.agentState.tool_calls && parsed.agentState.tool_calls.length);
+            if (skipped) {
+                msg += "\nNOTE: This response also contained files/patches/commands/tool_calls. " +
+                    "They were NOT executed because you requested files first. Re-issue them in your next response if still needed.";
+            }
+            const sent = await buildAndSendReport(loadResult?.status || "failed", msg);
+            if (sent) updateLoopStatus("File-read report sent. Waiting for AI...");
+        }
+        return;
+    }
+    if (loopState.autoExecute) {
+        if (loopState.requireApproval) {
+            updateLoopStatus("Awaiting your approval...");
+            showApprovalGate(parsed);
+        } else {
+            updateLoopStatus("Auto-executing in 1.5s...");
+            await sleep(1500);
+            if (loopState.enabled) await executeLoopActions(parsed);
+        }
+    } else {
+        updateLoopStatus("Actions parsed. Run them manually.");
+    }
 }
 
 // Wire up the loop controls
@@ -3187,8 +3227,8 @@ $("loopToggleBtn").addEventListener("click", () => {
     else startLoop();
 });
 $("loopStopBtn").addEventListener("click", () => {
-stopLoop("emergency stop");
-abandonPendingRequest('loop stopped');
+    stopLoop("emergency stop");
+    abandonPendingRequest('loop stopped');
 });
 $("loopAutoParse").addEventListener("change", e => loopState.autoParse = e.target.checked);
 $("loopAutoExecute").addEventListener("change", e => loopState.autoExecute = e.target.checked);
@@ -3311,6 +3351,7 @@ window.addEventListener('message', (event) => {
     }
 
     if (d.action === "RECEIVE_RESPONSE") {
+        const wasPending = !!pendingRequestId;
         // Correlation guard: ignore anything that is not the response to the prompt
         // we are waiting on, or that came from a different tab than the target.
         if (pendingRequestId && d.requestId && d.requestId !== pendingRequestId) {
@@ -3341,6 +3382,17 @@ window.addEventListener('message', (event) => {
         }
         watchPendingAt = 0;
         watchLastProgress = 0;
+        if (!wasPending && loopState.enabled && d.captureReason !== 'Cancelled by user.') {
+            // Nothing is waiting for this reply but the loop is armed: acting on it could run actions twice (UV-38).
+            if (typeof d.text === 'string' && d.text.trim() &&
+                !chatHistory.some(m => m.role === 'assistant' && m.requestId === d.requestId)) {
+                chatHistory.push({ role: 'assistant', text: d.text, timestamp: Date.now(), requestId: d.requestId, status: 'late' });
+                saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
+                renderChatHistory();
+            }
+            toast('A reply arrived that nothing was waiting for. It is in the chat, not acted on: press Parse on it if you want it.');
+            return;
+        }
         if (d.captureReason === 'Cancelled by user.') {
             lastCaptureStatus = 'unknown';
             setTransport('Transport: stopped', '#94a3b8');
@@ -3455,18 +3507,18 @@ window.addEventListener('message', (event) => {
     }
 
     if (d.action === 'SESSION_STATE_CHANGED') {
-    // Auto-dock is checked FIRST: it concerns the agent that just connected, not
-    // which tab owns the session label. The guard below must not swallow it.
-    if (autoDockAgentId != null && d.tabId === autoDockAgentId) {
-    const agentId = autoDockAgentId;
-    autoDockAgentId = null;
-    clearTimeout(autoDockTimer);
-    console.log('[Prometheus] Auto-dock: agent', agentId, 'reported', d.state);
-    autoDockNow(agentId);
-    }
-    // Only the selected target may drive the session label; otherwise three open
-    // chat tabs fight over one indicator.
-    if (selectedTabId != null && d.tabId != null && d.tabId !== selectedTabId) return;
+        // Auto-dock is checked FIRST: it concerns the agent that just connected, not
+        // which tab owns the session label. The guard below must not swallow it.
+        if (autoDockAgentId != null && d.tabId === autoDockAgentId) {
+            const agentId = autoDockAgentId;
+            autoDockAgentId = null;
+            clearTimeout(autoDockTimer);
+            console.log('[Prometheus] Auto-dock: agent', agentId, 'reported', d.state);
+            autoDockNow(agentId);
+        }
+        // Only the selected target may drive the session label; otherwise three open
+        // chat tabs fight over one indicator.
+        if (selectedTabId != null && d.tabId != null && d.tabId !== selectedTabId) return;
         if (pendingRequestId && (d.state === 'busy' || d.state === 'needs_input')) watchLastAlive = Date.now();
         updateSessionStatus(d.state, d.reason, d.tabUrl, d.tabId);
         // Refresh the dropdown's per-tab [state] badges.
@@ -3646,8 +3698,8 @@ async function finishLengthLimitReload() {
     setTransport('Transport: sending resume prompt…', '#facc15');
     const sentOk = await sendPromptGuarded(prompt, { waitMs: 20000, remember: false });
     if (!sentOk) {   // nothing went out: do not leave the composer stuck on the placeholder request id
-      pendingRequestId = null;
-      setTransport('Transport: resume prompt not sent. Click Send to retry.', '#f87171');
+        pendingRequestId = null;
+        setTransport('Transport: resume prompt not sent. Click Send to retry.', '#f87171');
     }
 }
 // ---------- End length-limit recovery ----------
@@ -3722,7 +3774,7 @@ $("targetTabSelect").addEventListener("change", (e) => {
 
 
 $("dockBtn").addEventListener("click", () => {
-    const projectName = $("projectSelect") ? $("projectSelect").value : '';
+    const projectName = getProjectName();
     window.postMessage({
         type: 'FROM_COCKPIT',
         action: 'DOCK_ENSURE_AND_SYNC',
@@ -3735,7 +3787,7 @@ $("dockBtn").addEventListener("click", () => {
 
 // Helper for the autonomous loop to ensure the dock is synced before sending
 async function ensureDockReady() {
-    const currentProject = $("projectSelect") ? $("projectSelect").value : '';
+    const currentProject = getProjectName();
 
     // CRITICAL FIX: Use OR (||). If the dock is open but synced to the WRONG project, 
     // we must force a re-sync before allowing any prompts to be sent.
@@ -3763,10 +3815,10 @@ async function ensureDockReady() {
 }
 
 $("cancelCaptureBtn").addEventListener("click", () => {
-abandonPendingRequest('capture cancelled', { skipCancel: true });
-window.postMessage({ type: 'FROM_COCKPIT', action: 'CANCEL_CAPTURE' }, '*');
-setTransport('Transport: capture cancelled', '#94a3b8');
-toast('Cancel requested for the in-flight capture');
+    abandonPendingRequest('capture cancelled', { skipCancel: true });
+    window.postMessage({ type: 'FROM_COCKPIT', action: 'CANCEL_CAPTURE' }, '*');
+    setTransport('Transport: capture cancelled', '#94a3b8');
+    toast('Cancel requested for the in-flight capture');
 });
 
 

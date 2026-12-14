@@ -12,6 +12,7 @@ export const CONTEXT_DEFAULTS = {
   readFileLines: 300,       // files longer than this come back as an outline
   chatWindow: 64000,        // size of the AI site's chat window (for the warning)
   diagnostics: true,        // syntax-check files after they are written
+  memoryCompactTokens: 8000, // session log size above which memory gets its own turn (else it rides the next prompt)
   hiddenTools: 'read_file,read_text_file,read_media_file,read_multiple_files,list_allowed_directories,list_directory_with_sizes,directory_tree,search_files'
 };
 

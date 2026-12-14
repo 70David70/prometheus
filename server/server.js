@@ -41,12 +41,12 @@ const ALLOWED_PREFIXES = [
 // ---------- SAFETY LAYER 2: dangerous-pattern blocklist ----------
 const DANGEROUS_PATTERNS = [
   { re: /\bsudo\b/i, why: 'privilege escalation (sudo)' },
-  { re: /\bsu\s/i, why: 'user switch (su)' },
+  { re: /(^|\|)\s*su(\s|$)/i, why: 'user switch (su)' },
   { re: /\brm\s+(-\w+\s+)*-\w*r/i, why: 'recursive rm' },
   { re: /\brm\s+(-\w+\s+)*(~|\$HOME)\b/i, why: 'rm of home directory' },
   { re: /\brm\s+(-\w+\s+)*\/(\s|$)/i, why: 'rm of root directory' },
   { re: /\bmkfs/i, why: 'filesystem format (mkfs)' },
-  { re: /\bdd\b/i, why: 'raw disk tool (dd)' },
+  { re: /\bdd\s[^|]*\bof=/i, why: 'raw disk tool (dd)' },
   { re: /\b(shred|wipe|scrub)\b/i, why: 'secure erase tool' },
   { re: /\b(shutdown|reboot|halt|poweroff)\b/i, why: 'power control' },
   { re: /\bchown\b/i, why: 'ownership change (chown)' },

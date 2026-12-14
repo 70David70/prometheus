@@ -8,14 +8,19 @@ const path = require('path');
 const os = require('os');
 
 const BASE = process.env.BRIDGE_URL || 'http://127.0.0.1:4321';
-const TOKEN_FILE = path.join(os.homedir(), '.config', 'qwen-cockpit', 'bridge-token');
+// Same folder the bridge uses (server/config-home.js), so Windows and Linux both work.
+// BRIDGE_TOKEN overrides everything (handy for CI).
+let TOKEN_FILE = path.join(os.homedir(), '.config', 'qwen-cockpit', 'bridge-token');
+try { TOKEN_FILE = path.join(require('../server/config-home').configDir(), 'bridge-token'); } catch (e) { }
 
-let TOKEN;
-try {
-  TOKEN = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
-} catch (e) {
-  console.error('❌ Could not read bridge token from', TOKEN_FILE);
-  process.exit(1);
+let TOKEN = String(process.env.BRIDGE_TOKEN || '').trim();
+if (!TOKEN) {
+  try {
+    TOKEN = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
+  } catch (e) {
+    console.error('❌ Could not read bridge token from', TOKEN_FILE, '(set BRIDGE_TOKEN to override)');
+    process.exit(1);
+  }
 }
 
 const AUTH = { 'X-Bridge-Token': TOKEN, 'Content-Type': 'application/json' };

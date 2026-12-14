@@ -32,6 +32,7 @@ export const loopState = {
   autoTurns: 0,           // automatic action rounds since the user's last message (safety cap)
   taskMutations: 0,       // successful file writes + patches this task (memory evidence)
   taskJournal: [],        // notable command outcomes this task
+  taskFiles: [],          // paths written or patched this task
   journalRecorded: false, // journal already written to the session log for this task
   memorySaved: false      // memory compact already run for this task
 };
@@ -39,7 +40,7 @@ export const loopState = {
 // Safety cap: stop after this many automatic action rounds for one user message.
 export const LOOP_TURN_CAP = 25;
 
-export function startLoop() {
+export function startLoop(opts) {
   loopState.enabled = true;
   loopState.consecutiveFailures = 0;
   loopState.lastErrorSig = null;
@@ -48,7 +49,7 @@ export function startLoop() {
   $("loopToggleBtn").style.borderColor = "#15803d";
   $("loopStopBtn").style.display = "inline-block";
   updateLoopStatus("armed. Send a prompt to begin.");
-  toast("Auto-Loop armed");
+  if (!(opts && opts.silent)) toast("Auto-Loop armed");
 }
 
 export function stopLoop(reason) {
@@ -151,12 +152,13 @@ export async function buildAndSendReport(status, output) {
   workspaceStore.setKey('sessionLog', finalLog);
   workspaceStore.setKey('template', "agent_report");
 
-  $("promptOut").value = await buildPrompt();
+  const reportPrompt = await buildPrompt();
+  $("promptOut").value = reportPrompt;
   $("reportOutput").value = "";
   const radio = document.querySelector('input[name="stepStatus"][value="' + status + '"]');
   if (radio) radio.checked = true;
   scheduleSave();
-  const sent = await sendPrompt($("promptOut").value, { waitMs: 20000 });
+  const sent = await sendPrompt(reportPrompt, { waitMs: 20000 });
   if (!sent) {
     if (loopState.enabled) stopLoop("⚠️ Could not send the report to the AI. Loop stopped; fix the tab, then resend.");
     return false;
@@ -340,7 +342,10 @@ export async function executeLoopActions(parsed) {
     const wr = await loopWriteFiles(parsed.files);
 if (!wr.ok) allOk = false;
 execResults.push(...wr.results);
-loopState.taskMutations += wr.results.filter(r => r.ok).length;
+const okW = wr.results.filter(r => r.ok);
+loopState.taskMutations += okW.length;
+loopState.taskFiles.push(...okW.map(r => r.path));
+if (okW.length) loopState.memorySaved = false;   // changes made after an earlier save need saving again
     reportParts.push("FILES WRITTEN:\n" + wr.results.map(r => {
       if (r.ok) return "  ✓ " + r.path;
       const hint = /no such file|ENOENT/i.test(r.error) ? " [HINT: Parent directory might not exist. Create it first.]" :
@@ -354,7 +359,10 @@ loopState.taskMutations += wr.results.filter(r => r.ok).length;
     const pr = await loopApplyPatches(parsed.patches);
 if (!pr.ok) allOk = false;
 execResults.push(...pr.results);
-loopState.taskMutations += pr.results.filter(r => r.ok).length;
+const okP = pr.results.filter(r => r.ok);
+loopState.taskMutations += okP.length;
+loopState.taskFiles.push(...okP.map(r => r.path));
+if (okP.length) loopState.memorySaved = false;
     reportParts.push("PATCHES APPLIED:\n" + pr.results.map(r => {
       if (r.ok) return "  ✓ " + r.path;
       const hint = /hidden|dot file/i.test(r.error) ? " [HINT: dot files cannot be read for patching. Send the whole file in a FILES block instead.]" :

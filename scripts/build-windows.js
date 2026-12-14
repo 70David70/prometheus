@@ -1,3 +1,4 @@
+//scripts/build-windows.js
 'use strict';
 // One command to rebuild the Windows installer.
 //   npm run build:windows              -> installer\dist\install.exe

@@ -67,10 +67,27 @@ export function shouldCompact(state) {
   return Number(s.mutations || 0) > 0;
 }
 
-// Notable commands are recorded even when no file changed, so the work is not
-// lost. Returns '' when there is nothing to record.
-export function taskJournalEntry(journal) {
+// Plan for memory at the end of a task. 'none' | 'defer' | 'compact'.
+// defer = no extra turn: the next prompt carries a MEMORY DUE section (Claude Code and
+// Codex never spend a dedicated end-of-task turn on memory).
+// compact = the session log is too big, so one dedicated turn is worth it.
+export function memoryPlan(state) {
+  const s = state || {};
+  if (!s.ended || s.isMemoryTurn || s.pendingCompact) return 'none';
+  if (!s.autoCompact) return 'none';
+  if (Number(s.mutations || 0) <= 0) return 'none';
+  if (s.memorySaved) return 'none';   // the reply already carried memory inline
+  const at = Number(s.compactAtTokens);
+  if (at > 0 && Number(s.logTokens || 0) >= at) return 'compact';
+  return 'defer';
+}
+
+// Notable commands and changed files are recorded even when no AI round trip follows.
+export function taskJournalEntry(journal, files) {
   const lines = Array.isArray(journal) ? journal.filter(l => typeof l === 'string' && l.trim()) : [];
-  if (!lines.length) return '';
-  return '--- ACTIONS THIS TASK ---\n' + lines.join('\n');
+  const changed = Array.isArray(files) ? [...new Set(files.filter(f => typeof f === 'string' && f.trim()))] : [];
+  if (!lines.length && !changed.length) return '';
+  const out = ['--- ACTIONS THIS TASK ---'];
+  if (changed.length) out.push('Files changed: ' + changed.slice(0, 30).join(', ') + (changed.length > 30 ? ' (+' + (changed.length - 30) + ' more)' : ''));
+  return out.concat(lines).join('\n');
 }

@@ -362,6 +362,7 @@ function connect() {
             const tabId = msg.tabId || await firstAiTab();
             if (!tabId) { send({ action: 'CMD_RESULT', ok: false, error: 'No AI tab open', requestId: msg.requestId }); return; }
             await hardenTab(tabId, true);
+            if (msg.action === 'CANCEL_CAPTURE') { inflight.delete(tabId); suspect.delete(tabId); }   // a cancelled capture must not later be reported as lost
             if (msg.action === 'INJECT_PROMPT') {
                 capturing.add(tabId); ensureDiag(tabId).capture.pending = true;
                 inflight.set(tabId, { requestId: msg.requestId || null, since: Date.now() });

@@ -8,13 +8,13 @@ import { $, toast, downloadText } from '../ui/dom.js';
 import { bridgeSettings, bridgeHeaders } from '../agent/bridge.js';
 import { getAdditionalDirs, getReadAccessDirs } from './permissions.js';
 import { isAbsolutePath, normalizePath, stripTrailingSlash, pathInside } from './paths.js';
+import { getProjectPath, getProjectName } from './project.js';
 
 let projectDirHandle = null;
 
 // One saved folder handle per workspace (the dropdown value is the workspace name).
 function dirKey() {
-  const sel = $("projectSelect");
-  return "projectDir:" + (sel && sel.value ? sel.value : "Default");
+  return "projectDir:" + getProjectName();
 }
 
 export function getProjectDirHandle() { return projectDirHandle; }
@@ -118,7 +118,7 @@ export async function selectProjectDirectory() {
 
 // Files go through the bridge whenever a command path and token exist. No browser permission is involved.
 function bridgeCwd() {
-  const cwd = ($("projectPath") ? $("projectPath").value : "").trim();
+  const cwd = getProjectPath();
   return (cwd && bridgeSettings.token) ? cwd : "";
 }
 export function hasProjectFiles() { return !!bridgeCwd() || !!projectDirHandle; }
@@ -232,7 +232,7 @@ function sanitizePath(p) {
   let s = String(p || "").trim();
   s = s.replace(/^["'`]+|["'`]+$/g, "");
     // An absolute path under the project root becomes a path relative to it.
-  const root = ($("projectPath") ? $("projectPath").value : "").trim().replace(/[\\/]+$/, "").replace(/\\/g, "/");
+  const root = getProjectPath().replace(/[\\/]+$/, "").replace(/\\/g, "/");
   const unified = s.replace(/\\/g, "/");
   const winRoot = /^[A-Za-z]:\//.test(root) || root.startsWith("//");   // Windows paths are case-insensitive
   const same = winRoot ? unified.toLowerCase().startsWith(root.toLowerCase() + "/") : unified.startsWith(root + "/");
@@ -357,7 +357,7 @@ export async function writeAllFiles(parsed) {
     return;
   }
 
-  if (!confirm(`Write ${parsed.files.length} file(s) into "${projectDirHandle ? projectDirHandle.name : ($("projectPath").value || "the project folder")}"? Existing files will be overwritten.`)) {
+  if (!confirm(`Write ${parsed.files.length} file(s) into "${projectDirHandle ? projectDirHandle.name : (getProjectPath() || "the project folder")}"? Existing files will be overwritten.`)) {
     return;
   }
 

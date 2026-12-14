@@ -169,7 +169,7 @@ function buildProject(pane, a) {
   const show = pillCard(pane);
   const refresh = () => {
     const p = String(($('projectPath') || {}).value || '').trim();
-    p ? show('ok', 'Ready: ' + (p.split('/').filter(Boolean).pop() || p), 'Commands run and files are written in ' + p + '. Linking the browser folder is only a fallback.')
+    p ? show('ok', 'Ready: ' + (p.split(/[\\/]+/).filter(Boolean).pop() || p), 'Commands run and files are written in ' + p + '. Linking the browser folder is only a fallback.')
       : show('warn', 'No folder set', 'Pick the project folder (sidebar: Open folder…) or type the path below.');
   };
   refresh();
@@ -300,7 +300,7 @@ function buildPermissions(pane) {
 // Updates: repo + optional token are persisted BRIDGE-SIDE via /update/config,
 // not in localStorage and not through the legacy-UI mirroring that fieldRow does.
 async function buildUpdates(pane) {
-  head(pane, 'Updates', 'Checks GitHub releases for a newer Prometheus when it opens (at most once an hour) and shows a card in the chat. Applying updates automatically is not implemented yet — "View release" opens the download page.');
+  head(pane, 'Updates', 'Checks GitHub releases for a newer Prometheus when it opens (at most once an hour) and shows a card in the chat.When a release includes an update bundle, "Update now" downloads and verifies it, and it installs the next time Prometheus starts. "View release" opens the download page.');
   const show = pillCard(pane);
   show('run', 'Loading…', '');
   let s;
@@ -386,7 +386,7 @@ async function buildUpdates(pane) {
 }
 
 function buildLoop(pane) {
-  head(pane, 'Auto-loop', 'What happens automatically after each AI reply while the loop is on.');
+  head(pane, 'Automation', 'What happens automatically after each AI reply.');
   for (const [id, title, desc] of [
     ['loopAutoParse', 'Read replies automatically', 'Extract files, patches and commands from each reply.'],
     ['loopAutoExecute', 'Run actions automatically', 'Write files, apply patches, run commands.'],
@@ -426,6 +426,7 @@ function buildContext(pane) {
   segRow(pane, { title: 'Chat window of the AI site', desc: 'Used for the "chat is getting full" warning.', options: [[32000, '32k'], [64000, '64k'], [128000, '128k']], get: () => s.chatWindow, set: (v) => setContextSetting('chatWindow', Number(v)) });
   segRow(pane, { title: 'Show big files as an outline above', desc: 'Lines. Ask for a range with path:START-END or path#function.', options: [[150, '150'], [300, '300'], [500, '500']], get: () => s.readFileLines, set: (v) => setContextSetting('readFileLines', Number(v)) });
   toggleRow(pane, { title: 'Syntax check after writing files', desc: 'JS, JSON, Python and shell files are parsed (not run) and problems go into the report.', get: () => s.diagnostics, set: (v) => setContextSetting('diagnostics', v) });
+  segRow(pane, { title: 'Save memory in its own turn when the session log passes', desc: 'Below this size, memory rides your next message and costs no extra turn.', options: [[4000, '4k'], [8000, '8k'], [16000, '16k']], get: () => s.memoryCompactTokens, set: (v) => setContextSetting('memoryCompactTokens', Number(v)) });
   const { ctrl } = row(pane, 'Tools hidden from the prompt', 'Comma-separated names. Only hidden while the Code Intelligence plugin is loaded (it replaces them). They still work if called.');
   ctrl.classList.add('wide');
   const input = el('input');
@@ -447,7 +448,7 @@ export function openSettings({ showModal, actions }) {
   root.append(nav, pane);
 
   const sections = [
-    ['appearance', 'Appearance', buildAppearance], ['connection', 'Connection', buildConnection], ['updates', 'Updates', buildUpdates], ['project', 'Project folder', buildProject], ['permissions', 'Permissions', buildPermissions], ['context', 'AI context', buildContext], ['loop', 'Auto-loop', buildLoop], ['data', 'Memory & data', buildData]
+    ['appearance', 'Appearance', buildAppearance], ['connection', 'Connection', buildConnection], ['updates', 'Updates', buildUpdates], ['project', 'Project folder', buildProject], ['permissions', 'Permissions', buildPermissions], ['context', 'AI context', buildContext], ['loop', 'Automation', buildLoop], ['data', 'Memory & data', buildData]
   ];
   const buttons = {};
   const show = (id) => {

@@ -61,3 +61,26 @@ export function parsePrometheusMd(text) {
     if (currentKey) result[currentKey] = currentText.join('\n').trim();
     return result;
 }
+
+// Line limits per memory field (same numbers as the compact template).
+export const MEMORY_LIMITS = { project: 8, manifest: 40, decisions: 30, gotchas: 30, philosophy: 10 };
+
+// Normalises an AI-supplied memory object: accepts arrays, maps state -> philosophy,
+// and hard-caps runaway fields at twice the limit. Returns { memory, warnings }.
+export function clampMemory(mem) {
+  const src = (mem && typeof mem === 'object' && !Array.isArray(mem)) ? { ...mem } : {};
+  if (src.state && !src.philosophy) src.philosophy = src.state;
+  const memory = {}, warnings = [];
+  for (const [key, limit] of Object.entries(MEMORY_LIMITS)) {
+    let v = src[key];
+    if (Array.isArray(v)) v = v.join('\n');
+    if (typeof v !== 'string' || !v.trim()) continue;
+    const lines = v.replace(/\r\n/g, '\n').trim().split('\n');
+    const cap = limit * 2;
+    if (lines.length > limit) warnings.push(key + ' (' + lines.length + ' lines, limit ' + limit + ')');
+    memory[key] = lines.length > cap
+      ? lines.slice(0, cap).join('\n') + '\n[Prometheus: trimmed, field exceeded ' + cap + ' lines]'
+      : lines.join('\n');
+  }
+  return { memory, warnings };
+}

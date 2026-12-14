@@ -39,6 +39,11 @@ import { templateForNewMessage } from './js/context/templates.js';
     import { classifyAction, payloadFailure } from './js/core/safety.js';
     import { getPermissionMode, setPermissionMode, getAdditionalDirs, addDirectory, removeDirectory, isPathAllowed, getReadDirs, addReadDir, removeReadDir, isReadAllowed, getReadAccessDirs } from './js/core/permissions.js';
     import { isAbsolutePath, normalizePath, stripTrailingSlash, isDriveRoot, pathInside } from './js/core/paths.js';
+    import { memoryPlan } from './js/agent/turn.js';
+    import { clampMemory, MEMORY_LIMITS } from './js/core/prometheus-md.js';
+    import { isMemoryDue, setMemoryDue, noteMemoryAsked } from './js/context/flags.js';
+    import { workspaceStore } from './js/core/store.js';
+    import { getProjectPath, getProjectName } from './js/core/project.js';
 
     const output = document.getElementById('output');
     const summary = document.getElementById('summary');
@@ -736,6 +741,172 @@ await test('empty or missing template falls back to agent_start', () => {
   assert(templateForNewMessage(null) === 'agent_start', 'null');
   assert(templateForNewMessage(undefined) === 'agent_start', 'undefined');
 });
+section('Memory plan: no extra turn (F-059)');
+const planBase = { ended: true, mutations: 2, autoCompact: true, logTokens: 100, compactAtTokens: 8000 };
+await test('files changed, memory not saved, small log => defer', () => {
+  assert(memoryPlan(planBase) === 'defer', memoryPlan(planBase));
+});
+await test('log over the threshold => compact (dedicated turn)', () => {
+  assert(memoryPlan({ ...planBase, logTokens: 8000 }) === 'compact', 'at threshold');
+  assert(memoryPlan({ ...planBase, logTokens: 99999 }) === 'compact', 'over');
+});
+await test('a threshold of 0 or a missing one never forces compact', () => {
+  assert(memoryPlan({ ...planBase, logTokens: 99999, compactAtTokens: 0 }) === 'defer', 'zero');
+  assert(memoryPlan({ ...planBase, logTokens: 99999, compactAtTokens: undefined }) === 'defer', 'missing');
+});
+await test('the reply already carried memory => none', () => {
+  assert(memoryPlan({ ...planBase, memorySaved: true }) === 'none', 'saved');
+  assert(memoryPlan({ ...planBase, memorySaved: true, logTokens: 99999 }) === 'none', 'saved + big log');
+});
+await test('no file changes => none', () => {
+  assert(memoryPlan({ ...planBase, mutations: 0 }) === 'none', 'zero');
+});
+await test('not ended, memory turn, pending compact or autoCompact off => none', () => {
+  assert(memoryPlan({ ...planBase, ended: false }) === 'none', 'not ended');
+  assert(memoryPlan({ ...planBase, isMemoryTurn: true }) === 'none', 'memory turn');
+  assert(memoryPlan({ ...planBase, pendingCompact: true }) === 'none', 'pending');
+  assert(memoryPlan({ ...planBase, autoCompact: false }) === 'none', 'off');
+});
+await test('missing state => none', () => {
+  assert(memoryPlan(null) === 'none' && memoryPlan(undefined) === 'none', 'null');
+});
+
+section('Task journal with changed files');
+await test('journal entry lists unique changed files and commands', () => {
+  const e = taskJournalEntry(['- npm test -> ok (exit 0)'], ['a.js', 'a.js', 'b.js']);
+  assert(e.includes('ACTIONS THIS TASK') && e.includes('Files changed: a.js, b.js') && e.includes('npm test'), e);
+});
+await test('files alone are enough to record; nothing at all is empty', () => {
+  assert(taskJournalEntry([], ['x.js']).includes('x.js'), 'files only');
+  assert(taskJournalEntry([], []) === '' && taskJournalEntry(null, null) === '', 'empty');
+});
+await test('more than 30 files are summarised', () => {
+  const many = Array.from({ length: 35 }, (_, i) => 'f' + i + '.js');
+  assert(taskJournalEntry([], many).includes('(+5 more)'), 'no overflow note');
+});
+
+section('Memory clamp (inline memory is untrusted)');
+await test('arrays are joined, state maps to philosophy, text is trimmed', () => {
+  const r = clampMemory({ state: 'done', manifest: ['a', 'b'], project: '  hi  ' });
+  assert(r.memory.philosophy === 'done', 'philosophy=' + r.memory.philosophy);
+  assert(r.memory.manifest === 'a\nb', 'manifest=' + r.memory.manifest);
+  assert(r.memory.project === 'hi', 'project=' + r.memory.project);
+  assert(r.warnings.length === 0, 'unexpected warnings');
+});
+await test('an explicit philosophy wins over state', () => {
+  assert(clampMemory({ state: 'x', philosophy: 'y' }).memory.philosophy === 'y', 'precedence');
+});
+await test('over the limit warns but keeps the text (up to twice the limit)', () => {
+  const twelve = Array.from({ length: 12 }, (_, i) => 'l' + i).join('\n');
+  const r = clampMemory({ project: twelve });
+  assert(MEMORY_LIMITS.project === 8, 'limit changed');
+  assert(r.warnings.length === 1 && r.warnings[0].startsWith('project'), JSON.stringify(r.warnings));
+  assert(r.memory.project === twelve, 'text was cut too early');
+});
+await test('a runaway field is hard-capped at twice the limit with a marker', () => {
+  const hundred = Array.from({ length: 100 }, (_, i) => 'l' + i).join('\n');
+  const r = clampMemory({ project: hundred });
+  const lines = r.memory.project.split('\n');
+  assert(lines.length === MEMORY_LIMITS.project * 2 + 1, 'lines=' + lines.length);
+  assert(/trimmed/.test(lines[lines.length - 1]), 'no marker');
+  assert(lines[0] === 'l0', 'kept the wrong end');
+});
+await test('junk input never throws and yields nothing', () => {
+  for (const bad of [null, undefined, 'x', 5, [], { project: 5 }, { project: '' }, { project: '   ' }]) {
+    const r = clampMemory(bad);
+    assert(r && typeof r.memory === 'object' && Object.keys(r.memory).length === 0, JSON.stringify(bad));
+  }
+});
+
+section('Memory-due flag');
+await test('asks three times, then gives up', () => {
+  setMemoryDue(false);
+  setMemoryDue(true);
+  assert(isMemoryDue() === true, 'not due');
+  noteMemoryAsked(); noteMemoryAsked();
+  assert(isMemoryDue() === true, 'gave up too early');
+  noteMemoryAsked();
+  assert(isMemoryDue() === false, 'did not give up');
+});
+await test('noteMemoryAsked while not due changes nothing; setMemoryDue resets the count', () => {
+  setMemoryDue(false);
+  noteMemoryAsked(); noteMemoryAsked(); noteMemoryAsked();
+  assert(isMemoryDue() === false, 'became due');
+  setMemoryDue(true); noteMemoryAsked(); noteMemoryAsked();
+  setMemoryDue(true);                       // reset
+  noteMemoryAsked(); noteMemoryAsked();
+  assert(isMemoryDue() === true, 'count was not reset');
+  setMemoryDue(false);
+});
+
+section('Permissions read the project path from the store (SZ, adversarial)');
+await test('trailing slash on the project path still allows files inside, not siblings', () => {
+  const orig = workspaceStore.get().projectPath;
+  try {
+    workspaceStore.setKey('projectPath', '/tmp/store-proj/');
+    assert(isPathAllowed('/tmp/store-proj/a.js') === true, 'inside refused');
+    assert(isPathAllowed('/tmp/store-proj-evil/a.js') === false, 'sibling allowed');
+    assert(isReadAllowed('/tmp/store-proj/a.js') === true, 'read inside refused');
+    assert(isReadAllowed('/tmp/store-proj-evil/a.js') === false, 'read sibling allowed');
+  } finally { workspaceStore.setKey('projectPath', orig || ''); }
+});
+await test('an empty project path allows no absolute path', () => {
+  const orig = workspaceStore.get().projectPath;
+  try {
+    workspaceStore.setKey('projectPath', '');
+    assert(isPathAllowed('/tmp/anything/a.js') === false, 'write allowed');
+    assert(isReadAllowed('/tmp/anything/a.js') === false, 'read allowed');
+    assert(isPathAllowed('rel.js') === true, 'relative must stay allowed');
+  } finally { workspaceStore.setKey('projectPath', orig || ''); }
+});
+await test('surrounding spaces in the project path are ignored', () => {
+  const orig = workspaceStore.get().projectPath;
+  try {
+    workspaceStore.setKey('projectPath', '  /tmp/spaced  ');
+    assert(getProjectPath() === '/tmp/spaced', 'path=' + getProjectPath());
+    assert(isPathAllowed('/tmp/spaced/a.js') === true, 'inside refused');
+  } finally { workspaceStore.setKey('projectPath', orig || ''); }
+});
+await test('a Windows project path works across slash style and case', () => {
+  const orig = workspaceStore.get().projectPath;
+  try {
+    workspaceStore.setKey('projectPath', 'C:\\Users\\Picka\\proj\\');
+    assert(isPathAllowed('C:/users/picka/proj/a.js') === true, 'inside refused');
+    assert(isPathAllowed('C:\\Users\\Picka\\proj-evil\\a.js') === false, 'sibling allowed');
+    assert(isPathAllowed('C:\\Windows\\x.dll') === false, 'outside allowed');
+  } finally { workspaceStore.setKey('projectPath', orig || ''); }
+});
+await test('a read-only consent still never grants write when the project path comes from the store', () => {
+  const orig = workspaceStore.get().projectPath;
+  const before = localStorage.getItem('prometheus-permissions');
+  const RD = '/tmp/store-read-' + Date.now();
+  try {
+    workspaceStore.setKey('projectPath', '/tmp/store-proj');
+    addReadDir(RD);
+    assert(isReadAllowed(RD + '/f.txt') === true, 'read refused');
+    assert(isPathAllowed(RD + '/f.txt') === false, 'read consent granted write');
+  } finally {
+    removeReadDir(RD);
+    workspaceStore.setKey('projectPath', orig || '');
+    if (before === null) localStorage.removeItem('prometheus-permissions'); else localStorage.setItem('prometheus-permissions', before);
+  }
+});
+await test('getProjectName returns a non-empty name', () => {
+  assert(typeof getProjectName() === 'string' && getProjectName().length > 0, 'name=' + getProjectName());
+});
+
+section('Safety: blocklist no longer over-matches');
+await test('"su" and "dd" as ordinary words are not blocked', () => {
+  assert(classifyAction({ type: 'command', command: 'grep su notes.txt' }, []).allowed === true, 'grep su');
+  assert(classifyAction({ type: 'command', command: 'echo dd' }, []).allowed === true, 'echo dd');
+});
+await test('real su and dd-to-a-target are still blocked', () => {
+  assert(classifyAction({ type: 'command', command: 'su root' }, []).allowed === false, 'su root');
+  assert(classifyAction({ type: 'command', command: 'cat x | su -c id' }, []).allowed === false, 'piped su');
+  assert(classifyAction({ type: 'command', command: 'dd if=/dev/zero of=/tmp/x bs=1M' }, []).allowed === false, 'dd of=');
+  assert(classifyAction({ type: 'command', command: 'sudo ls' }, []).allowed === false, 'sudo');
+});
+
 const total = passed + failed;
     summary.innerHTML = `<strong>Results: ${passed}/${total} passed, ${failed} failed</strong>`;
     summary.style.borderColor = failed > 0 ? '#f87171' : '#4ade80';

@@ -3,6 +3,7 @@
 // Tracks allowed directories and permission mode
 
 import { isAbsolutePath, normalizePath, stripTrailingSlash, isDriveRoot, pathInside } from './paths.js';
+import { getProjectPath } from './project.js';
 
 const SETTINGS_KEY = 'prometheus-permissions';
 
@@ -117,7 +118,7 @@ export function removeDirectory(dir) {
  * @returns {string[]}
  */
 export function getAllowedDirs() {
-  const projectPath = document.getElementById('projectPath')?.value?.trim() || '';
+  const projectPath = getProjectPath();
   const additional = getAdditionalDirs();
   return [stripTrailingSlash(projectPath), ...additional.map(stripTrailingSlash)].filter(Boolean);   // a trailing slash made every in-project absolute path look outside
 }
@@ -176,7 +177,7 @@ export function removeReadDir(dir) {
 export function isReadAllowed(path) {
   if (!path || typeof path !== 'string') return false;
   if (!isAbsolutePath(path)) return true;
-  const projectPath = document.getElementById('projectPath')?.value?.trim() || '';
+  const projectPath = getProjectPath();
   const dirs = [stripTrailingSlash(projectPath), ...getReadDirs().map(stripTrailingSlash), ...getAdditionalDirs().map(stripTrailingSlash)].filter(Boolean);
   for (const dir of dirs) {
     if (pathInside(path, dir)) {

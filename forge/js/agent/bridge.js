@@ -9,6 +9,7 @@ import { workspaceStore } from '../core/store.js';
 import { getAdditionalDirs, isReadAllowed, getReadAccessDirs, getPermissionMode } from '../core/permissions.js';
 import { isAbsolutePath, normalizePath, stripTrailingSlash, pathInside } from '../core/paths.js';
 import { askOutsidePermission } from '../ui/consent.js';
+import { getProjectPath } from '../core/project.js';
 
 const SETTINGS_KEY = "qwen-cockpit-settings";
 
@@ -339,7 +340,7 @@ export async function executeCommand(command) {
         return;
     }
 
-    const cwd = ($("projectPath").value || "").trim();
+    const cwd = getProjectPath();
     const jobId = newJobId();
 
     if (!cwd) {
@@ -632,8 +633,9 @@ export async function loadRequestedFiles(paths) {
     const cwdRoot = stripTrailingSlash(cwd);
     const refusedReads = new Set();
     for (const p of toLoad) {
-        if (getPermissionMode() === 'manual' && isAbsolutePath(p) && cwdRoot && !pathInside(p, cwdRoot) && !isReadAllowed(p)) {
-            const ok = await askOutsidePermission('read', p);
+        const specPath = p.replace(/(#[\w$.]+|:\d+(-\d+)?)$/, '');   // "path:10-20" and "path#fn" name a file, not another path
+        if (getPermissionMode() === 'manual' && isAbsolutePath(specPath) && cwdRoot && !pathInside(specPath, cwdRoot) && !isReadAllowed(specPath)) {
+            const ok = await askOutsidePermission('read', specPath);
             if (!ok) refusedReads.add(p);
         }
     }
@@ -699,7 +701,7 @@ export async function loadRequestedFiles(paths) {
         endMarker
     ].join("\n");
 
-    const existingCode = $("currentCode").value || "";
+    const existingCode = workspaceStore.get().currentCode || "";
     const startIndex = existingCode.indexOf(startMarker);
     const endIndex = startIndex >= 0
         ? existingCode.indexOf(endMarker, startIndex)

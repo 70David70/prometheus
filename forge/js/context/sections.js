@@ -8,6 +8,7 @@ import { firstSentence } from './budget.js';
 import { logDelta, dropLatestIfDup } from './log.js';
 import { stripGenerated } from '../core/prometheus-md.js';
 import { getAdditionalDirs, getReadDirs } from '../core/permissions.js';
+import { isMemoryDue } from './flags.js';
 
 const registry = new Map();
 export function registerSection(def) {
@@ -69,8 +70,8 @@ const OUTPUT = [
   '    - CRITICAL: If a registered tool exists for a task, use `tool_calls` INSTEAD of a shell command. Code-reading tools (search_code, find_symbol, read_code) are the way to look at code.',
   'RULE (not a header) FILE AWARENESS: the REPO MAP (when present) lists files with their functions and classes. Do NOT ask for whole files. To look inside code, use tool_calls (search_code to find text, find_symbol to locate a definition, read_code for a line range or one function); they run automatically and the results come back in my next message. Or list entries in the read_files array: "path", "path:120-220" (line range) or "path#functionName". Always ask for the narrowest range that answers your question. Files longer than about 300 lines come back as an outline unless you give a range. When you only request files, set STATUS to READY and send no other actions in that response (they would not be run).',
   'RULE (not a header) AUTOMATED TESTING: When implementing complex logic, write a small test script (e.g. test.py or test.js) that verifies the feature. The script should exit with 0 on success and non-zero on failure. Run it with: `# COMMAND: run tests`. If it fails, I will return the test output for you to diagnose.',
-  'RULE (not a header) ACTION JOURNAL: Prometheus records every file write, patch and notable command outcome automatically (install, test, build, lint, git state change, migration, or any failure). At the end of a task it writes an ACTIONS THIS TASK entry, and rewrites project memory only when files actually changed. Do not restate the command list or narrate bookkeeping; say what the result means.',
-  'RULE (not a header) MEMORY CHECKPOINTS: This chat can be cut off at any time (rate limit, length limit). The project memory above is what the next chat starts from, so keep it current. In the first response AFTER my report confirms that a feature is finished, a bug is fixed, or a restructure is complete, also put a `memory` object in the MACHINE BLOCK: {"memory": {"project": "...", "manifest": "...", "decisions": "...", "gotchas": "...", "state": "..."}}. Include only the fields that changed, but each included field must be the COMPLETE new text (it replaces the old text). `state` must say what is done, what is in progress (for a large feature: which parts are finished and which remain), and the exact next step. Do NOT add memory after trivial steps, and never before the report confirms success.',
+  'RULE (not a header) ACTION JOURNAL: Prometheus records every file write, patch and notable command outcome automatically (install, test, build, lint, git state change, migration, or any failure). At the end of a task it writes an ACTIONS THIS TASK entry, and saves project memory only when files actually changed (inside your next reply, never as an extra step). Do not restate the command list or narrate bookkeeping; say what the result means.',
+  'RULE (not a header) MEMORY CHECKPOINTS: This chat can be cut off at any time (rate limit, length limit). The project memory above is what the next chat starts from, so keep it current. In the first response AFTER my report confirms that a feature is finished, a bug is fixed, or a restructure is complete, also put a `memory` object in the MACHINE BLOCK: {"memory": {"project": "...", "manifest": "...", "decisions": "...", "gotchas": "...", "state": "..."}}. Include only the fields that changed, but each included field must be the COMPLETE new text (it replaces the old text). `state` must say what is done, what is in progress (for a large feature: which parts are finished and which remain), and the exact next step. Field limits: project 8 lines, manifest 40, decisions 30, gotchas 30, state 10; prune stale lines instead of only adding. Do NOT add memory after trivial steps, and never before the report confirms success. If a MEMORY DUE section appears in a prompt, include the memory object in your reply to that prompt as well as doing the new request.',
   '',
   'If STATUS is NEED_INFO, put each question on its own line under a QUESTIONS: header AND in the questions array of the machine block; ask only what you need. Use DONE only when the GOAL is achieved and verified: give final verification and no further actions. One executable step only.'
 ].join('\n');
@@ -160,4 +161,12 @@ registerSection({
       ...(readOnlyDirs.length ? ['', 'READ-ONLY OUTSIDE FOLDERS (absolute paths; read_files only — do NOT write here, a write asks for separate permission):', ...readOnlyDirs.map((d) => '- ' + d)] : [])
     ].join('\n');
   }
+});
+
+// Memory that the last task did not save rides the NEXT prompt: no extra turn.
+registerSection({
+  id: 'memoryDue', title: 'MEMORY DUE', cadence: 'always', priority: 2,
+  build: () => isMemoryDue()
+    ? 'The previous task changed project files but its memory was never saved. In your reply to THIS prompt, also include a `memory` object in the MACHINE BLOCK (complete replacement text for each field that changed: project, manifest, decisions, gotchas, state), based on the SESSION LOG. Do the new request as normal.'
+    : ''
 });
