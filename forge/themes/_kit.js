@@ -1,3 +1,4 @@
+//themes/_kit.js
 // Shared helpers for themes. Everything inserted goes through textContent.
 export function avatars(user, ai, cls = 'th-avatar') {
   return (row, info) => {

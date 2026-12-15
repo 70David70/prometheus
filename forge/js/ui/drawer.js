@@ -67,6 +67,8 @@ export function setupDrawer() {
   const body = el('div', 'dr-body');
   side.append(body);
 
+
+
   const defs = [['reply', 'Reply'], ['activity', 'Activity'], ['terminal', 'Terminal']];
   const tab = {}, pane = {}, badge = {};
   let active = 'reply';
@@ -194,8 +196,6 @@ export function setupDrawer() {
   // ---- Terminal pane ----
   if (refs.term) {
     pane.terminal.append(refs.term);
-    const maxOld = $('wsTermMax');
-    if (maxOld) maxOld.remove();                       // the drawer's own maximize replaces it
     const clr = $('wsTermClear');
     if (clr) clr.addEventListener('click', () => { const o = $('wsTerminalOut'); if (o) o.textContent = ''; setTerm('', ''); });
     const barEl = refs.term.querySelector('.workspace-terminal-bar');

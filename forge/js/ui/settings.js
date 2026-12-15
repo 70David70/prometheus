@@ -300,7 +300,7 @@ function buildPermissions(pane) {
 // Updates: repo + optional token are persisted BRIDGE-SIDE via /update/config,
 // not in localStorage and not through the legacy-UI mirroring that fieldRow does.
 async function buildUpdates(pane) {
-  head(pane, 'Updates', 'Checks GitHub releases for a newer Prometheus when it opens (at most once an hour) and shows a card in the chat.When a release includes an update bundle, "Update now" downloads and verifies it, and it installs the next time Prometheus starts. "View release" opens the download page.');
+  head(pane, 'Updates', 'Checks GitHub releases for a newer Prometheus when it opens (at most once an hour) and shows a card in the chat. When a release includes an update bundle, "Update now" downloads and verifies it, and it installs the next time Prometheus starts. "View release" opens the download page.');
   const show = pillCard(pane);
   show('run', 'Loading…', '');
   let s;

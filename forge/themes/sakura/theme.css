@@ -1,9 +1,10 @@
+/* themes/sakura/theme.css */
 /* Loaded only while Sakura is active. */
 #themeLayer { position: fixed; inset: 0; pointer-events: none; z-index: 900; overflow: hidden; }
 .sk-petal { position: absolute; top: -30px; opacity: .5; animation: skFall linear infinite; }
 @keyframes skFall { from { transform: translate(0, -30px) rotate(0); } to { transform: translate(90px, 110vh) rotate(540deg); } }
 
-.sk-mascot { position: absolute; left: 18px; bottom: 18px; display: flex; align-items: flex-end; gap: 8px; }
+.sk-mascot { position: absolute; left: calc(var(--mascot-left, 0px) + 18px); transition: left .22s; bottom: 18px; display: flex; align-items: flex-end; gap: 8px; }
 .sk-face { font-size: 20px; background: #fff; border: 2px solid #f1bfd1; border-radius: 22px; padding: 6px 12px;
   box-shadow: 0 6px 18px rgba(226, 90, 143, .25); animation: skBob 2.6s ease-in-out infinite; }
 html[data-generating="1"] .sk-face { animation-duration: .6s; }

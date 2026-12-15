@@ -1,6 +1,7 @@
 // forge/js/core/store.js
 import { map, listenKeys } from 'nanostores';
 import { setMany, getMany, delMany, clear } from 'idb-keyval';
+import { getActiveChatId, chatIdsOf, dropProjectChats, renameProjectChats, touchChatFromHistory } from './chats.js';
 
 // 1. The Reactive Store (Single source of truth for UI-bound workspace fields)
 export const workspaceStore = map({
@@ -81,24 +82,29 @@ export async function loadLargeFieldsFromIDB(projectName, state) {
     return state;
 }
 
-export const CHAT_HISTORY_IDB_KEY = (projectName) => `${IDB_PREFIX}${projectName}-chatHistory`;
+// The chat with id "main" owns the original key, so transcripts from before chats existed need no migration.
+export const chatHistoryKey = (projectName, chatId) =>
+    `${IDB_PREFIX}${projectName}-chatHistory` + (chatId && chatId !== 'main' ? '-' + chatId : '');
+export const CHAT_HISTORY_IDB_KEY = (projectName, chatId = getActiveChatId(projectName)) => chatHistoryKey(projectName, chatId);
 
-export async function saveChatHistoryToIDB(projectName, history) {
+export async function saveChatHistoryToIDB(projectName, history, chatId = getActiveChatId(projectName)) {
+    const key = CHAT_HISTORY_IDB_KEY(projectName, chatId);   // resolved now: a later chat switch must not redirect this write
     try {
         let h = Array.isArray(history) ? history : [];
         if (h.length > 300) h = h.slice(-300);
         // Full prompts are huge. Keep them only for the last 12 messages.
         const keepFrom = Math.max(0, h.length - 12);
         h = h.map((m, i) => (i < keepFrom && m.fullPrompt) ? { ...m, fullPrompt: '' } : m);
-        await setMany([[CHAT_HISTORY_IDB_KEY(projectName), h]]);
+        await setMany([[key, h]]);
+        touchChatFromHistory(projectName, chatId, h);
     } catch (e) {
         console.warn('IDB chat history save failed:', e);
     }
 }
 
-export async function loadChatHistoryFromIDB(projectName) {
+export async function loadChatHistoryFromIDB(projectName, chatId = getActiveChatId(projectName)) {
     try {
-        const values = await getMany([CHAT_HISTORY_IDB_KEY(projectName)]);
+        const values = await getMany([CHAT_HISTORY_IDB_KEY(projectName, chatId)]);
         return Array.isArray(values[0]) ? values[0] : [];
     } catch (e) {
         console.warn('IDB chat history load failed:', e);
@@ -106,14 +112,20 @@ export async function loadChatHistoryFromIDB(projectName) {
     }
 }
 
+export async function deleteChatHistoryFromIDB(projectName, chatId) {
+    try { await delMany([chatHistoryKey(projectName, chatId)]); }
+    catch (e) { console.warn('IDB chat delete failed:', e); }
+}
+
 export async function deleteLargeFieldsFromIDB(projectName) {
     try { 
         await delMany([
             ...LARGE_FIELDS.map(f => idbKey(projectName, f)),
-            CHAT_HISTORY_IDB_KEY(projectName)
+            ...chatIdsOf(projectName).map(id => chatHistoryKey(projectName, id))
         ]); 
     }
     catch (e) { console.warn('IDB delete failed:', e); }
+    dropProjectChats(projectName);
 }
 
 // idb-keyval's default store is used only by Prometheus (folder handles use their own DB).
@@ -124,13 +136,16 @@ export async function clearAllLargeFieldsIDB() {
 // Rename: copy the big fields and the chat history to the new name, then remove the old keys.
 export async function renameProjectInIDB(oldName, newName) {
     try {
-        const fields = [...LARGE_FIELDS, 'chatHistory'];
-        const oldKeys = fields.map(f => idbKey(oldName, f));
-        const values = await getMany(oldKeys);
+        const moves = [
+            ...LARGE_FIELDS.map(f => [idbKey(oldName, f), idbKey(newName, f)]),
+            ...chatIdsOf(oldName).map(id => [chatHistoryKey(oldName, id), chatHistoryKey(newName, id)])
+        ];
+        const values = await getMany(moves.map(m => m[0]));
         const pairs = [];
-        fields.forEach((f, i) => { if (values[i] !== undefined) pairs.push([idbKey(newName, f), values[i]]); });
+        moves.forEach((m, i) => { if (values[i] !== undefined) pairs.push([m[1], values[i]]); });
         if (pairs.length) await setMany(pairs);
-        await delMany(oldKeys);
+        await delMany(moves.map(m => m[0]));
+        renameProjectChats(oldName, newName);
         return true;
     } catch (e) {
         console.warn('IDB rename failed:', e);

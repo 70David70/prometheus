@@ -1,3 +1,4 @@
+//themes/terminal/theme.js
 import { tags, mascot } from '../_kit.js';
 
 export default {
@@ -16,6 +17,7 @@ export default {
     '--text-primary': '#c8f7d4', '--text-secondary': '#7fcf95', '--text-muted': '#4d8a5e', '--text-label': '#a5ecb8',
     '--accent-blue': '#1fbf6a', '--accent-blue-light': '#39ff88', '--accent-green': '#39ff88', '--accent-red': '#ff5c5c',
     '--accent-yellow': '#e6e65c', '--bg-code': '#030603',
+    '--bg-image': 'radial-gradient(900px 480px at 50% -8%, rgba(57,255,136,.09), transparent 62%)',
     '--msg-user-bg': 'transparent', '--msg-user-radius': '0px', '--input-radius': '4px', '--radius-md': '4px', '--radius-lg': '4px'
   },
   attrs: { msg: 'terminal', input: 'flat' }

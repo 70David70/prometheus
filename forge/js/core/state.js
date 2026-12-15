@@ -5,6 +5,7 @@
 
 import { $, toast } from '../ui/dom.js';
 import { workspaceStore, loadLargeFieldsFromIDB, saveLargeFieldsToIDB, deleteLargeFieldsFromIDB } from './store.js';
+import { clearAllChats } from './chats.js';
 
 export const stateFields = [
   "project", "decisions", "gotchas", "manifest",
@@ -80,6 +81,7 @@ export function clearAllData() {
     localStorage.removeItem(GLOBAL_STORAGE_KEY);
     localStorage.removeItem(STORAGE_KEY);
   } catch (e) {}
+  clearAllChats();
 }
 
 export async function migrateAndLoadGlobal() {

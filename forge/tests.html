@@ -40,6 +40,9 @@ import { templateForNewMessage } from './js/context/templates.js';
     import { getPermissionMode, setPermissionMode, getAdditionalDirs, addDirectory, removeDirectory, isPathAllowed, getReadDirs, addReadDir, removeReadDir, isReadAllowed, getReadAccessDirs } from './js/core/permissions.js';
     import { isAbsolutePath, normalizePath, stripTrailingSlash, isDriveRoot, pathInside } from './js/core/paths.js';
     import { memoryPlan } from './js/agent/turn.js';
+    import { getActiveChatId, listChats, createChat, removeChat, renameChat, touchChatFromHistory, renameProjectChats, dropProjectChats, reloadChatIndex } from './js/core/chats.js';
+    import { chatHistoryKey } from './js/core/store.js';
+    import { modelsOf } from './js/ui/model-picker.js';
     import { clampMemory, MEMORY_LIMITS } from './js/core/prometheus-md.js';
     import { isMemoryDue, setMemoryDue, noteMemoryAsked } from './js/context/flags.js';
     import { workspaceStore } from './js/core/store.js';
@@ -905,6 +908,95 @@ await test('real su and dd-to-a-target are still blocked', () => {
   assert(classifyAction({ type: 'command', command: 'cat x | su -c id' }, []).allowed === false, 'piped su');
   assert(classifyAction({ type: 'command', command: 'dd if=/dev/zero of=/tmp/x bs=1M' }, []).allowed === false, 'dd of=');
   assert(classifyAction({ type: 'command', command: 'sudo ls' }, []).allowed === false, 'sudo');
+});
+
+section('Chats: index per project');
+const CHATS_KEY = 'prometheus-chats-v1';
+const chatsBefore = localStorage.getItem(CHATS_KEY);
+const restoreChats = () => { if (chatsBefore === null) localStorage.removeItem(CHATS_KEY); else localStorage.setItem(CHATS_KEY, chatsBefore); reloadChatIndex(); };
+const CP = 'zz-chat-test-' + Date.now();
+await test('a project starts with one chat that owns the pre-chats transcript key', () => {
+  try {
+    assert(listChats(CP).length === 1 && getActiveChatId(CP) === 'main', 'start');
+    assert(chatHistoryKey(CP, 'main').endsWith('-chatHistory'), 'main key');
+    assert(chatHistoryKey(CP, 'c1').endsWith('-chatHistory-c1'), 'other key');
+  } finally { dropProjectChats(CP); restoreChats(); }
+});
+await test('New chat reuses an empty chat, then creates a new one once it has messages', () => {
+  try {
+    touchChatFromHistory(CP, 'main', []);
+    assert(createChat(CP) === 'main', 'empty chat was not reused');
+    touchChatFromHistory(CP, 'main', [{ role: 'user', text: 'Fix the login bug please', timestamp: 5 }]);
+    const id = createChat(CP);
+    assert(id !== 'main' && getActiveChatId(CP) === id && listChats(CP).length === 2, 'new chat');
+  } finally { dropProjectChats(CP); restoreChats(); }
+});
+await test('the title is the first typed message; machine rows are skipped; a manual rename sticks', () => {
+  try {
+    touchChatFromHistory(CP, 'main', [{ role: 'user', text: 'Generated prompt', timestamp: 1 }, { role: 'user', text: 'Add a dark mode', timestamp: 2 }]);
+    assert(listChats(CP)[0].title === 'Add a dark mode', listChats(CP)[0].title);
+    renameChat(CP, 'main', 'My title');
+    touchChatFromHistory(CP, 'main', [{ role: 'user', text: 'Something else', timestamp: 3 }]);
+    assert(listChats(CP)[0].title === 'My title', 'rename overwritten');
+  } finally { dropProjectChats(CP); restoreChats(); }
+});
+await test('removing the open chat opens another; removing the last one leaves a fresh chat', () => {
+  try {
+    touchChatFromHistory(CP, 'main', [{ role: 'user', text: 'a', timestamp: 1 }]);
+    const b = createChat(CP);
+    assert(removeChat(CP, b) === 'main', 'did not fall back to main');
+    const fresh = removeChat(CP, 'main');
+    assert(listChats(CP).length === 1 && fresh !== 'main' && getActiveChatId(CP) === fresh, 'no fresh chat');
+  } finally { dropProjectChats(CP); restoreChats(); }
+});
+await test('renaming a project moves its chat index', () => {
+  const N = CP + '-new';
+  try {
+    touchChatFromHistory(CP, 'main', [{ role: 'user', text: 'keep me', timestamp: 1 }]);
+    renameProjectChats(CP, N);
+    assert(listChats(N)[0].title === 'keep me', 'index not moved');
+  } finally { dropProjectChats(CP); dropProjectChats(N); restoreChats(); }
+});
+await test('modelsOf: a provider without a model list is one choice; a list is used as given', () => {
+  assert(modelsOf({ id: 'q', label: 'Qwen' }).length === 1 && modelsOf({ id: 'q', label: 'Qwen' })[0].label === 'Qwen', 'single');
+  assert(modelsOf({ id: 'q', models: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }, { nope: 1 }] }).length === 2, 'list');
+});
+
+section('DOM contract: ids the app code depends on (UXD-17 safety net)');
+const appDoc = new DOMParser().parseFromString(await (await fetch('/index.html')).text(), 'text/html');
+const REQUIRED_IDS = [
+  'appContainer','leftSidebar','rightSidebar','mainContent','topBar','btnToggleLeft','btnToggleRight',
+  'btnCollapseLeft','btnCollapseRight','btnSidebarBack','btnSelectFolder','btnNewChat','btnNewProject','btnRefreshFiles',
+  'btnOpenSettings','btnOpenTools','projectListPanel','filesTitle','fileTree','ctxChipHost','resizerLeft',
+  'sbPages','sbProjects','sbProject','sbProjectName','sbFolderName','sbProjectMenuBtn','sbChatList','sbProjectFilter','sbChatFilter','chatArea','chatScroll','chatMessagesPanel','chatActionHost','chatInputPanel',
+  'chatInputBox','chatInput','chatSendBtn','chatStopBtn','chatAttachBtn','chatAttachInput','pasteReplyBtn','providerStatusDot',
+  'providerStatusText','providerPickerBtn','providerMenu','permModeLabel','modalContainer','askDialog','askDialogLabel',
+  'askDialogInput','askDialogOkBtn','askDialogCancelBtn','workspacePanel','wsParseBtn','wsWriteFilesBtn','wsApplyPatchesBtn',
+  'wsReportBtn',
+  // hidden legacy fields the logic still reads (removed slice by slice in ARC-12; update this list in the same change)
+  'saveNow','starterBtn','exportBtn','importFile','clearBtn','loadMdBtn',
+  'saveMdBtn','buildBtn','copyPromptBtn','promptOut','aiResponse','parseBtn','copyAiBtn','selectDirBtn','writeAllFilesBtn',
+  'applyAllPatchesBtn','reloadContextBtn','buildReportBtn','reportOutput','bridgeUrl','bridgeToken','testBridgeBtn','findPathBtn',
+  'loadTreeBtn','terminalCloseBtn','loopToggleBtn','loopStopBtn','loopAutoParse','loopAutoExecute','loopRequireApproval',
+  'loopAutoReport','loopMaxRetries','sendToChatBtn','targetTabSelect','dockBtn','cancelCaptureBtn','template','projectPath',
+  'project','decisions','gotchas','manifest','philosophy','task','constraints','currentCode','errorLog','sessionLog','treeStatus',
+  'bridgeStatus','dockStatus','sessionStatus','transportStatus','liveTerminal','terminalCommand','terminalOutput','pluginCount',
+  'pluginList','pluginConsole'
+];
+await test('index.html has every id the app code reads', () => {
+  const missing = REQUIRED_IDS.filter((id) => !appDoc.getElementById(id));
+  assert(!missing.length, 'missing: ' + missing.join(', '));
+});
+await test('index.html has no duplicate ids', () => {
+  const seen = new Set(), dup = [];
+  appDoc.querySelectorAll('[id]').forEach((n) => { if (seen.has(n.id)) dup.push(n.id); seen.add(n.id); });
+  assert(!dup.length, 'duplicates: ' + dup.join(', '));
+});
+await test('the stylesheets consume the theme variables themes set (F-073)', async () => {
+  const css = (await Promise.all(['base', 'chat', 'composer'].map((n) => fetch('/css/' + n + '.css').then((r) => r.text())))).join('\n');
+  for (const v of ['--msg-user-bg', '--msg-user-color', '--msg-user-radius', '--msg-ai-bg', '--msg-ai-border', '--msg-ai-radius', '--msg-ai-pad', '--input-radius', '--input-shadow', '--bg-image']) {
+    assert(css.includes('var(' + v), v + ' has no consumer');
+  }
 });
 
 const total = passed + failed;

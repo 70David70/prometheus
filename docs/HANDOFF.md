@@ -1,5 +1,5 @@
 # PROMETHEUS — AGENT HANDOFF
-**Format:** v2 (agent-first) · **Revision:** 59 · **Date:** 2026-12-14 · **Status:** Active development · **Repository:** `qwen-manual-Harness`
+**Format:** v2 (agent-first) · **Revision:** 62 · **Date:** 2026-12-15 · **Status:** Active development · **Repository:** `qwen-manual-Harness`
 
 This document is the single source of orientation for any AI agent or human working on Prometheus. It replaces `docs/HANDOFF.md` Rev48 (all Rev48 facts are preserved in Part A, condensed). Source files and observed test output are always authoritative over this document. Where this document and the code disagree, the code wins and this document must be corrected in the same change.
 
@@ -1256,7 +1256,9 @@ G4 uses DOM and layout assertions, accessibility audits, and scenario scripts dr
 | UXD-13 | Decision inbox + notifications (with LAB-14): batched one-click approve with diff summary, attention flag, steer-vs-queue delivery, question UI by click/number/typed, daily digest |
 | UXD-14 | **Auto-continuation, no loop control** (with TPL-06/13): a reply with actions continues by default. The Loop arm button, the mode chip and the loop banner are all removed `[D:2026-12-14, user decision]`. Send↔Stop is the only control, busy while a request is pending **or** the loop is working. "Ask me before running" lives only in Settings. Consent is the only pause; out-of-project and dangerous actions always ask. Detailed steps in 12.9 |
 | UXD-15 | **One-click model picker** (with SES-03): pick a model, the adapter selects it on the provider page, docks and connects; recent-models cycle; no separate provider-then-agent step. Qwen model-menu DOM captured 2026-12-13 |
-| UXD-16 | **Progress + stall fallback** (with PRV-05): phase, elapsed and count, always-visible Stop, thinking-phase timeout re-scan, recap on return; a stalled capture can never hang silently |
+| UXD-17 | **UI overhaul** (9.10): design tokens, two-page left sidebar (projects, then chats), transcript anatomy, on-demand right panes (Changes, Plan, Terminal, Activity), legacy-DOM removal in slices (ARC-12) |
+| UXD-18 | **Plan card** (9.10): model-written plan with pending, in-progress and completed steps; persists across compaction |
+| UXD-19 | **Worked-for disclosure and grouped activity**: elapsed time from send to capture, tool and command events grouped per reply | (with PRV-05): phase, elapsed and count, always-visible Stop, thinking-phase timeout re-scan, recap on return; a stalled capture can never hang silently |
 
 ## 9.8 Visual verification loop (VIS)
 | ID | Package | Exit criteria |
@@ -1281,6 +1283,21 @@ Research `[V:web 2026-12-13]`: **neither Claude Code nor opencode has a "Loop" b
 **Do NOT copy** (Appendix I): bypass without isolation; a server-side classifier as the default (we use policy + optional council); project settings enabling Auto/bypass; keeping "Loop" as a separate concept.
 Each UI package ships with its owning phase; design consistency and compatibility stay cross-cutting and are reviewed by the Reviewer role against UXD-01.
 
+
+## 9.10 UI overhaul and plan card (UXD-17..19)
+Research `[V:web 2026-12-15]`: Claude Code desktop groups sessions by project and opens panes (diff, plan, tasks, terminal, file, preview) on demand; view modes dial tool-call detail.
+Decision `[D:2026-12-15, user decision]`: left sidebar has two pages (projects, then chats in a project); right sidebar behaves like Claude Code (closed by default, opened by clicking a changes chip or path). Chats inside a project use a thin chat index with a versioned migration (SES-01/02 stays separate).
+Plan card protocol `[P]`:
+| Item | Spec |
+| --- | --- |
+| Source | `plan` array in the MACHINE BLOCK: `{id, text, status}`, status `pending`, `in_progress` or `completed` |
+| Update rule | Full replacement every reply; at most one `in_progress`; at most 12 steps; text is untrusted (`textContent` only, INV-05) |
+| Storage | Per chat; survives compaction (5.5); cleared by a new typed task |
+| Authority | Advisory. The plan never drives the loop or counts as verification; actions still decide continuation (F-055) |
+| Tests | Parser corpus (valid, invalid status, two in_progress, oversize), render truth table, G8 prompt snapshot for the reworded output section |
+| Later link | DIF-09 executable plans reuse this schema |
+Worked-for time is send-to-capture only; never labelled "thought" unless the adapter reports a thinking phase (F-051/F-052).
+Findings: F-073 theme message and input variables had no CSS consumer; F-074 `resizerRight` handler targets a missing element; F-075 right-sidebar markup built twice (`initWorkspacePanel` then `setupDrawer`). All `[V:source read 2026-12-15]`; fixed by UXD-17.
 ---
 
 # PART 10 — BEYOND OPENCODE: DIFFERENTIATORS (DIF)
@@ -1562,6 +1579,8 @@ All rows were verified by OC-00 live web research on 2026-12-09 `[V:docs/OC-00-o
 **Judge:** pinned gate runner plus judge-owned tests, outside the clone. **Lab:** the clone-based self-improvement system. **WO:** work order. **Ratchet:** baseline of measurable quality that can only improve. **FZ / SZ / NZ:** frozen, sensitive, normal zones. **Run report:** generated review document. **FakeTransport:** scripted transport used for AI-free tests. **Golden transcript:** recorded session used as a test fixture. **Context pack:** generated file bundle for one WO and role. **Taint:** marker on a turn that contains untrusted tool output. **Prometheus-Bench:** harness evaluation suite. **DECISION:** a first-class question artifact the Lab parks on (LAB-14). **Holdout:** bench tasks never shown to agents, rotated (FND-20). **Code Mode:** one program instead of many tool calls (TPL-12). **Outer loop:** daily outcomes→evals→classifier update (OPS-09). **Verification stamp:** how a commit/WO was verified, including "none" (OPS-10). **Mailbox:** validated per-agent message store (SES-11). **Manual-check debt:** count of behaviour changes without automated coverage (ratcheted).
 
 ## Appendix H — Revision history
+
+* **Rev62 — 2026-12-15:** UI overhaul and plan card planned (9.10, UXD-17..19); header revision corrected (was 59, history already at Rev61); F-073..F-075 opened. No invariant, zone or Part-1 safety rule weakened.
 
 * **Rev61 — 2026-12-14:** Forge suite total recorded: 108/108, 0 failed `[R:user-confirmed]` (summary line pasted). A14, UV-37 and UV-39 updated; the suite-total debt is closed. G5/G8 assertions (UV-37) and the remaining UV-39 items stay open. No invariant, zone or Part-1 safety rule weakened.
 * **Rev60 — 2026-12-14:** F-072 fixed `[R:user-confirmed]`: `permissions.js` `getAllowedDirs()` and `isReadAllowed()` now read the project path through `getProjectPath()` — the set-D import existed but both hidden-DOM reads remained; no test changed; Forge suite all green, bridge green. A14, A15d (F-059), A15e, UV-39, 12.8a and 12.9 updated. The A15e pass stays applied-but-proposed with the remaining UV-39 debt (SZ sign-off artifacts, F-066 manual check, web-dev suite not re-run). Records kept per 0.4a: resolved rows are marked fixed, not deleted. No invariant, zone or Part-1 safety rule weakened.

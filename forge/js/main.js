@@ -1,14 +1,14 @@
 // forge/js/main.js
 import { $, toast, copyText, downloadText, autoGrow, sleep, setTransport, updateLoopStatus, askUser } from './ui/dom.js';
-import { bindElement, workspaceStore, loadLargeFieldsFromIDB, saveLargeFieldsToIDB, clearAllLargeFieldsIDB, loadChatHistoryFromIDB, saveChatHistoryToIDB, renameProjectInIDB } from './core/store.js';
+import { bindElement, workspaceStore, loadLargeFieldsFromIDB, saveLargeFieldsToIDB, clearAllLargeFieldsIDB, loadChatHistoryFromIDB, saveChatHistoryToIDB } from './core/store.js';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import {
-    stateFields, defaultProjectState,
+    stateFields,
     getGlobalData, setGlobalData, clearAllData, saveGlobal,
     migrateAndLoadGlobal, getCurrentState,
     loadCurrentStateToUI, scheduleSave, switchProject, loadStarter,
-    updateLastAgentState, deleteProject
+    updateLastAgentState
 } from './core/state.js';
 import { buildPrompt, populateTemplateSelect, newChatNotice } from './core/prompts.js';
 import { parseAgentResponse } from './core/parser.js';
@@ -18,11 +18,11 @@ import {
     loadRequestedFiles, loadProjectTree,
     clearRequestedFilesBlock,
     showTerminal, hideTerminal, interruptActiveCommand,
-    newJobId, postRun, fetchTools, executeTool, fetchFileContent, autoSetProjectPath,
+    newJobId, postRun, fetchTools, executeTool, fetchFileContent,
     pickFolderForPermission
 } from './agent/bridge.js';
 import {
-    getProjectDirHandle, hasProjectFiles, restoreDirectoryHandle, selectProjectDirectory, renameDirHandle,
+        getProjectDirHandle, hasProjectFiles, restoreDirectoryHandle, selectProjectDirectory,
     ensureProjectDir, writeFileByPath, applyPatch,
     writeAllFiles, applyAllPatches, readFileByPath
 } from './core/filesystem.js';
@@ -51,9 +51,13 @@ import { initUpdater } from './ui/updater.js';
 import { addDirectory, getAdditionalDirs } from './core/permissions.js';
 import { openTools } from './ui/tools-modal.js';
 import { setupDrawer } from './ui/drawer.js';
+import { setupSidebar, refreshSidebar, showProjectsPage, openProject, newChat, createProjectFlow, chooseProjectFolder } from './ui/sidebar.js';
+import { mountHero, refreshHero } from './ui/hero.js';
+import { initModelPicker, updateModelPicker, chooseModel, openModelMenu } from './ui/model-picker.js';
 import { setGenerating as themeSetGenerating, emit as themeEmit, themeString } from '../themes/index.js';
 
 let lastParsed = null;
+let lastBusyState = false;        // lets the sidebar show a "working" dot
 // One-shot permission for a manual Parse to continue the loop. Only the
 // paste-reply card and a confirmed per-message Parse set it; the workspace
 // "Parse reply" button must not run actions from an old reply (F-057).
@@ -148,11 +152,7 @@ function settingsActions() {
             const ok = await loadProjectTree();
             return { ok, msg: txt('treeStatus') || (ok ? 'Loaded' : 'Failed') };
         },
-        linkFolder: async () => {
-            await selectProjectDirectory();
-            const h = getProjectDirHandle();
-            return await autoPathForHandle(h);
-        },
+        linkFolder: async () => chooseProjectFolder(),
         loadMd: async () => {
             if (!await ensureProjectDir()) return { ok: false, msg: 'Folder permission not granted' };
             const ok = await loadPrometheusMd();
@@ -181,32 +181,12 @@ function settingsActions() {
     };
 }
 
-// ---- project folder: one pick links the folder AND sets where commands run ----
-function refreshFolderButton() {
-    const b = $('btnReselectFolder');
-    if (!b) return;
-    const h = getProjectDirHandle();
-    const p = String(workspaceStore.get().projectPath || '').trim();
-    const nm = h ? h.name : (p ? p.split(/[\\/]+/).filter(Boolean).pop() : '');
-    b.title = nm
-        ? 'Project folder: ' + nm + '. Click to choose a different one.'
-        : 'Choose the project folder. Prometheus links it and sets where commands run.';
-}
-
-async function autoPathForHandle(h) {
-    if (!h) return { ok: false, msg: 'No folder linked (cancelled or permission refused)' };
-    const r = await autoSetProjectPath(h.name);
-    refreshFolderButton();
-    return { ok: r.ok, msg: 'Linked: ' + h.name + '. ' + r.msg };
-}
+// ---- project folder: the sidebar owns the picker (ui/sidebar.js: chooseProjectFolder) ----
+const refreshFolderButton = () => { refreshSidebar(); refreshHero(); };
 
 async function openFolderFromSidebar() {
-    const before = getProjectDirHandle();
-    await selectProjectDirectory();
-    const h = getProjectDirHandle();
-    if (!h || h === before) { refreshFolderButton(); return; }   // cancelled
-    const r = await autoPathForHandle(h);
-    toast(r.msg);
+    const r = await chooseProjectFolder();
+    if (r && r.msg) toast(r.msg);
 }
 
 function openSettingsModal() {
@@ -224,266 +204,6 @@ function openToolsModal() {
     });
 }
 
-// --- Project List Rendering ---
-function renderProjectList() {
-    const panel = $('projectListPanel');
-    if (!panel) return;
-    panel.innerHTML = '';
-
-    const data = getGlobalData();
-    const projectNames = Object.keys(data.projects || {}).sort();
-
-    const titleHost = $('agentTabsContainer');
-    if (titleHost) {
-        titleHost.textContent = '';
-        const t = document.createElement('button');
-        t.className = 'topbar-title';
-        t.textContent = welcomeMode ? '' : (data.currentProject || 'Prometheus');
-        t.title = 'Close project and go back to the start screen';
-        t.style.display = welcomeMode ? 'none' : '';
-        t.addEventListener('click', showWelcome);
-        titleHost.appendChild(t);
-    }
-
-    if (projectNames.length === 0) {
-        panel.innerHTML = '<p class="placeholder-text">No projects yet.</p>';
-        return;
-    }
-
-    for (const name of projectNames) {
-        const item = document.createElement('div');
-        item.className = 'project-item' + (name === data.currentProject ? ' active' : '');
-        item.dataset.project = name;
-
-        const nameEl = document.createElement('span');
-        nameEl.className = 'project-item-name';
-        nameEl.textContent = name;
-
-        const menuBtn = document.createElement('button');
-        menuBtn.className = 'project-item-menu';
-        menuBtn.textContent = '⋯';
-        menuBtn.title = 'Project options';
-
-        // Click project name to switch
-        item.addEventListener('click', () => {
-            enterProject();
-            if (name !== data.currentProject) {
-                switchProject(name);
-                toast(`Switched to ${name}`);
-            }
-        });
-
-        // Click "..." to show context menu
-        menuBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            showProjectMenu(name, e);
-        });
-
-        item.appendChild(nameEl);
-        item.appendChild(menuBtn);
-        panel.appendChild(item);
-    }
-}
-
-// --- Project Context Menu ---
-let activeContextMenu = null;
-
-function showProjectMenu(projectName, event) {
-    // Remove any existing menu
-    hideContextMenu();
-
-    const menu = document.createElement('div');
-    menu.className = 'context-menu';
-    menu.style.left = event.clientX + 'px';
-    menu.style.top = event.clientY + 'px';
-
-    // Rename option
-    const renameBtn = document.createElement('button');
-    renameBtn.className = 'context-menu-item';
-    renameBtn.textContent = '✏️ Rename';
-    renameBtn.addEventListener('click', () => {
-        hideContextMenu();
-        renameProject(projectName);
-    });
-
-    // Delete option
-    const deleteBtn = document.createElement('button');
-    deleteBtn.className = 'context-menu-item danger';
-    deleteBtn.textContent = '🗑️ Delete';
-    deleteBtn.addEventListener('click', () => {
-        hideContextMenu();
-        confirmDeleteProject(projectName);
-    });
-
-    menu.appendChild(renameBtn);
-    menu.appendChild(deleteBtn);
-    document.body.appendChild(menu);
-    activeContextMenu = menu;
-
-    // Adjust position if menu goes off-screen
-    const rect = menu.getBoundingClientRect();
-    if (rect.right > window.innerWidth) {
-        menu.style.left = (window.innerWidth - rect.width - 8) + 'px';
-    }
-    if (rect.bottom > window.innerHeight) {
-        menu.style.top = (window.innerHeight - rect.height - 8) + 'px';
-    }
-
-    // Close on click outside
-    setTimeout(() => {
-        document.addEventListener('click', hideContextMenu);
-    }, 0);
-}
-
-function hideContextMenu() {
-    if (activeContextMenu) {
-        activeContextMenu.remove();
-        activeContextMenu = null;
-    }
-    document.removeEventListener('click', hideContextMenu);
-}
-
-// --- Rename Project ---
-async function renameProject(oldName) {
-    const newName = await askUser(`Rename "${oldName}" to:`, oldName);
-    if (!newName || newName.trim() === '' || newName.trim() === oldName) return;
-
-    const trimmed = newName.trim();
-    const data = getGlobalData();
-
-    if (data.projects[trimmed]) {
-        alert('A project with that name already exists.');
-        return;
-    }
-
-    // Put the current big fields on disk first, then move them with the name.
-    if (data.currentProject === oldName) {
-        await saveLargeFieldsToIDB(oldName, getCurrentState());
-    }
-    await renameProjectInIDB(oldName, trimmed);
-
-    // Move project data to new name
-    data.projects[trimmed] = data.projects[oldName];
-    delete data.projects[oldName];
-
-    // Update currentProject if it was the renamed one
-    if (data.currentProject === oldName) {
-        data.currentProject = trimmed;
-    }
-
-    saveGlobal(data);
-    renderProjectList();
-    renderProjectSelect(); // Update the legacy dropdown too
-    await renameDirHandle(oldName, trimmed);
-    await restoreDirectoryHandle();
-    refreshFolderButton();
-    toast(`Renamed to "${trimmed}"`);
-}
-
-// --- Delete Project (with confirmation) ---
-async function confirmDeleteProject(name) {
-    const data = getGlobalData();
-    if (Object.keys(data.projects).length <= 1) {
-        alert('Cannot delete the last project.');
-        return;
-    }
-    if (confirm(`Delete project "${name}"? This cannot be undone.`)) {
-        await deleteProject(name);
-        renderProjectList();
-        toast(`Deleted "${name}"`);
-    }
-}
-
-// --- Create Project (from sidebar or empty state) ---
-async function createProjectFromUI() {
-    const name = await askUser('Enter new project name:');
-    if (!name || !name.trim()) return;
-    const trimmed = name.trim();
-    const data = getGlobalData();
-    if (data.projects[trimmed]) {
-        alert('Project already exists.');
-        return;
-    }
-    data.projects[trimmed] = { ...defaultProjectState };
-    await switchProject(trimmed);
-    renderProjectList();
-    renderProjectSelect();
-    enterProject();
-    toast(`Created "${trimmed}"`);
-}
-
-// --- Empty State ---
-function showEmptyState() {
-    const empty = $('emptyStatePanel');
-    const chat = $('chatArea');
-    if (empty) empty.style.display = 'flex';
-    if (chat) chat.style.display = 'none';
-}
-
-function hideEmptyState() {
-    if (welcomeMode) return;
-    const empty = $('emptyStatePanel');
-    const chat = $('chatArea');
-    if (empty) empty.style.display = 'none';
-    if (chat) chat.style.display = 'flex';
-}
-
-// ============================================
-// Start screen (welcome mode), file tree, sidebar resizing
-// ============================================
-let welcomeMode = true;
-
-function showWelcome() {
-    welcomeMode = true;
-    renderWelcomeRecent();
-    showEmptyState();
-    for (const id of ['leftSidebar', 'rightSidebar']) {
-        const el = $(id);
-        if (el) el.classList.add('collapsed');
-    }
-    renderProjectList();
-}
-
-function enterProject() {
-    if (!welcomeMode) return;
-    welcomeMode = false;
-    hideEmptyState();
-    const left = $('leftSidebar');
-    if (left) left.classList.remove('collapsed');
-    renderProjectList();
-    refreshFileTree();
-}
-
-function openProjectByName(name) {
-    enterProject();
-    if (name !== getGlobalData().currentProject) switchProject(name);
-    else refreshFileTree();
-}
-
-function renderWelcomeRecent() {
-    const host = $('welcomeRecent');
-    if (!host) return;
-    host.textContent = '';
-    const data = getGlobalData();
-    const names = Object.keys(data.projects || {}).sort();
-    if (!names.length) return;
-    // Last-used project first.
-    names.sort((a, b) => (b === data.currentProject) - (a === data.currentProject));
-
-    const label = document.createElement('div');
-    label.className = 'section-label';
-    label.style.padding = '0 0 4px';
-    label.textContent = 'Open a project';
-    host.appendChild(label);
-
-    for (const name of names) {
-        const b = document.createElement('button');
-        b.className = 'welcome-project';
-        b.textContent = name + (name === data.currentProject ? '   (last opened)' : '');
-        b.addEventListener('click', () => openProjectByName(name));
-        host.appendChild(b);
-    }
-}
 
 // ---- File tree (left sidebar) ----
 let treeTimer = null;
@@ -515,7 +235,7 @@ function treeMessage(host, text, buttonLabel, onClick) {
 async function refreshFileTree() {
     const host = $('fileTree');
     const title = $('filesTitle');
-    if (!host || welcomeMode) return;
+    if (!host) return;
 
     const cwd = String(workspaceStore.get().projectPath || '').trim();
     lastTreePath = cwd;
@@ -599,15 +319,15 @@ const LAYOUT_KEY = 'prometheus-ui-layout';
 function setupLayoutResize() {
     const root = document.documentElement;
     const app = $('appContainer');
-    const cssVar = { left: '--sidebar-width', right: '--right-sidebar-width' };
-    const limits = { left: [200, 560], right: [280, 720] };
+    const cssVar = { left: '--sidebar-width' };
+    const limits = { left: [200, 560] };
 
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}') || {}; } catch (e) { saved = {}; }
     const persist = () => { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(saved)); } catch (e) { } };
     const apply = (side, px) => root.style.setProperty(cssVar[side], px + 'px');
 
-    for (const side of ['left', 'right']) {
+    for (const side of ['left']) {
         const px = Number(saved[side]);
         if (px >= limits[side][0] && px <= limits[side][1]) apply(side, px);
     }
@@ -650,19 +370,10 @@ function setupLayoutResize() {
         });
     }
     wire('resizerLeft', 'left');
-    wire('resizerRight', 'right');
 }
 
 // --- Wire up Phase 2 buttons ---
 function setupPhase2Buttons() {
-    // Sidebar: pick the project folder (icon button in the Files header)
-    const btnFolder = $('btnReselectFolder');
-    if (btnFolder) btnFolder.addEventListener('click', openFolderFromSidebar);
-    refreshFolderButton();
-
-    // Sidebar: New Project
-    const btnNew = $('btnNewProject');
-    if (btnNew) btnNew.addEventListener('click', createProjectFromUI);
 
     // Sidebar: Settings (placeholder modal)
     const btnSettings = $('btnOpenSettings');
@@ -680,25 +391,6 @@ function setupPhase2Buttons() {
         });
     }
 
-    // Empty State buttons
-    const btnEmptyCreate = $('btnEmptyCreate');
-    if (btnEmptyCreate) btnEmptyCreate.addEventListener('click', createProjectFromUI);
-
-    const btnEmptyOpen = $('btnEmptyOpen');
-    if (btnEmptyOpen) {
-        btnEmptyOpen.addEventListener('click', () => {
-            const leftSidebar = $('leftSidebar');
-            openSettingsModal();
-        });
-    }
-
-    // Show empty state if no projects exist
-    const data = getGlobalData();
-    if (Object.keys(data.projects || {}).length === 0) {
-        showEmptyState();
-    } else {
-        hideEmptyState();
-    }
 }
 
 // ============================================
@@ -708,14 +400,6 @@ function setupPhase2Buttons() {
 function setupChatInput() {
     const input = $('chatInput');
     const sendBtn = $('chatSendBtn');
-    const templateHost = $('templateSelectHost');
-    const templateSelect = $('template');
-
-    // Move the existing template selector into the new input bar.
-    // This keeps all old template logic working unchanged.
-    if (templateHost && templateSelect && templateSelect.parentElement !== templateHost) {
-        templateHost.appendChild(templateSelect);
-    }
 
     if (input) {
         autoGrow(input);
@@ -751,20 +435,14 @@ function setupChatInput() {
         pasteBtn.addEventListener('click', () => showPasteReplyCard(workspaceStore.get().aiResponse || ''));
     }
 
-    const providerBtn = $('providerPickerBtn');
-    if (providerBtn) {
-        providerBtn.title = 'Click: choose an agent. Right-click: close the current AI page.';
-        providerBtn.addEventListener('contextmenu', (e) => {
-            e.preventDefault();
+    initModelPicker({
+        onPick: (providerId, modelId) => connectProviderFromUI(providerId, modelId),
+        onDisconnect: () => {
             if (selectedTabId == null) { toast('No AI page is open.'); return; }
             window.postMessage({ type: 'FROM_COCKPIT', action: 'CLOSE_AGENT', tabId: selectedTabId }, '*');
             toast('Closing AI page…');
-        });
-        providerBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            toggleProviderMenu();
-        });
-    }
+        }
+    });
 
     const providerDot = $('providerStatusDot');
     if (providerDot) {
@@ -775,11 +453,6 @@ function setupChatInput() {
         });
     }
 
-    // Close provider menu when clicking anywhere else.
-    document.addEventListener('click', () => {
-        const menu = $('providerMenu');
-        if (menu) menu.classList.remove('open');
-    });
 
     renderProviderPicker();
     renderProviderStatus();
@@ -842,80 +515,24 @@ loopState.lastErrorSig = null;
     }
 }
 
-function toggleProviderMenu() {
-    const menu = $('providerMenu');
-    if (!menu) return;
-    menu.classList.toggle('open');
-}
-
 function renderProviderPicker() {
-    const btn = $('providerPickerBtn');
-    const menu = $('providerMenu');
-    if (!btn || !menu) return;
-
-    const current = knownTabs.find(t => t.tabId === selectedTabId);
-
-    if (current) {
-        const providerMeta = availableProviders.find(p => p.id === current.provider);
-        btn.textContent = providerMeta
-            ? providerMeta.label
-            : `${current.provider || 'agent'} · ${current.title || 'AI tab'}`;
-    } else {
-        btn.textContent = 'Connect provider';
-    }
-
-    menu.innerHTML = '';
-
-    const providers = (availableProviders && availableProviders.length)
-        ? availableProviders
-        : knownTabs.map(t => ({
-            id: t.provider,
-            label: t.provider || t.title || 'Agent',
-            connected: true
-        }));
-
-    if (!providers.length) {
-        const item = document.createElement('div');
-        item.className = 'context-menu-item';
-        item.style.cursor = 'default';
-        item.style.opacity = '0.75';
-        item.textContent = 'No providers available.';
-        menu.appendChild(item);
-        renderProviderStatus();
-        return;
-    }
-
-    for (const p of providers) {
-        const connectedAgent = knownTabs.find(t => t.provider === p.id);
-        const isSelected = !!(connectedAgent && connectedAgent.tabId === selectedTabId);
-
-        const item = document.createElement('button');
-        item.className = 'context-menu-item' + (isSelected ? ' active' : '');
-
-        item.textContent = `${p.label || p.id}${p.note ? ' — ' + p.note : ''}`;
-
-        item.addEventListener('click', (e) => {
-            e.stopPropagation();
-            menu.classList.remove('open');
-            connectProviderFromUI(p.id);
-        });
-
-        menu.appendChild(item);
-    }
-
+    updateModelPicker({ providers: availableProviders, tabs: knownTabs, selectedTabId });
     renderProviderStatus();
 }
 
-function connectProviderFromUI(providerId) {
+function connectProviderFromUI(providerId, modelId) {
+    chooseModel(providerId, modelId);   // the button shows what was picked right away
     setTransport('Transport: connecting provider…', '#facc15');
     window.postMessage({
         type: 'FROM_COCKPIT',
         action: 'CONNECT_PROVIDER',
-        providerId: providerId
+        providerId: providerId,
+        modelId: modelId || 'default'   // ignored until an adapter implements model selection
     }, '*');
 }
 
 function renderProviderStatus() {
+    refreshHero();
     const dot = $('providerStatusDot');
     const text = $('providerStatusText');
     if (!dot || !text) return;
@@ -1001,15 +618,15 @@ function summarizeReply(text) {
     return { status, bits, summary, fromSummary };
 }
 
-function fillAssistantBubble(bubble, text, streaming) {
+function fillAssistantBubble(bubble, text, streaming, label) {
     bubble.textContent = '';
     const s = summarizeReply(text);
 
-    const metaParts = [s.status, ...s.bits].filter(Boolean);
-    if (metaParts.length && !streaming) {
+    // READY is the normal case and adds no information; DONE / BLOCKED / NEED_INFO do.
+    if (!streaming && s.status && s.status !== 'READY') {
         const meta = document.createElement('div');
         meta.className = 'reply-meta';
-        meta.textContent = metaParts.join(' · ');
+        meta.textContent = s.status;
         bubble.appendChild(meta);
     }
 
@@ -1033,18 +650,17 @@ function fillAssistantBubble(bubble, text, streaming) {
     details.className = 'full-reply-details';
     const sum = document.createElement('summary');
     sum.className = 'full-reply-summary';
-    sum.textContent = 'Show full reply';
+    sum.textContent = [label || 'Full reply', ...s.bits].join(' · ');
     const full = document.createElement('div');
     full.className = 'full-reply-body';
     full.innerHTML = DOMPurify.sanitize(marked.parse(String(text || '')));
-    if (openReplies.has(String(text || ''))) { details.open = true; sum.textContent = 'Hide full reply'; }
+    if (openReplies.has(String(text || ''))) details.open = true;
     details.appendChild(sum);
     details.appendChild(full);
     details.addEventListener('toggle', () => {
-        sum.textContent = details.open ? 'Hide full reply' : 'Show full reply';
         if (details.open) openReplies.add(String(text || '')); else openReplies.delete(String(text || ''));
     });
-    bubble.appendChild(details);
+    bubble.insertBefore(details, bubble.firstChild);   // the header sits above the summary, like the reference
 }
 
 function clearStreamingBubble() {
@@ -1077,6 +693,10 @@ function abandonPendingRequest(reason, opts) {
 function renderStreamingProgress(text, requestId) {
     const panel = $('chatMessagesPanel');
     if (!panel) return;
+
+    const hero = panel.querySelector(':scope > .empty-hero');
+    if (hero) hero.remove();
+    setEmptyMode(false);
 
     // If a new request started streaming, replace the old streaming bubble.
     if (!streamingDiv || !streamingDiv.isConnected || streamingRequestId !== requestId) {
@@ -1123,6 +743,43 @@ function getUserDisplayText() {
     return 'Generated prompt';
 }
 
+// "Worked for 8s": time from the prompt that went out to the reply that came back.
+// It is send-to-capture only; the page's thinking phase is not visible to us, so it is never called "thought".
+function replyLabel(msg, sinceTs) {
+    if (msg.status === 'manual') return 'Pasted reply';
+    if (msg.status === 'late') return 'Late reply';
+    const s = Math.round(((msg.timestamp || 0) - (sinceTs || 0)) / 1000);
+    if (!sinceTs || s < 1 || s > 6 * 3600) return 'Full reply';
+    return 'Worked for ' + (s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + (s % 60) + 's');
+}
+
+function setEmptyMode(on) {
+    const area = $('chatArea');
+    if (area) area.classList.toggle('is-empty', !!on);
+}
+
+// What the empty-chat screen needs to know, and what its buttons do.
+function heroOptions() {
+    return {
+        getSetup: () => ({
+            folder: !!String(workspaceStore.get().projectPath || '').trim(),
+            bridge: !!bridgeSettings.token,
+            agent: selectedTabId != null
+        }),
+        fill: (text) => {
+            const i = $('chatInput');
+            if (!i) return;
+            i.value = text;
+            autoGrow(i);
+            i.focus();
+            i.setSelectionRange(text.length, text.length);
+        },
+        chooseFolder: openFolderFromSidebar,
+        openSettings: openSettingsModal,
+        pickModel: openModelMenu
+    };
+}
+
 // §22 Step 3 / Phase 3: Render chat history safely into the new chat panel
 function renderChatHistory() {
     const panel = $('chatMessagesPanel');
@@ -1131,15 +788,18 @@ function renderChatHistory() {
     clearStreamingBubble();
     panel.innerHTML = '';
 
+    setEmptyMode(chatHistory.length === 0);
     if (chatHistory.length === 0) {
-        panel.innerHTML = '<p class="placeholder-text">No messages yet. Send a prompt to begin.</p>';
+        mountHero(panel, heroOptions());
         return;
     }
 
+    let lastUserTs = 0;
     for (const msg of chatHistory) {
         const row = document.createElement('div');
 
         if (msg.role === 'user') {
+            lastUserTs = msg.timestamp || 0;
             row.className = 'chat-row user';
 
             const bubble = document.createElement('div');
@@ -1186,7 +846,7 @@ function renderChatHistory() {
             bubble.className = 'chat-bubble assistant';
 
             // SECURITY: parse markdown, then sanitize.
-            fillAssistantBubble(bubble, msg.text || '', false);
+            fillAssistantBubble(bubble, msg.text || '', false, replyLabel(msg, lastUserTs));
             attachCopyButton(bubble, msg.text || '');
             attachReplyActions(bubble, msg);
 
@@ -1312,7 +972,7 @@ let autoDockAgentId = null;
 let autoDockTimer = null;
 
 function autoDockNow(agentId) {
-    const projectName = $("projectSelect") ? $("projectSelect").value : '';
+    const projectName = getProjectName();
     if (!projectName) { console.warn('[Prometheus] Auto-dock skipped: no project selected'); return; }
     console.log('[Prometheus] Auto-dock: syncing agent', agentId, 'to project', projectName);
     window.postMessage({
@@ -1582,9 +1242,8 @@ function initWorkspacePanel() {
         <div class="workspace-terminal" id="workspaceTerminal">
             <div class="workspace-terminal-bar">
                 <span class="workspace-terminal-header" id="wsTerminalCmd">$ ready</span>
-                <button id="wsTermInterrupt" title="Send Ctrl+C (SIGINT) to the running process" style="background: #7c2d12; border-color: #9a3412; color: #fecaca;">Stop</button>
+                <button id="wsTermInterrupt" title="Send Ctrl+C (SIGINT) to the running process">Stop</button>
                 <button id="wsTermClear" title="Clear terminal output">Clear</button>
-                <button id="wsTermMax" title="Make the terminal big (Esc to restore)">⤢ Maximize</button>
             </div>
             <pre class="workspace-terminal-output" id="wsTerminalOut">Waiting for commands...</pre>
         </div>
@@ -1601,21 +1260,12 @@ function initWorkspacePanel() {
     }
 
     // Wire up toolbar buttons to existing legacy functions
-    const wsBuildPromptBtn = $('wsBuildPromptBtn');
     const wsParseBtn = $('wsParseBtn');
     const wsWriteFilesBtn = $('wsWriteFilesBtn');
     const wsApplyPatchesBtn = $('wsApplyPatchesBtn');
     const wsReportBtn = $('wsReportBtn');
     if (wsReportBtn) {
         wsReportBtn.addEventListener('click', () => showReportCard($('reportOutput') ? $('reportOutput').value : ''));
-    }
-
-    if (wsBuildPromptBtn) {
-        wsBuildPromptBtn.addEventListener('click', async () => {
-            await loadProjectTree({ silent: true });
-            $("promptOut").value = await buildPrompt();
-            showPromptCard($("promptOut").value);
-        });
     }
 
     if (wsParseBtn) {
@@ -2267,33 +1917,6 @@ function renderChecklist(parsed) {
 
 
 
-function renderProjectSelect() {
-    const select = $("projectSelect");
-    if (!select) return;
-    const data = getGlobalData();
-
-    // SAFETY: Ensure projects object exists
-    if (!data.projects || typeof data.projects !== 'object') {
-        data.projects = { "Default": { ...defaultProjectState } };
-    }
-
-    select.innerHTML = "";
-    const projectNames = Object.keys(data.projects);
-
-    if (projectNames.length === 0) {
-        // Fallback if somehow empty
-        data.projects["Default"] = { ...defaultProjectState };
-        projectNames.push("Default");
-    }
-
-    projectNames.sort().forEach(name => {
-        const option = document.createElement("option");
-        option.value = name;
-        option.textContent = name;
-        if (name === data.currentProject) option.selected = true;
-        select.appendChild(option);
-    });
-}
 
 // ============================================
 // UI extras: copy buttons, Send<->Stop, chat scrolling, shortcuts, command palette
@@ -2319,6 +1942,7 @@ function setupComposerState() {
         // keyed on the pending reply only.
         const awaiting = !!pendingRequestId;
         const working = isBusy({ pendingRequestId, loopEnabled: loopState.enabled });
+        if (working !== lastBusyState) { lastBusyState = working; window.dispatchEvent(new Event('prometheus-busy')); }
         const send = $('chatSendBtn'), stop = $('chatStopBtn'), box = $('chatInputBox');
         if (send) send.style.display = working ? 'none' : 'grid';
         if (stop) stop.style.display = working ? 'grid' : 'none';
@@ -2394,8 +2018,9 @@ function setupShortcuts() {
 function paletteCommands() {
     const click = (id) => () => { const el = $(id); if (el) el.click(); };
     const cmds = [
-        { label: 'New project', run: createProjectFromUI },
-        { label: 'Back to the start screen', run: showWelcome },
+        { label: 'New chat', run: newChat },
+        { label: 'New project', run: createProjectFlow },
+        { label: 'Show all projects', run: showProjectsPage },
         { label: 'Toggle projects sidebar', hint: 'Ctrl+B', run: click('btnToggleLeft') },
         { label: 'Toggle workspace drawer', hint: 'Ctrl+J', run: click('btnToggleRight') },
         { label: 'Open settings', run: openSettingsModal },
@@ -2418,7 +2043,7 @@ function paletteCommands() {
         { label: 'Keyboard shortcuts', hint: 'Ctrl+/', run: showShortcuts }
     ];
     const names = Object.keys((getGlobalData().projects) || {}).sort();
-    for (const n of names) cmds.push({ label: 'Open project: ' + n, hint: 'project', run: () => openProjectByName(n) });
+    for (const n of names) cmds.push({ label: 'Open project: ' + n, hint: 'project', run: () => openProject(n) });
     for (const p of (availableProviders || [])) cmds.push({ label: 'Connect ' + (p.label || p.id), hint: 'AI', run: () => connectProviderFromUI(p.id) });
     for (const t of listThemes()) cmds.push({ label: 'Theme: ' + t.label, hint: 'appearance', run: () => applyTheme(t.id) });
     return cmds;
@@ -2474,8 +2099,9 @@ function pushChatEvent(kind, text, detail, ok) {
     saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
     const panel = $('chatMessagesPanel');
     if (!panel) return;
-    const ph = panel.querySelector(':scope > .placeholder-text');
+    const ph = panel.querySelector(':scope > .empty-hero');
     if (ph) ph.remove();
+    setEmptyMode(false);
     const row = document.createElement('div');
     row.className = 'chat-row event';
     row.appendChild(buildEventNode(msg));
@@ -2579,8 +2205,19 @@ function showShortcuts() {
         <p class="hint" style="margin-top:12px">Drop text files on the chat to add them to your next prompt.</p>`);
 }
 
+// Passive permission-mode label under the composer (design v3). Not a loop
+// control: it mirrors Settings -> Automation -> "Ask me before running".
+function syncPermLabel() {
+  const el = $('permModeLabel');
+  if (!el) return;
+  const ask = !!($('loopRequireApproval') || {}).checked;
+  el.textContent = ask ? 'Ask' : 'Auto';
+  el.title = (ask ? 'Actions ask for your approval first.' : 'Actions run automatically.') + ' Click to open Settings -> Automation.';
+}
+
 function setupAppExtras() {
-    applyPrefs();
+  applyPrefs();
+  syncPermLabel();
     setupComposerState();
 
     const slashCommands = {
@@ -2654,7 +2291,18 @@ function setupAppExtras() {
 },
 help: { hint: 'Keyboard shortcuts', run: showShortcuts }
     };
-    composerApi = setupComposer(slashCommands);
+      composerApi = setupComposer(slashCommands);
+  // "+" button: pick files and add them to the next prompt (same path as drag-drop).
+  const attachBtn = $('chatAttachBtn'), attachInput = $('chatAttachInput');
+  if (attachBtn && attachInput && composerApi) {
+    attachBtn.addEventListener('click', () => attachInput.click());
+    attachInput.addEventListener('change', async () => {
+      await composerApi.attachFiles(Array.from(attachInput.files || []));
+      attachInput.value = '';
+    });
+  }
+  const permLabel = $('permModeLabel');
+  if (permLabel) permLabel.addEventListener('click', () => { const b = $('btnOpenSettings'); if (b) b.click(); });
     openContextPanel = setupContextMeter({ getLastPrompt: () => lastSentPrompt, showModal });
     setupChatSearch();
 
@@ -2686,11 +2334,19 @@ async function init() {
     // CRITICAL FIX: Actually assign the loaded data to globalData
     setGlobalData(await migrateAndLoadGlobal());
 
-    // Populate workspace dropdown
-    renderProjectSelect();
+    // A different chat of the same project was opened (sidebar): load its transcript.
+    window.addEventListener('chat-switched', async (e) => {
+        const project = (e.detail && e.detail.project) || getGlobalData().currentProject;
+        clearStreamingBubble();
+        chatHistory = await loadChatHistoryFromIDB(project);
+        resetChat('chat switched');          // the next prompt carries the full context again
+        lastCaptureStatus = 'unknown';
+        const parsedBox = $('checklist');
+        if (parsedBox) parsedBox.textContent = '';
+        renderChatHistory();
+    });
     window.addEventListener('project-switched', async (e) => {
-        renderProjectSelect();
-        renderProjectList(); // §22 Phase 2: Update sidebar highlight
+        refreshSidebar();
         resetChat('project switched');
         setMemoryDue(false);
         requestDock(false);
@@ -2701,7 +2357,6 @@ async function init() {
         chatHistory = await loadChatHistoryFromIDB(newProject);
         console.log('[Prometheus] Switched project; loaded chat history:', chatHistory.length, 'messages');
         renderChatHistory();
-        hideEmptyState(); // §22 Phase 2: Show chat when a project is active
     });
 
     // NEW: Bind all UI elements to the Reactive Store
@@ -2730,8 +2385,11 @@ async function init() {
 
     populateTemplateSelect();
     setupSidebarToggles(); // §22 Phase 1: Wire up sidebar toggles
-    setupPhase2Buttons();  // §22 Phase 2: Wire up project list, empty state, modals
-    renderProjectList();   // §22 Phase 2: Render the sidebar project list
+    setupPhase2Buttons();  // settings and tools buttons
+    setupSidebar({
+        canSwitch: () => !pendingRequestId && !loopState.enabled,
+        isBusy: () => isBusy({ pendingRequestId, loopEnabled: loopState.enabled })
+    });
     setupChatInput();      // §22 Phase 4: Wire chat input, template selector, provider picker
     initWorkspacePanel();
     setupDrawer();
@@ -2740,7 +2398,7 @@ async function init() {
     initContext({ getChatKey: () => selectedTabId });
     refreshFolderButton();
     setupAppExtras();
-    showWelcome();  // §22 Phase 6: Wire up the right sidebar workspace
+    refreshSidebar();
 
     for (const id of stateFields) {
         const el = $(id);
@@ -2761,39 +2419,6 @@ async function init() {
         else toast("Failed to save PROMETHEUS.md");
     });
 
-    $("projectSelect").addEventListener("change", (e) => {
-        lastCaptureStatus = "unknown";
-        switchProject(e.target.value);
-        toast(`Switched to ${e.target.value}`);
-    });
-
-    $("addProjectBtn").addEventListener("click", async () => {
-        const name = await askUser("Enter new project workspace name:");
-        if (name && name.trim()) {
-            const trimmed = name.trim();
-            if (getGlobalData().projects[trimmed]) {
-                alert("Project exists.");
-                return;
-            }
-            getGlobalData().projects[trimmed] = { ...defaultProjectState };
-            await switchProject(trimmed);
-            renderProjectSelect(); // Force update immediately
-            toast(`Created ${trimmed}`);
-        }
-    });
-
-    $("deleteProjectBtn").addEventListener("click", async () => {
-        const data = getGlobalData();
-        const current = data.currentProject;
-        if (Object.keys(data.projects).length <= 1) {
-            alert("Cannot delete last project.");
-            return;
-        }
-        if (confirm(`Delete "${current}"?`)) {
-            await deleteProject(current);   // fires 'project-switched': dropdown, dock and folder refresh there
-            toast(`Deleted ${current}`);
-        }
-    });
 
     $("saveNow").addEventListener("click", () => {
         scheduleSave();
@@ -2965,6 +2590,8 @@ async function init() {
 
     restoreDirectoryHandle();
     loadSettings();
+    refreshHero();
+    window.addEventListener('bridge-authenticated', refreshHero);
     $("bridgeUrl").addEventListener("change", saveSettings);
     $("bridgeToken").addEventListener("change", saveSettings);
     $("testBridgeBtn").addEventListener("click", function () { checkBridgeConnection(false); });
@@ -3232,7 +2859,7 @@ $("loopStopBtn").addEventListener("click", () => {
 });
 $("loopAutoParse").addEventListener("change", e => loopState.autoParse = e.target.checked);
 $("loopAutoExecute").addEventListener("change", e => loopState.autoExecute = e.target.checked);
-$("loopRequireApproval").addEventListener("change", e => loopState.requireApproval = e.target.checked);
+$("loopRequireApproval").addEventListener("change", e => { loopState.requireApproval = e.target.checked; syncPermLabel(); });
 $("loopAutoReport").addEventListener("change", e => loopState.autoReport = e.target.checked);
 $("loopMaxRetries").addEventListener("change", e => {
     const val = parseInt(e.target.value, 10);

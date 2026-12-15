@@ -1,0 +1,61 @@
+/* tokens.css — the whole design in variables. Themes override these inline on
+   <html>; the "default" theme overrides none, so THIS is the default look.
+   Variables in the "contract" block are read by chat.css / composer.css, so a theme can restyle messages and the input box. */
+:root {
+  color-scheme: dark;
+
+  /* surfaces and text */
+  --bg-primary: #0b0b0d;  --bg-secondary: #101013;  --bg-card: #17171b;
+  --bg-input: #0e0e11;    --bg-hover: #232329;      --bg-code: #0a0a0c;
+  --border-color: #232328; --border-light: #2c2c33; --border-accent: #3a3a44;
+  --text-primary: #ececf1; --text-secondary: #a6a6b3; --text-muted: #77777f;
+  --text-label: var(--text-primary);
+
+  /* accents */
+  --accent-blue: #3b82f6;  --accent-blue-light: #6ba1ff;
+  --accent-green: #4ade80; --accent-red: #f0616d; --accent-yellow: #f5c451; --accent-orange: #f59e42;
+
+  /* page background: a theme sets its own --bg-image; only the default theme draws the grid */
+  --bg-image: none; --bg-size: auto; --bg-attach: fixed;
+  --grid-line: color-mix(in srgb, var(--accent-red) 5%, transparent);
+  --grid-size: 26px;
+
+  /* type */
+  --font-ui: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* layout */
+  --sidebar-width: 260px; --right-sidebar-width: 340px; --topbar-height: 44px;
+  --chat-max-width: 760px;
+
+  /* spacing scale */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px;
+
+  /* shape and depth */
+  --radius-sm: 8px; --radius-md: 12px; --radius-lg: 16px; --radius-full: 999px;
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, .3);
+  --shadow-md: 0 10px 30px rgba(0, 0, 0, .4);
+  --shadow-lg: 0 24px 70px rgba(0, 0, 0, .55);
+
+  /* motion */
+  --dur-fast: .12s; --anim: .22s; --ease: cubic-bezier(.2, .8, .2, 1);
+
+  /* contract: messages */
+  --msg-user-bg: color-mix(in srgb, var(--bg-hover) 65%, var(--bg-card));
+  --msg-user-color: var(--text-primary);
+  --msg-user-radius: 18px;
+  --msg-ai-bg: transparent;
+  --msg-ai-border: transparent;
+  --msg-ai-radius: 0;
+  --msg-ai-pad: 2px 0;
+
+  /* contract: input box */
+  --input-radius: 20px;
+  --input-shadow: 0 12px 30px rgba(0, 0, 0, .45);
+}
+
+/* the grid belongs to the default theme only */
+:root:not([data-theme]), :root[data-theme="default"] {
+  --bg-image: linear-gradient(var(--grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  --bg-size: var(--grid-size) var(--grid-size);
+}

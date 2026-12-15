@@ -1,3 +1,4 @@
+// themes/sakura/theme.js
 const FACE = { idle: '(｡•ᴗ•｡)', busy: '(๑•̀ㅂ•́)و✧', done: '(≧◡≦)', oops: '(；д；)' };
 
 export default {

@@ -2,7 +2,7 @@
 // A theme is a folder: forge/themes/<id>/theme.js (+ optional theme.css and assets).
 // To add one: copy themes/_template, rename it, and add its id to THEME_IDS.
 const KEY = 'prometheus-theme';
-export const THEME_IDS = ['midnight', 'light', 'terminal', 'aurora', 'ember', 'nord', 'sakura'];
+export const THEME_IDS = ['default', 'midnight', 'light', 'terminal', 'aurora', 'ember', 'nord', 'sakura'];
 
 const themes = new Map();
 const bus = new Map();
@@ -24,7 +24,7 @@ export function emit(evt, data) {
 
 export function listThemes() { return THEME_IDS.map((id) => themes.get(id)).filter(Boolean); }
 export function currentThemeId() {
-  try { return localStorage.getItem(KEY) || 'midnight'; } catch (e) { return 'midnight'; }
+  try { return localStorage.getItem(KEY) || 'default'; } catch (e) { return 'default'; }
 }
 export function themeString(key, fallback) {
   const s = active && active.theme.strings;
@@ -72,7 +72,7 @@ function teardown() {
 }
 
 export function applyTheme(id) {
-  const t = themes.get(id) || themes.get('midnight');
+  const t = themes.get(id) || themes.get('default');
   if (!t) return;
   teardown();
   const root = document.documentElement;
@@ -125,6 +125,9 @@ await Promise.all(THEME_IDS.map(async (id) => {
     if (m.default && m.default.id) themes.set(m.default.id, m.default);
   } catch (e) { console.warn('[themes] could not load "' + id + '":', e.message); }
 }));
+
+// The plain theme must always exist: it is the base design, not an option.
+if (!themes.has('default')) themes.set('default', { id: 'default', label: 'Default (plain)', vars: {}, strings: { placeholder: 'type / for commands' } });
 
 const chatPanel = document.getElementById('chatMessagesPanel');
 if (chatPanel) {

@@ -9,11 +9,11 @@ const fmt = (n) => (n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n));
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
 export function setupContextMeter({ getLastPrompt, showModal }) {
-  const bar = $('topBar'), before = $('btnToggleRight');
-  if (!bar) return () => { };
+  const host = $('ctxChipHost') || $('topBar');
+  if (!host) return () => { };
   const chip = el('button', 'ctx-chip');
   chip.title = 'Next prompt size and chat fill. Click for the breakdown.';
-  if (before) bar.insertBefore(chip, before); else bar.appendChild(chip);
+  host.appendChild(chip);
 
   async function update() {
     try {
