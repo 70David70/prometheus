@@ -1,3 +1,4 @@
+// plugins/code-intel/lib/checkers.js
 'use strict';
 // Syntax checkers by file extension. Nothing here runs project code (parse/compile only).
 // To add one, push { exts, run(abs) -> { ok, message?, skipped?, note? } }.

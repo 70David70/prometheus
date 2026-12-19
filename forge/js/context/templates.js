@@ -24,7 +24,7 @@ const cons = (title) => ({ field: 'constraints', title, priority: 3 });
 registerTemplate({
   id: 'agent_start', label: '🤖 Agent: Start / Continue',
   sections: ['role', { text: 'AGENT MODE: You are operating as a manual agent. I will execute your proposed actions, then return action results.' },
-    ...MEM, 'repoMap', cons('CONSTRAINTS'), 'sessionLog', code('RELEVANT CODE'), report('LAST ERROR'), 'rules', 'output', 'tools', 'memoryDue',
+    ...MEM, 'repoMap', cons('CONSTRAINTS'), 'sessionLog', code('RELEVANT CODE'), report('LAST ERROR'), 'environment', 'rules', 'output', 'tools', 'memoryDue',
     goal("USER'S MESSAGE — do what it asks; the memory and log above are background, not a task")]
 });
 

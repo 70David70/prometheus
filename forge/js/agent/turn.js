@@ -2,9 +2,10 @@
 // Structural turn decision (Claude Code idea): the loop continues iff the
 // reply contains executable actions. STATUS is only a hint, never the driver.
 export function hasExecutableActions(p) {
-  const toolCalls = (p && p.agentState && Array.isArray(p.agentState.tool_calls)) ? p.agentState.tool_calls : [];
-  return !!((p && p.files && p.files.length) || (p && p.patches && p.patches.length) ||
-    (p && p.commands && p.commands.length) || toolCalls.length || (p && p.readFiles && p.readFiles.length));
+const toolCalls = (p && p.agentState && Array.isArray(p.agentState.tool_calls)) ? p.agentState.tool_calls : [];
+const runs = (p && p.agentState && Array.isArray(p.agentState.run)) ? p.agentState.run : [];
+return !!((p && p.files && p.files.length) || (p && p.patches && p.patches.length) ||
+(p && p.commands && p.commands.length) || toolCalls.length || runs.length || (p && p.readFiles && p.readFiles.length));
 }
 export function decideTurn(parsed) {
   const p = parsed || {};
@@ -90,4 +91,28 @@ export function taskJournalEntry(journal, files) {
   const out = ['--- ACTIONS THIS TASK ---'];
   if (changed.length) out.push('Files changed: ' + changed.slice(0, 30).join(', ') + (changed.length > 30 ? ' (+' + (changed.length - 30) + ' more)' : ''));
   return out.concat(lines).join('\n');
+}
+
+// ---- HTR-05: report truth (F-088, F-096) ----
+
+// A new typed message starts a new task. Its fields: the trimmed task text and
+// an EMPTY errorLog, so the previous task's failure (DIAGNOSIS REQUIRED) cannot
+// steer it. The session log is history and is deliberately not touched here.
+export function newTaskFields(typed) {
+  return { task: String(typed || '').trim(), errorLog: '' };
+}
+
+// Provenance labels for one command result. [harness] = Prometheus wrote it;
+// [program] = the command's own output. A command that never ran (refused or
+// bridge error) has no program output: its error text is harness text.
+export function reportLabels(r) {
+  const ran = !!(r && r.ran === true);
+  return {
+    command: '[harness] COMMAND: ',
+    exit: '[harness] EXIT CODE: ',
+    stdout: ran ? '[program] STDOUT:' : '[harness] STDOUT (not run):',
+    stderr: ran ? '[program] STDERR:' : '[harness] REFUSED / ERROR (not program output):',
+    checks: '[harness] CHECKS (which annotation failed):',
+    notes: '[harness] FORGE NOTES (Prometheus analysis, not program output):'
+  };
 }

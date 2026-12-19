@@ -12,6 +12,7 @@ export default {
     '--accent-yellow': '#e9a21f', '--accent-orange': '#e8813a', '--bg-code': '#fff0f5',
     '--msg-user-bg': 'linear-gradient(135deg,#ff8fb8,#f06a9f)', '--msg-user-color': '#ffffff', '--msg-user-radius': '22px',
     '--msg-ai-bg': '#ffffff', '--msg-ai-border': '#f1bfd1', '--msg-ai-radius': '20px', '--msg-ai-pad': '12px 16px',
+    '--bg-image': 'radial-gradient(1100px 560px at 88% -8%, #ffe1ec 0%, transparent 62%), radial-gradient(800px 460px at 0% 105%, #ffeaf2 0%, transparent 58%)',
     '--input-radius': '28px', '--input-shadow': '0 10px 30px rgba(226,90,143,.18)'
   },
   attrs: { msg: 'plain', input: 'glow' },

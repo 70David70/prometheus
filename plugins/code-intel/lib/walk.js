@@ -1,3 +1,4 @@
+// plugins/code-intel/lib/walk.js
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -63,7 +64,12 @@ function walk(root, cfg = {}) {
   }
   files.sort((a, b) => (a.rel < b.rel ? -1 : 1));
   cache.set(root, { at: now, files });
-  return files;
+return files;
 }
-
-module.exports = { walk, isDenied };
+// HTR-07b: the 1 s TTL is a perf guard only. A successful /write or /run may have
+// changed the tree, so the hook in server.js busts the cache explicitly.
+function invalidate(root) {
+if (root === undefined) cache.clear();
+else cache.delete(root);
+}
+module.exports = { walk, isDenied, invalidate };

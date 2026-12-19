@@ -52,5 +52,5 @@
     return { title, model: m ? String(m.textContent || '').trim() : '' };
   }
 
-    adapter.hooks = Object.assign(adapter.hooks || {}, { detectSession, pageInfo });
+  adapter.hooks = Object.assign(adapter.hooks || {}, { detectSession, pageInfo });
 })();

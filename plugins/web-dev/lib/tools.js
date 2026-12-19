@@ -80,9 +80,8 @@ async function evalExpect(svc, tabId, expression) {
 async function webOpen(svc, a) {
   let tabId, isNew = false;
   if (a.dir && !a.url) {
-    const fs = require('fs');
     let realDir;
-    try { realDir = fs.realpathSync(String(a.dir)); } catch (e) { throw new Error('dir does not exist: ' + a.dir); }
+    const v = serve.validateDir(a.dir, a.cwd); if (!v.ok) throw new Error(v.reason); realDir = v.real;
     const entry = serve.entries().find(e => e.dir === realDir);
     if (!entry) throw new Error('This folder is not currently served. Call web_serve first, or pass a full url.');
     a.url = entry.url;
@@ -643,7 +642,7 @@ function register(registry) {
 
   reg('web_tabs', 'List the localhost pages that can be inspected (tabId, url, title, attached).', {}, webTabs, true);
   reg('web_open', 'Open a localhost page. Pass url (http://...) OR dir (an absolute path already served by web_serve) OR tabId. Pages opened by url/dir are auto-presented in their own window (once per tab; takes keyboard focus on Wayland; WEBDEV_AUTOPRESENT=0 disables), so you do not need web_present just to show it. Returns tabId PLUS a first snapshot (nodes, text length, console errors, failed requests, overflow) and an empty-page warning — do NOT call web_console/web_layout just to confirm the page loaded. Batch web_serve and web_open in ONE reply by passing the dir to both; stop only if a result surprises you.',
-    { url: { type: 'string' }, dir: { type: 'string', description: 'Absolute path of a folder already served by web_serve.' }, tabId: { type: 'number', description: 'Attach to this existing tab instead of opening a new one.' } }, webOpen);
+    { url: { type: 'string' }, dir: { type: 'string', description: 'Path of a folder already served by web_serve. Relative paths resolve against the project root.' }, cwd: { type: 'string', description: 'Filled in automatically with the project root; used to resolve a relative dir.' }, tabId: { type: 'number', description: 'Attach to this existing tab instead of opening a new one.' } }, webOpen);
   reg('web_console', 'Read the page console: logs, warnings, errors, uncaught exceptions, CSP/CORS messages. Cursor-based.',
     { tabId, since, level: { type: 'string', enum: ['all', 'warn', 'error'] }, limit: { type: 'number' } }, webConsole, true);
   reg('web_network', 'Read network requests of the page. Default only failed (status 400+ or blocked).',

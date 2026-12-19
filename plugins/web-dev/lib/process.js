@@ -6,44 +6,14 @@
 const fs = require('fs');
 const path = require('path');
 const serve = require('./serve');
-
-const DANGEROUS_PATTERNS = [
-  { re: /\bsudo\b/i, why: 'privilege escalation (sudo)' },
-  { re: /\bsu\s/i, why: 'user switch (su)' },
-  { re: /\brm\s+(-\w+\s+)*-\w*r/i, why: 'recursive rm' },
-  { re: /\brm\s+(-\w+\s+)*(~|\$HOME)\b/i, why: 'rm of home directory' },
-  { re: /\brm\s+(-\w+\s+)*\/(\s|$)/i, why: 'rm of root directory' },
-  { re: /\bmkfs/i, why: 'filesystem format (mkfs)' },
-  { re: /\bdd\b/i, why: 'raw disk tool (dd)' },
-  { re: /\b(shred|wipe|scrub)\b/i, why: 'secure erase tool' },
-  { re: /\b(shutdown|reboot|halt|poweroff)\b/i, why: 'power control' },
-  { re: /\bchown\b/i, why: 'ownership change (chown)' },
-  { re: /\bchmod\s+(-\w+\s+)*\d{3,4}\s+(~|\$HOME|\*|\/)/, why: 'chmod on home/root/star' },
-  { re: /\b(useradd|userdel|usermod|passwd)\b/i, why: 'account management' },
-  { re: /\bcrontab\b/i, why: 'scheduled task (crontab)' },
-  { re: /(iptables|nftables|\bufw\b|firewall-cmd)/i, why: 'firewall modification' },
-  { re: /\/dev\/(sd[a-z]|nvme|hd[a-z]|disk|mmcblk|xvd)/i, why: 'raw block device' },
-  { re: /\/etc\/(passwd|shadow|sudoers|hosts)\b/i, why: 'critical system file' },
-  { re: /\/boot\//i, why: 'boot partition' },
-  { re: /\bkill(all)?\s+(-\w+\s+)*1\b/i, why: 'kill PID 1 (init)' },
-  { re: /:\(\)\s*\{/, why: 'fork bomb' },
-  { re: /\b(curl|wget)\b[^|]*\|\s*(ba|z|da)?sh/i, why: 'piping remote script into a shell' },
-  { re: /\bfind\b[^|]*\s-(exec|execdir|ok|okdir|delete)\b/i, why: 'find with -exec/-delete' }
-];
+const { dangerousMatch } = require('../../../shared/command-policy.mjs');
 
 const INSTALL_RE = /\b(?:npm|pnpm|yarn|bun)\s+(?:install|i|ci|add)\b/;
 const ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]/g;
 const URL_RE = /https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)(?:\/[^\s]*)?/;
 const BLOCKED_PORTS = new Set([Number(process.env.QWEN_BRIDGE_PORT) || 4321, Number(process.env.WEBDEV_FIXTURE_PORT) || 4322]);
 
-function checkDangerous(command) {
-  for (const d of DANGEROUS_PATTERNS) {
-    if (d.re.test(command)) {
-      return { ok: false, reason: 'BLOCKED: dangerous pattern (' + d.why + ')' };
-    }
-  }
-  return { ok: true };
-}
+// The corpus lives in shared/command-policy.mjs (HTR-02, F-048).
 
 function readPackage(dir) {
   const file = path.join(dir, 'package.json');
@@ -66,7 +36,7 @@ function packageManager(dir) {
 }
 
 async function processStart(svc, a) {
-  const v = serve.validateDir(a && (a.dir || a.cwd));
+  const v = serve.validateDir(a && (a.dir || a.cwd), a && a.cwd);
   if (!v.ok) throw new Error(v.reason);
   const dir = v.real;
   const script = String((a && a.script) || '').trim();
@@ -81,8 +51,8 @@ async function processStart(svc, a) {
     const body = scripts[name];
     if (typeof body !== 'string') continue;
     const where = name === script ? '' : ' (in the "' + name + '" script that runs with it)';
-    const dang = checkDangerous(body);
-    if (!dang.ok) throw new Error(dang.reason + where);
+    const dang = dangerousMatch(body);
+    if (dang) throw new Error('BLOCKED: dangerous pattern (' + dang.why + ')' + where);
     if (INSTALL_RE.test(body)) throw new Error('Install commands in script body are not allowed' + where + '.');
   }
 

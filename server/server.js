@@ -21,6 +21,7 @@ const BASH = findBash();   // Git Bash on Windows; null on POSIX
 const PORT = Number(process.env.PROMETHEUS_PORT || process.env.QWEN_BRIDGE_PORT) || 4321;
 const registry = new CapabilityRegistry();
 const { configDir } = require('./config-home');
+const { dangerousMatch, parseRmSegment, rmPolicyForCommand, binaryPolicy } = require('../shared/command-policy.mjs');
 const TOKEN_FILE = path.join(configDir(), 'bridge-token');
 
 // ---------- SAFETY LAYER 1: whitelist ----------
@@ -39,39 +40,7 @@ const ALLOWED_PREFIXES = [
 ];
 
 // ---------- SAFETY LAYER 2: dangerous-pattern blocklist ----------
-const DANGEROUS_PATTERNS = [
-  { re: /\bsudo\b/i, why: 'privilege escalation (sudo)' },
-  { re: /(^|\|)\s*su(\s|$)/i, why: 'user switch (su)' },
-  { re: /\brm\s+(-\w+\s+)*-\w*r/i, why: 'recursive rm' },
-  { re: /\brm\s+(-\w+\s+)*(~|\$HOME)\b/i, why: 'rm of home directory' },
-  { re: /\brm\s+(-\w+\s+)*\/(\s|$)/i, why: 'rm of root directory' },
-  { re: /\bmkfs/i, why: 'filesystem format (mkfs)' },
-  { re: /\bdd\s[^|]*\bof=/i, why: 'raw disk tool (dd)' },
-  { re: /\b(shred|wipe|scrub)\b/i, why: 'secure erase tool' },
-  { re: /\b(shutdown|reboot|halt|poweroff)\b/i, why: 'power control' },
-  { re: /\bchown\b/i, why: 'ownership change (chown)' },
-  { re: /\bchmod\s+(-\w+\s+)*\d{3,4}\s+(~|\$HOME|\*|\/)/, why: 'chmod on home/root/star' },
-  { re: /\b(useradd|userdel|usermod|passwd)\b/i, why: 'account management' },
-  { re: /\bcrontab\b/i, why: 'scheduled task (crontab)' },
-  { re: /(iptables|nftables|\bufw\b|firewall-cmd)/i, why: 'firewall modification' },
-  { re: /\/dev\/(sd[a-z]|nvme|hd[a-z]|disk|mmcblk|xvd)/i, why: 'raw block device' },
-  { re: /\/etc\/(passwd|shadow|sudoers|hosts)\b/i, why: 'critical system file' },
-  { re: /\/boot\//i, why: 'boot partition' },
-  { re: /(\.ssh\b|\.gnupg\b|\.aws\b|\.netrc\b|id_(rsa|ed25519|ecdsa)\b|qwen-cockpit|\.prometheus-chrome|\.config\/google-chrome|\.config\/prometheus)/i, why: 'secrets or the Prometheus profile' },
-  { re: /\bkill(all)?\s+(-\w+\s+)*1\b/i, why: 'kill PID 1 (init)' },
-  { re: /:\(\)\s*\{/, why: 'fork bomb' },
-  { re: /\b(curl|wget)\b[^|]*\|\s*(ba|z|da)?sh/i, why: 'piping remote script into a shell' },
-  { re: /\bfind\b[^|]*\s-(exec|execdir|ok|okdir|delete)\b/i, why: 'find with -exec/-delete' }
-];
-
-function checkDangerous(command) {
-  for (const d of DANGEROUS_PATTERNS) {
-    if (d.re.test(command)) {
-      return { ok: false, reason: 'BLOCKED by safety filter (' + d.why + '): ' + command };
-    }
-  }
-  return { ok: true };
-}
+// The corpus lives in shared/command-policy.mjs (HTR-02, F-048).
 
 function ensureToken() {
   try {
@@ -109,31 +78,49 @@ function segmentAllowed(seg) {
   });
 }
 
-function validateCommand(raw) {
-  const command = String(raw || '').trim();
-  if (!command) return { ok: false, reason: 'Empty command.' };
-  const dang = checkDangerous(command);
-  if (!dang.ok) return dang;
-  if (FORBIDDEN_CHARS.test(command)) {
-    return { ok: false, reason: 'Forbidden character ( ; & ` < > or newline ). Redirection and chaining are blocked.' };
-  }
-  if (command.indexOf('$(') !== -1) {
-    return { ok: false, reason: 'Command substitution is not allowed.' };
-  }
-  if (command.indexOf('||') !== -1) {
-    return { ok: false, reason: 'Chaining with || is blocked. Run separate commands.' };
-  }
-  const segments = command.split('|').map(s => s.trim()).filter(Boolean);
-  if (!segments.length) return { ok: false, reason: 'Empty command.' };
-  for (const seg of segments) {
-    if (!segmentAllowed(seg)) {
-      let hint = '';
-      if (/^git\s+-/.test(seg)) hint = ' (git global flags such as -C are not supported: run bare "git <subcommand>"; commands already run in the project folder)';
-      else if (/^git\s/.test(seg)) hint = ' (allowed git subcommands: status, diff, log, branch, add, commit, rm, mv, checkout, stash, show, init, config)';
-      return { ok: false, reason: 'Not whitelisted: ' + seg + hint };
-    }
-  }
-  return { ok: true, command: command };
+// Filesystem facts the pure policy cannot know: symlinks and unresolvable
+// targets fail closed. A missing file with an existing in-scope parent is fine
+// (rm will just report "No such file"); a dangling symlink is refused.
+function rmResolve(abs) {
+try {
+const lst = fs.lstatSync(abs);
+if (lst.isSymbolicLink()) return { isSymlink: true };
+return { real: fs.realpathSync(abs).replace(/\\/g, '/') };
+} catch (e) {
+let probe = abs;
+while (probe && probe !== path.dirname(probe) && !fs.existsSync(probe)) probe = path.dirname(probe);
+try { fs.realpathSync(probe); return { real: null }; } catch (e2) { return { unresolvable: true }; }
+}
+}
+function validateCommand(raw, ctx) {
+const command = String(raw || '').trim();
+if (!command) return { ok: false, reason: 'Empty command.' };
+if (FORBIDDEN_CHARS.test(command)) {
+return { ok: false, reason: 'Forbidden character ( ; & ` < > or newline ). Redirection and chaining are blocked.' };
+}
+if (command.indexOf('$(') !== -1) return { ok: false, reason: 'Command substitution is not allowed.' };
+if (command.indexOf('||') !== -1) return { ok: false, reason: 'Chaining with || is blocked. Run separate commands.' };
+const segments = command.split('|').map(s => s.trim()).filter(Boolean);
+if (!segments.length) return { ok: false, reason: 'Empty command.' };
+const o = ctx || {};
+// rm policy first: it can allow in-project rm that the old corpus blocked,
+// and it hard-blocks the 12.0.3 corpus regardless of any consent.
+const rmp = rmPolicyForCommand(command, o);
+if (rmp.verdict === 'block') return { ok: false, reason: 'BLOCKED by rm policy: ' + rmp.reason };
+if (rmp.verdict === 'root-ask' && o.rmRootConsent !== true) return { ok: false, reason: 'Deleting the project root itself needs explicit consent. Refused.' };
+if (rmp.verdict === 'ask') return { ok: false, reason: 'rm outside the allowed folders needs permission first. ' + rmp.reason };
+for (const seg of segments) {
+if (parseRmSegment(seg)) continue;   // approved by the rm policy above
+const d = dangerousMatch(seg);
+if (d) return { ok: false, reason: 'BLOCKED by safety filter (' + d.why + '): ' + command };
+if (!segmentAllowed(seg)) {
+let hint = '';
+if (/^git\s+-/.test(seg)) hint = ' (git global flags such as -C are not supported: run bare "git <subcommand>"; commands already run in the project folder)';
+else if (/^git\s/.test(seg)) hint = ' (allowed git subcommands: status, diff, log, branch, add, commit, rm, mv, checkout, stash, show, init, config)';
+return { ok: false, reason: 'Not whitelisted: ' + seg + hint };
+}
+}
+return { ok: true, command: command };
 }
 
 function validateCwd(requested) {
@@ -537,36 +524,99 @@ app.post('/write', async (request, reply) => {
 });
 
 app.get('/favicon.ico', async (request, reply) => reply.code(204).send());
+// ---------- HTR-04: argv run (project-built binaries; no shell) ----------
+function clampTimeout(raw) {
+const n = Number(raw);
+if (!Number.isFinite(n) || n <= 0) return 120000;
+return Math.min(Math.max(Math.round(n), 1000), 600000);
+}
+function validateArgv(payload, cwd, extraDirs) {
+const argv = payload.argv;
+if (!Array.isArray(argv) || !argv.length || argv.length > 64) return { ok: false, code: 400, reason: 'argv must be a non-empty array of strings (max 64 entries).' };
+if (argv.some((x) => typeof x !== 'string' || x.indexOf('\0') !== -1)) return { ok: false, code: 400, reason: 'argv entries must be strings without NUL.' };
+if (argv.some((x) => x.length > 8192)) return { ok: false, code: 400, reason: 'An argv entry is too long (max 8192 chars).' };
+if (!argv[0].trim()) return { ok: false, code: 400, reason: 'argv[0] must be the binary path.' };
+const workdirRaw = String(payload.workdir || '.').trim() || '.';
+const workdirAbs = path.isAbsolute(workdirRaw) ? workdirRaw : path.resolve(cwd, workdirRaw);
+let workdir;
+try { workdir = fs.realpathSync(workdirAbs); } catch (e) { return { ok: false, code: 400, reason: 'workdir does not exist: ' + workdirRaw }; }
+if (!fs.statSync(workdir).isDirectory()) return { ok: false, code: 400, reason: 'workdir is not a folder: ' + workdirRaw };
+const binRaw = argv[0];
+const binAbs = path.isAbsolute(binRaw) ? binRaw : path.resolve(workdir, binRaw);
+// Protected-path policy before existence: never probe .git/config/system paths.
+const pol = binaryPolicy({
+path: binAbs, workdir, cwd, allowedDirs: extraDirs, home: os.homedir(),
+appRoot: path.resolve(__dirname, '..'),
+configDirs: [configDir(), path.join(os.homedir(), '.config', 'qwen-cockpit')],
+resolve: (p) => {
+try { return { real: fs.realpathSync(p).replace(/\\/g, '/'), isSymlink: fs.lstatSync(p).isSymbolicLink() }; }
+catch (e) { return {}; }
+}
+});
+if (pol.verdict === 'block') return { ok: false, reason: 'BLOCKED: ' + pol.reason };
+if (pol.verdict === 'ask') return { ok: false, reason: 'Binary is outside the allowed folders. Ask the user to allow its folder first (Settings → Permissions or /add-dir). ' + pol.reason };
+let st;
+try { st = fs.statSync(binAbs); } catch (e) { return { ok: false, code: 400, reason: 'Binary not found: ' + binRaw + '. Build it first, then run it.' }; }
+if (!st.isFile()) return { ok: false, reason: 'Not a file: ' + binRaw };
+const real = fs.realpathSync(binAbs);
+if (process.platform === 'win32') {
+if (!/\.(exe|com)$/i.test(real)) return { ok: false, reason: 'Not an executable file: ' + binRaw + '. On Windows only .exe/.com binaries run in argv mode; use a COMMANDS shell block for scripts (node x.js, bash x.sh).' };
+} else {
+try { fs.accessSync(real, fs.constants.X_OK); } catch (e) { return { ok: false, reason: 'Not executable (no execute permission): ' + binRaw + '. Run: chmod +x ' + binRaw }; }
+}
+const display = argv.map((a) => (/[\s"]/.test(a) ? JSON.stringify(a) : a)).join(' ');
+return { ok: true, exec: { file: real, args: argv.slice(1), workdir }, display };
+}
 
 app.post('/run', async (request, reply) => {
-  const payload = request.body || {};
-  const v = validateCommand(payload.command);
-  if (!v.ok) return reply.code(403).send({ error: v.reason, blocked: true });
-
-  const c = validateCwd(payload.cwd);
-  if (!c.ok) return reply.code(400).send({ error: c.reason });
+const payload = request.body || {};
+const c = validateCwd(payload.cwd);
+if (!c.ok) return reply.code(400).send({ error: c.reason });
+const ad = validateAdditionalDirs(payload.additionalDirectories);
+if (!ad.ok) return reply.code(400).send({ error: ad.reason });
+const timeoutMs = clampTimeout(payload.timeoutMs);
+let exec = null;   // argv mode: { file, args, workdir }
+let v;
+if (payload.argv !== undefined) {
+const r = validateArgv(payload, c.cwd, ad.dirs);
+if (!r.ok) return reply.code(r.code || 403).send({ error: r.reason, blocked: true });
+exec = r.exec;
+c.cwd = r.exec.workdir;
+v = { ok: true, command: r.display };
+} else {
+v = validateCommand(payload.command, {
+cwd: c.cwd, allowedDirs: ad.dirs, home: os.homedir(),
+appRoot: path.resolve(__dirname, '..'),
+configDirs: [configDir(), path.join(os.homedir(), '.config', 'qwen-cockpit')],
+rmRootConsent: payload.rmRootConsent === true, resolve: rmResolve
+});
+if (!v.ok) return reply.code(403).send({ error: v.reason, blocked: true });
+}
 
   const jobId = payload.jobId || 'job_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
 
    return new Promise((resolve) => {
     const isPosix = process.platform !== 'win32';
     let child;
-    try {
-      if (isPosix) {
-        // detached = own process group on POSIX, so the whole tree can be killed.
-        child = spawn(v.command, { shell: true, cwd: c.cwd, detached: true });
-      } else {
-        // Windows: run the SAME POSIX commands through Git Bash (ls, cat, grep, pipes).
-        if (!BASH) {
-          resolve(reply.code(500).send({ error: 'Git for Windows is required to run commands (bash.exe not found). Install it from https://git-scm.com/download/win, then restart Prometheus.' }));
-          return;
-        }
-        child = spawn(BASH, ['-c', v.command], { cwd: c.cwd, detached: false, windowsHide: true });
-      }
-    } catch (e) {
-      resolve(reply.code(500).send({ error: 'Spawn failed: ' + e.message }));
-      return;
-    }
+try {
+if (exec) {
+// argv mode: no shell, so arguments never meet the character filter (HTR-04).
+child = spawn(exec.file, exec.args, { cwd: c.cwd, detached: isPosix, windowsHide: true, shell: false });
+} else if (isPosix) {
+// detached = own process group on POSIX, so the whole tree can be killed.
+child = spawn(v.command, { shell: true, cwd: c.cwd, detached: true });
+} else {
+// Windows: run the SAME POSIX commands through Git Bash (ls, cat, grep, pipes).
+if (!BASH) {
+resolve(reply.code(500).send({ error: 'Git for Windows is required to run commands (bash.exe not found). Install it from https://git-scm.com/download/win, then restart Prometheus.' }));
+return;
+}
+child = spawn(BASH, ['-c', v.command], { cwd: c.cwd, detached: false, windowsHide: true });
+}
+} catch (e) {
+resolve(reply.code(500).send({ error: 'Spawn failed: ' + e.message }));
+return;
+}
 
     // Track running jobs so the UI can send signals (like Ctrl+C)
     runningJobs.set(jobId, { child, isPosix });
@@ -625,7 +675,7 @@ app.post('/run', async (request, reply) => {
     }
 
     const killTree = () => { if (child.pid) killTreeById(child.pid); };
-    const timer = setTimeout(() => { timedOut = true; killTree(); }, 120000);
+    const timer = setTimeout(() => { timedOut = true; killTree(); }, timeoutMs);
 
     // ---- interactive-program detector ----
     const INTERACTIVE_MS = 400, INTERACTIVE_BYTES = 2048, INTERACTIVE_CSI_RATIO = 0.35;
@@ -687,7 +737,7 @@ app.post('/run', async (request, reply) => {
         interactive: isTui,
         brief: isTui ? makeTuiReport(code, csiRatio, interactive) : '',
         stdout: isTui ? '' : captured('stdout'),
-        stderr: isTui ? (timedOut ? '[Prometheus: killed after 120s timeout]' : '') : captured('stderr') + (timedOut ? '\n[Prometheus: killed after 120s timeout]' : ''),
+        stderr: isTui ? (timedOut ? ('[Prometheus: killed after ' + Math.round(timeoutMs / 1000) + 's timeout]') : '') : captured('stderr') + (timedOut ? ('\n[Prometheus: killed after ' + Math.round(timeoutMs / 1000) + 's timeout]') : ''),
         cwd: c.cwd, command: v.command, jobId: jobId,
         bytesReceived: totalBytes
       }));
@@ -753,9 +803,16 @@ app.post('/run/:jobId/signal', async (request, reply) => {
 const FORGE_DIR = path.join(__dirname, '..', 'forge');
 
 app.register(fastifyStatic, {
-  root: FORGE_DIR,
-  prefix: '/',
-  decorateReply: false,
+root: FORGE_DIR,
+prefix: '/',
+decorateReply: false,
+});
+// HTR-02: the shared command policy is browser-importable ESM. Pure logic, no
+// secrets; public like the rest of the static Forge files.
+app.register(fastifyStatic, {
+root: path.join(__dirname, '..', 'shared'),
+prefix: '/shared/',
+decorateReply: false,
 });
 
 // ---------- PLUGIN API ROUTES ----------

@@ -1,4 +1,4 @@
-// plugins/code-intel/project.js
+// plugins/code-intel/lib/project.js
 'use strict';
 const fs = require('fs');
 const path = require('path');

@@ -1,3 +1,4 @@
+// plugins/code-intel/lib/symbols.js
 'use strict';
 
 const indentOf = (l) => { const m = /^[ \t]*/.exec(l)[0]; return m.replace(/\t/g, '  ').length; };

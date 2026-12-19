@@ -458,7 +458,6 @@ globalThis.CockpitAdapters = [];
 (function () {
   const adapter = globalThis.CockpitAdapters.find(a => a.id === 'qwen');
   if (!adapter) return;
-  console.log('[Prometheus] Qwen hooks loaded (model-select v2)');
 
   const KEY = 'prometheus:landing-url:';
   const here = () => location.origin + location.pathname;   // ignore ?query and #hash
@@ -504,65 +503,7 @@ globalThis.CockpitAdapters = [];
     return { title, model: m ? String(m.textContent || '').trim() : '' };
   }
 
-  // ---- model selection: open the selector, find the model by its name (also under "Expand more models"), click it ----
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  async function until(fn, ms, step) {
-    const end = Date.now() + ms;
-    while (Date.now() < end) { let v = null; try { v = fn(); } catch (e) { } if (v) return v; await sleep(step || 100); }
-    return null;
-  }
-  const low = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
-  function hover(el) {
-    const r = el.getBoundingClientRect();
-    const o = { bubbles: true, cancelable: true, composed: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
-    for (const t of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove']) {
-      try { el.dispatchEvent(t.startsWith('pointer') ? new PointerEvent(t, Object.assign({ pointerId: 1, pointerType: 'mouse' }, o)) : new MouseEvent(t, o)); } catch (e) { }
-    }
-  }
-  const closeMenus = () => { try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true })); } catch (e) { } };
-
-    async function selectModel(ctx, want) {
-    const D = ctx.D;
-    const log = ctx.log || (() => { });
-    log('selectModel: asked for "' + want + '"');
-    const target = low(want);
-    if (!target) return { ok: false, error: 'No model was named.' };
-    const triggerText = () => { const el = D.queryAll('.wms-trigger__text').find((e) => vis(D, e)); return el ? String(el.textContent || '').trim() : ''; };
-    if (low(triggerText()) === target) return { ok: true, model: triggerText(), unchanged: true };
-
-    const trigger = D.queryAll('.wms-trigger').find((e) => vis(D, e));
-    if (!trigger) return { ok: false, error: 'The model selector was not found on the page.' };
-    const options = () => D.queryAll('.wms-list__item[role="option"]').filter((e) => vis(D, e));
-    const findOpt = () => options().find((o) => { const n = o.querySelector('.wms-list__name-text'); return n && low(n.textContent) === target; });
-
-    // A plain .click() is what the page's own handler answers (verified by hand) and it is
-    // instant. realClick is only a fallback: it is slow in a background tab and can toggle shut.
-    try { trigger.click(); } catch (e) { }
-    if (!(await until(() => options().length, 2000, 100))) {
-      await D.realClick(trigger);
-      if (!(await until(() => options().length, 3000, 100))) { closeMenus(); return { ok: false, error: 'The model list did not open.' }; }
-    }
-
-    let opt = findOpt();
-    if (!opt) {   // not in the main list: it may be under "Expand more models" (opens on hover)
-      const more = D.queryAll('.wms-more-entry').find((e) => vis(D, e));
-      if (more) {
-        hover(more);
-        opt = await until(findOpt, 1500, 100);
-        if (!opt) { try { more.click(); } catch (e) { } opt = await until(findOpt, 1500, 100); }
-      }
-    }
-    if (!opt) { closeMenus(); return { ok: false, error: 'The AI page has no model called "' + want + '".' }; }
-
-    try { opt.click(); } catch (e) { }
-    let done = await until(() => low(triggerText()) === target, 2500, 100);
-    if (!done) { await D.realClick(opt); done = await until(() => low(triggerText()) === target, 3000, 100); }
-    if (!done) { closeMenus(); return { ok: false, error: 'The AI page did not switch to "' + want + '".' }; }
-    log('selectModel: now using "' + triggerText() + '"');
-    return { ok: true, model: triggerText() };
-  }
-
-  adapter.hooks = Object.assign(adapter.hooks || {}, { detectSession, pageInfo, selectModel });
+  adapter.hooks = Object.assign(adapter.hooks || {}, { detectSession, pageInfo });
 })();
 
 })();
@@ -1525,12 +1466,23 @@ if (md) textForCheck = md;
 }
     const structurallyCompleteCheck = isStructurallyComplete(textForCheck);
 
-    // If we have virtualized blocks and the text is stable, FORCE completion
-    // even if the structural check fails (which it will on truncated text).
-    // This prevents the 15-minute hang.
-    const forceComplete = hasVirtualized && stableFor >= SETTLE_MS * 2;
+    // A virtualised block only renders its visible lines. Trusting the text is safe
+    // ONLY when every such block was recovered in full. Otherwise the reply would be
+    // reported complete while a file is silently cut short (F-087).
+    const virtualCount = countVirtualized(root);
+    const recoveredCount = (pending.codeOverrides && pending.codeOverrides.size) || 0;
+    const recoveryComplete = virtualCount > 0 && recoveredCount >= virtualCount;
+    const truncatedRisk = virtualCount > 0 && !recoveryComplete;
+    const forceComplete = recoveryComplete && stableFor >= SETTLE_MS * 2;
 
-    if (!sig.any && haveNewContent && pastMinimum && stableFor >= settleNeeded && (structurallyCompleteCheck || forceComplete)) {
+    if (truncatedRisk && pending.recoveryDone && !sig.any && haveNewContent && stableFor >= SETTLE_MS * 2) {
+      return finish('partial',
+        'A code block on the page is virtualised and only ' + recoveredCount + ' of ' + virtualCount +
+        ' block(s) could be recovered in full. The reply may be cut short, so it was NOT reported complete.',
+        text, 'virtualised-unrecovered');
+    }
+
+    if (!sig.any && haveNewContent && pastMinimum && stableFor >= settleNeeded && !truncatedRisk && (structurallyCompleteCheck || forceComplete)) {
       return finish('complete', '', text, marker ? 'marker:' + marker : 'stability:' + stableFor + 'ms' + (forceComplete && !structurallyCompleteCheck ? ' (virtualized-forced)' : ''));
     }
 
@@ -1538,7 +1490,7 @@ if (md) textForCheck = md;
     // settled: trust it, even when the structure check is unhappy (a plain answer with no MACHINE BLOCK, an
     // unclosed fence). Waiting for the 15-minute cap helps nobody.
     const footerDone = !!(S.finalFooter && S.finalFooter.length && root && D.firstVisible(S.finalFooter, root));
-    if (footerDone && !sig.stop && haveNewContent && pastMinimum && !pending.recovering && stableFor >= SETTLE_MS * 2) {
+    if (footerDone && !sig.stop && haveNewContent && pastMinimum && !pending.recovering && !truncatedRisk && stableFor >= SETTLE_MS * 2) {
       return finish('complete', '', text, 'page-footer:' + stableFor + 'ms');
     }
     if (elapsed > 30000 && Date.now() - (pending.lastDiagAt || 0) > 30000) {
@@ -1638,6 +1590,16 @@ if (md) textForCheck = md;
           else resolve({ ok: false, error: 'paste fallback failed: ' + (e && e.message) });
         });
       });
+  }
+
+  function countVirtualized(root) {
+    let n = 0;
+    for (const content of contentNodes(root)) {
+      for (const p of D.queryAll('pre', content)) {
+        if (p.querySelector('.view-lines, [class*="view-lines"]')) n++;
+      }
+    }
+    return n;
   }
 
   function hasVirtualizedCode(root) {
@@ -2176,14 +2138,6 @@ if (p.querySelector('.view-lines, [class*="view-lines"]')) pres.push(p);
       return;
     }
 
-    if (msg.action === 'SELECT_MODEL') {
-      if (!(adapter.hooks && adapter.hooks.selectModel)) { sendResponse({ ok: false, error: 'This provider cannot switch models.' }); return; }
-      if (pending || injecting) { sendResponse({ ok: false, error: 'The AI is busy. Wait for it to finish, then pick the model again.' }); return; }
-      adapter.hooks.selectModel({ D, S, adapter, log, warn }, String(msg.model || ''))
-        .then(sendResponse, (e) => sendResponse({ ok: false, error: e.message }));
-      return true; // async
-    }
-
     if (msg.action === 'NEW_CHAT') {
       if (adapter.hooks && adapter.hooks.startNewChat) {
         const ctx = {
@@ -2451,7 +2405,7 @@ if (p.querySelector('.view-lines, [class*="view-lines"]')) pres.push(p);
     return true;
   }
 
-  async function setupOnce(project) {
+  async function setupOnce(project, force) {
     report('loading', 'Waiting for the chat page to settle');
     const composer = await waitFor(() => D.firstVisible(S.composer), 40000);
     if (!composer) { report('failed', 'Chat input never appeared.'); return; }
@@ -2471,9 +2425,21 @@ if (p.querySelector('.view-lines, [class*="view-lines"]')) pres.push(p);
       if (!item) { report('failed', 'Could not create or find project.'); return; }
     }
 
-    if (isProjectSelected(project)) {
-      report('ready', 'Project "' + project + '" is already open and ready');
-      return;
+    if (isProjectSelected(project) && !force) {
+    report('ready', 'Project "' + project + '" is already open and ready');
+    return;
+    }
+    if (isProjectSelected(project) && force) {
+    // New Forge chat while already in this project: re-open it to reach the new-chat landing.
+    report('selecting', 'Re-opening project "' + project + '" for a fresh chat');
+    const beforeUrl0 = location.href;
+    const row0 = findProjectItem(project);
+    const target0 = row0 && (row0.querySelector(PROJ.itemText) || row0);
+    if (target0) await realClick(target0);
+    const fresh = await waitFor(() => location.href !== beforeUrl0 || D.collectVisible(S.assistantRoot).length === 0, 5000, 150);
+    if (fresh) report('ready', 'Project "' + project + '" is open and ready');
+    else report('failed', 'Re-opening the project did not return to a new chat.');
+    return;
     }
 
         report('selecting', 'Opening project "' + project + '"');
@@ -2512,9 +2478,9 @@ if (p.querySelector('.view-lines, [class*="view-lines"]')) pres.push(p);
   let running = false;
   let want = null;
 
-  async function runSetup(project) {
-    want = { project: project };
-    if (running) return;
+  async function runSetup(project, force) {
+  want = { project: project, force: !!force };
+  if (running) return;
     running = true;
     try {
       while (want) {
@@ -2523,7 +2489,7 @@ if (p.querySelector('.view-lines, [class*="view-lines"]')) pres.push(p);
         for (let attempt = 1; attempt <= 3; attempt++) {
           softFail = attempt < 3;
           lastSoftFail = '';
-          try { await setupOnce(w.project); }
+          try { await setupOnce(w.project, w.force); }
           catch (e) { report('failed', 'Dock error: ' + e.message); }
           if (!lastSoftFail) break;      // finished, or the final failure was reported
           if (want) break;               // a newer request arrived: run that instead
@@ -2537,8 +2503,8 @@ if (p.querySelector('.view-lines, [class*="view-lines"]')) pres.push(p);
 
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg && msg.action === 'DOCK_SETUP') {
-      runSetup(String(msg.project || ''));
-      sendResponse({ ok: true });
+    runSetup(String(msg.project || ''), !!msg.force);
+    sendResponse({ ok: true });
     }
   });
 

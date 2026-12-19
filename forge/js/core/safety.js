@@ -3,23 +3,7 @@
 // Evaluates actions for danger level in auto mode
 
 import { isAbsolutePath, pathInside } from './paths.js';
-
-// Commands that ALWAYS require approval, even in auto mode
-const DANGEROUS_COMMANDS = [
-  { re: /\brm\s+(-\w+\s+)*-\w*r/i, why: 'recursive rm' },
-  { re: /\brm\s+(-\w+\s+)*(~|\$HOME)\b/i, why: 'rm of home directory' },
-  { re: /\brm\s+(-\w+\s+)*\/(\s|$)/i, why: 'rm of root directory' },
-  { re: /\brm\s+(-\w+\s+)*\/etc\b/i, why: 'rm of /etc' },
-  { re: /\brm\s+(-\w+\s+)*\/usr\b/i, why: 'rm of /usr' },
-  { re: /\brm\s+(-\w+\s+)*\/var\b/i, why: 'rm of /var' },
-  { re: /\bsudo\b/i, why: 'privilege escalation' },
-  { re: /(^|\|)\s*su(\s|$)/i, why: 'user switch' },
-  { re: /\bmkfs/i, why: 'filesystem format' },
-  { re: /\bdd\s[^|]*\bof=/i, why: 'raw disk tool' },
-  { re: /\b(shred|wipe|scrub)\b/i, why: 'secure erase' },
-  { re: /\bchmod\s+(-\w+\s+)*\d{3,4}\s+(~|\$HOME|\*|\/)/, why: 'chmod on home/root/star' },
-  { re: /\bchown\b/i, why: 'ownership change' },
-];
+import { dangerousMatch, rmPolicyForCommand } from '../../../shared/command-policy.mjs';
 
 // A tool call can succeed at the HTTP level and still report failure in its payload
 // (web_eval {ok:false}, web_scenario {passed:false}, web_wait_for {satisfied:false} ...).
@@ -48,24 +32,22 @@ const READ_ONLY_TOOLS = [
  * @param {string[]} allowedDirs - list of allowed directories (project root + additional)
  * @returns {{allowed: boolean, reason: string, danger: 'low'|'medium'|'high'}}
  */
-export function classifyAction(action, allowedDirs) {
-  if (!action || !action.type) {
-    return { allowed: false, reason: 'Invalid action', danger: 'high' };
-  }
-
-  // Commands: check against dangerous patterns
-  if (action.type === 'command' && action.command) {
-    for (const d of DANGEROUS_COMMANDS) {
-      if (d.re.test(action.command)) {
-        return { 
-          allowed: false, 
-          reason: `Dangerous command: ${d.why}`, 
-          danger: 'high' 
-        };
-      }
-    }
-    return { allowed: true, reason: 'Safe command', danger: 'low' };
-  }
+export function classifyAction(action, allowedDirs, ctx) {
+if (!action || !action.type) {
+return { allowed: false, reason: 'Invalid action', danger: 'high' };
+}
+// Commands: the rm policy decides first (HTR-03); the corpus covers the rest.
+if (action.type === 'command' && action.command) {
+const c = ctx || {};
+const rmp = rmPolicyForCommand(action.command, { cwd: c.projectRoot, projectRoot: c.projectRoot, allowedDirs, home: c.home });
+if (rmp.verdict === 'block') return { allowed: false, reason: 'Dangerous command: ' + rmp.reason, danger: 'high', rm: 'block' };
+if (rmp.verdict === 'root-ask') return { allowed: false, reason: rmp.reason, danger: 'high', rm: 'root-ask' };
+if (rmp.verdict === 'ask') return { allowed: false, reason: rmp.reason, danger: 'medium', rm: 'ask', rmTargets: rmp.targets };
+if (rmp.verdict === 'allow') return { allowed: true, reason: 'rm inside the project', danger: 'low', rm: 'allow' };
+const d = dangerousMatch(action.command);
+if (d) return { allowed: false, reason: `Dangerous command: ${d.why}`, danger: 'high' };
+return { allowed: true, reason: 'Safe command', danger: 'low' };
+}
 
   // Tools: check if read-only
   if (action.type === 'tool' && action.toolName) {

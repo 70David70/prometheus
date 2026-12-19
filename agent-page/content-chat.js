@@ -487,12 +487,23 @@ if (md) textForCheck = md;
 }
     const structurallyCompleteCheck = isStructurallyComplete(textForCheck);
 
-    // If we have virtualized blocks and the text is stable, FORCE completion
-    // even if the structural check fails (which it will on truncated text).
-    // This prevents the 15-minute hang.
-    const forceComplete = hasVirtualized && stableFor >= SETTLE_MS * 2;
+    // A virtualised block only renders its visible lines. Trusting the text is safe
+    // ONLY when every such block was recovered in full. Otherwise the reply would be
+    // reported complete while a file is silently cut short (F-087).
+    const virtualCount = countVirtualized(root);
+    const recoveredCount = (pending.codeOverrides && pending.codeOverrides.size) || 0;
+    const recoveryComplete = virtualCount > 0 && recoveredCount >= virtualCount;
+    const truncatedRisk = virtualCount > 0 && !recoveryComplete;
+    const forceComplete = recoveryComplete && stableFor >= SETTLE_MS * 2;
 
-    if (!sig.any && haveNewContent && pastMinimum && stableFor >= settleNeeded && (structurallyCompleteCheck || forceComplete)) {
+    if (truncatedRisk && pending.recoveryDone && !sig.any && haveNewContent && stableFor >= SETTLE_MS * 2) {
+      return finish('partial',
+        'A code block on the page is virtualised and only ' + recoveredCount + ' of ' + virtualCount +
+        ' block(s) could be recovered in full. The reply may be cut short, so it was NOT reported complete.',
+        text, 'virtualised-unrecovered');
+    }
+
+    if (!sig.any && haveNewContent && pastMinimum && stableFor >= settleNeeded && !truncatedRisk && (structurallyCompleteCheck || forceComplete)) {
       return finish('complete', '', text, marker ? 'marker:' + marker : 'stability:' + stableFor + 'ms' + (forceComplete && !structurallyCompleteCheck ? ' (virtualized-forced)' : ''));
     }
 
@@ -500,7 +511,7 @@ if (md) textForCheck = md;
     // settled: trust it, even when the structure check is unhappy (a plain answer with no MACHINE BLOCK, an
     // unclosed fence). Waiting for the 15-minute cap helps nobody.
     const footerDone = !!(S.finalFooter && S.finalFooter.length && root && D.firstVisible(S.finalFooter, root));
-    if (footerDone && !sig.stop && haveNewContent && pastMinimum && !pending.recovering && stableFor >= SETTLE_MS * 2) {
+    if (footerDone && !sig.stop && haveNewContent && pastMinimum && !pending.recovering && !truncatedRisk && stableFor >= SETTLE_MS * 2) {
       return finish('complete', '', text, 'page-footer:' + stableFor + 'ms');
     }
     if (elapsed > 30000 && Date.now() - (pending.lastDiagAt || 0) > 30000) {
@@ -600,6 +611,16 @@ if (md) textForCheck = md;
           else resolve({ ok: false, error: 'paste fallback failed: ' + (e && e.message) });
         });
       });
+  }
+
+  function countVirtualized(root) {
+    let n = 0;
+    for (const content of contentNodes(root)) {
+      for (const p of D.queryAll('pre', content)) {
+        if (p.querySelector('.view-lines, [class*="view-lines"]')) n++;
+      }
+    }
+    return n;
   }
 
   function hasVirtualizedCode(root) {
@@ -1137,7 +1158,7 @@ if (p.querySelector('.view-lines, [class*="view-lines"]')) pres.push(p);
       }
       return;
     }
-    
+
     if (msg.action === 'NEW_CHAT') {
       if (adapter.hooks && adapter.hooks.startNewChat) {
         const ctx = {

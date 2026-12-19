@@ -10,6 +10,7 @@ import { getAdditionalDirs, isReadAllowed, getReadAccessDirs, getPermissionMode 
 import { isAbsolutePath, normalizePath, stripTrailingSlash, pathInside } from '../core/paths.js';
 import { askOutsidePermission } from '../ui/consent.js';
 import { getProjectPath } from '../core/project.js';
+import { TOKEN_PATH_HINT } from '../core/brand.js';
 
 const SETTINGS_KEY = "qwen-cockpit-settings";
 
@@ -213,14 +214,50 @@ export function newJobId() {
 }
 
 // POST /run. Returns { res, data } so callers can inspect the HTTP status.
-export async function postRun(command, cwd, jobId) {
-    const res = await fetch(bridgeSettings.url + "/run", {
-        method: "POST",
-        headers: bridgeHeaders(),
-        body: JSON.stringify({ command: command, cwd: cwd, jobId: jobId })
-    });
-    const data = await res.json();
-    return { res, data };
+// HTR-04: per-project command timeout (Settings → Automation), default 120 s.
+const RUN_TIMEOUT_KEY = 'prometheus-run-timeout';
+export function getRunTimeout() {
+try {
+const map = JSON.parse(localStorage.getItem(RUN_TIMEOUT_KEY) || '{}') || {};
+const v = Number(map[getProjectPath()]);
+if (Number.isFinite(v) && v >= 1000 && v <= 600000) return v;
+} catch (e) { }
+return 120000;
+}
+export function setRunTimeout(ms) {
+const v = Math.min(Math.max(Math.round(Number(ms) || 120000), 1000), 600000);
+let map = {};
+try { map = JSON.parse(localStorage.getItem(RUN_TIMEOUT_KEY) || '{}') || {}; } catch (e) { }
+map[getProjectPath()] = v;
+try { localStorage.setItem(RUN_TIMEOUT_KEY, JSON.stringify(map)); } catch (e) { }
+return v;
+}
+export async function postRun(command, cwd, jobId, opts) {
+const o = opts || {};
+const body = { command: command, cwd: cwd, jobId: jobId, additionalDirectories: getAdditionalDirs(), timeoutMs: o.timeoutMs || getRunTimeout() };
+if (o.rmRootConsent === true) body.rmRootConsent = true;   // HTR-03: only lifts the project-root ask, never a hard block
+const res = await fetch(bridgeSettings.url + "/run", {
+method: "POST",
+headers: bridgeHeaders(),
+body: JSON.stringify(body)
+});
+const data = await res.json();
+return { res, data };
+}
+// HTR-04: argv run. Arguments never meet the shell character filter.
+export async function postRunBinary(argv, workdir, jobId, opts) {
+const o = opts || {};
+const body = {
+argv: argv, workdir: workdir || '.', cwd: getProjectPath(), jobId: jobId,
+additionalDirectories: getAdditionalDirs(), timeoutMs: o.timeoutMs || getRunTimeout()
+};
+const res = await fetch(bridgeSettings.url + "/run", {
+method: "POST",
+headers: bridgeHeaders(),
+body: JSON.stringify(body)
+});
+const data = await res.json();
+return { res, data };
 }
 
 export async function fetchTools() {
@@ -284,7 +321,7 @@ export async function checkBridgeConnection(quiet, force) {
         if (authRes.status === 401) {
             throw new Error(
                 "Bridge rejected the token. Copy the current token " +
-                "from ~/.config/qwen-cockpit/bridge-token into Forge."
+                "from " + TOKEN_PATH_HINT + " into Forge."
             );
         }
 
@@ -336,7 +373,7 @@ export async function executeCommand(command) {
     saveSettings();
 
     if (!(await checkBridgeConnection(true))) {
-        alert("Bridge is offline or the token is missing.\n\nPrometheus starts the bridge by itself. Restart the app, then open Settings and click Test bridge. The token must match ~/.config/qwen-cockpit/bridge-token.");
+        alert("Bridge is offline or the token is missing.\n\nPrometheus starts the bridge by itself. Restart the app, then open Settings and click Test bridge. The token must match " + TOKEN_PATH_HINT);
         return;
     }
 
@@ -358,7 +395,7 @@ export async function executeCommand(command) {
         if (res.status === 401) {
             rejectTerminalStart(jobId, "Bridge rejected the token.");
 
-            alert("Bridge rejected the token.\n\nGet it with:\ncat ~/.config/qwen-cockpit/bridge-token");
+            alert("Bridge rejected the token.\n\nGet it with:\ncat " + TOKEN_PATH_HINT);
             return;
         }
 

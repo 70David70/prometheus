@@ -97,7 +97,7 @@ function pickBuild(real, fw) {
 }
 
 function projectInfo(a) {
-  const v = serve.validateDir(a && (a.dir || a.cwd));
+  const v = serve.validateDir(a && (a.dir || a.cwd), a && a.cwd);
   if (!v.ok) throw new Error(v.reason);
   const real = v.real;
   const pkg = readPackage(real);

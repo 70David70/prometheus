@@ -9,6 +9,7 @@ import { bridgeSettings, bridgeHeaders } from '../agent/bridge.js';
 import { getAdditionalDirs, getReadAccessDirs } from './permissions.js';
 import { isAbsolutePath, normalizePath, stripTrailingSlash, pathInside } from './paths.js';
 import { getProjectPath, getProjectName } from './project.js';
+import { fileStats, compareWrite } from './write-stats.js';
 
 let projectDirHandle = null;
 
@@ -279,6 +280,16 @@ async function writeFileByHandle(path, content) {
   window.CockpitAPI.emit('fileWritten', { path: parts.join("/"), content: content });
 
   return parts.join("/");
+}
+
+// Write, then read back and compare. A mismatch is a failure, never a tick.
+export async function writeFileVerified(path, content) {
+  const text = String(content == null ? '' : content);
+  const written = await writeFileByPath(path, text);
+  let actual = null;
+  try { actual = await readFileByPath(path); } catch (e) { actual = null; }
+  const cmp = compareWrite(text, actual);
+  return { path: written || path, stats: fileStats(text), cmp, ok: cmp.state !== 'mismatch' };
 }
 
 export async function readFileByPath(path) {

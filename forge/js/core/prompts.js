@@ -28,7 +28,7 @@ export function newChatNotice() {
   return [
     '=== NEW CHAT ===',
     'This is a NEW chat session. You have no memory of earlier conversations about this project.',
-    'The project memory below was loaded from PROMETHEUS.md, and the SESSION LOG lists what has already been done. Do not redo finished work; continue from the log.',
+    'The project memory below was loaded from PROMETHEUS.md, and the SESSION LOG lists what has already been done. They are background only: do not redo finished work, and do only what the user message at the end asks.',
     '', ''
   ].join('\n');
 }

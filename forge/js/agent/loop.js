@@ -6,7 +6,8 @@ import { $, toast, sleep, setTransport, updateLoopStatus } from '../ui/dom.js';
 import { scheduleSave } from '../core/state.js';
 import { workspaceStore } from '../core/store.js';
 import { buildPrompt } from '../core/prompts.js';
-import { ensureProjectDir, writeFileByPath, applyPatch, readFileByPath } from '../core/filesystem.js';
+import { ensureProjectDir, writeFileByPath, writeFileVerified, applyPatch, readFileByPath } from '../core/filesystem.js';
+import { receiptLine } from '../core/write-stats.js';
 import { recordChange } from '../core/changes.js';
 import { executeTool } from './bridge.js';
 import { sendPrompt } from './transport.js';
@@ -17,7 +18,8 @@ import { askOutsidePermission } from '../ui/consent.js';
 import { clipOutput, clipToolResult, clipLogEntry } from '../context/budget.js';
 import { getContextSettings } from '../context/settings.js';
 import { prepareToolArgs, runDiagnostics, touchFile } from '../context/retrieval.js';
-import { isNotableCommand, journalLine } from './turn.js';
+import { isNotableCommand, journalLine, reportLabels } from './turn.js';
+import { binaryPolicy } from '../../../shared/command-policy.mjs';
 
 export const loopState = {
   enabled: false,
@@ -78,13 +80,39 @@ export function stopLoop(reason) {
  * ask the user (Phase 18); dangerous commands are refused in both modes.
  */
 async function checkPermission(action) {
-  const mode = getPermissionMode();
-  const allowedDirs = getAllowedDirs();
-  const classification = classifyAction(action, allowedDirs);
-
-  if (mode === 'auto') {
-    return { allowed: classification.allowed, reason: classification.reason };
-  }
+const mode = getPermissionMode();
+const allowedDirs = getAllowedDirs();
+const projectRoot = String(workspaceStore.get().projectPath || '').trim();
+const classification = classifyAction(action, allowedDirs, { projectRoot });
+// HTR-03: deleting the project root itself always asks once, in every mode.
+if (action.type === 'command' && classification.rm === 'root-ask') {
+const ok = confirm('Delete the PROJECT ROOT itself?\n\n' + (projectRoot || '(project folder)') + '\n\nThis removes the whole project folder and cannot be undone.');
+return ok
+? { allowed: true, reason: 'User confirmed project-root deletion', rmRootConsent: true }
+: { allowed: false, reason: 'User refused project-root deletion' };
+}
+// HTR-03: an out-of-project rm asks in Ask mode and remembers the folder (B3).
+if (action.type === 'command' && classification.rm === 'ask' && mode === 'manual') {
+for (const t of (classification.rmTargets || [])) {
+const ok = await askOutsidePermission('rm', t);
+if (!ok) return { allowed: false, reason: 'User refused the out-of-project rm: ' + t };
+}
+return { allowed: true, reason: 'User approved and remembered the folder' };
+}
+// HTR-04: a project binary outside the allowed folders asks (manual) or is refused (auto).
+if (action.type === 'binary') {
+const pol = binaryPolicy({ path: action.path, workdir: action.workdir, cwd: projectRoot, projectRoot, allowedDirs });
+if (pol.verdict === 'block') return { allowed: false, reason: pol.reason };
+if (pol.verdict === 'ask') {
+if (mode === 'auto') return { allowed: false, reason: 'Binary is outside the allowed folders (Auto mode refuses): ' + action.path };
+const ok = await askOutsidePermission('run', action.path);
+return ok ? { allowed: true, reason: 'User approved and remembered the folder' } : { allowed: false, reason: 'User refused the out-of-project binary: ' + action.path };
+}
+return { allowed: true, reason: 'Binary inside the project' };
+}
+if (mode === 'auto') {
+return { allowed: classification.allowed, reason: classification.reason };
+}
 
   // Manual mode: an out-of-project write/patch asks the user.
   if (action.type === 'write' || action.type === 'patch') {
@@ -189,9 +217,9 @@ async function loopWriteFiles(files) {
     try { before = await readFileByPath(f.filename); }
     catch (e) { if (!/not found|ENOENT|no such file/i.test(String((e && e.message) || ''))) known = false; }
     try {
-      await writeFileByPath(f.filename, f.code);
-      results.push({ path: f.filename, ok: true });
-      recordChange({ path: f.filename, kind: 'write', before, after: f.code, known });
+      const w = await writeFileVerified(f.filename, f.code);
+      results.push({ path: f.filename, ok: w.ok, stats: w.stats, cmp: w.cmp, error: w.ok ? '' : w.cmp.reason });
+      if (w.ok) recordChange({ path: f.filename, kind: 'write', before, after: f.code, known });
     }
     catch (e) { results.push({ path: f.filename, ok: false, error: e.message }); }
   }
@@ -241,7 +269,7 @@ break;
     }
 
     updateLoopStatus("Running: " + cmd);
-    const res = await window.CockpitAPI.runCommand(cmd, { silent: true });
+const res = await window.CockpitAPI.runCommand(cmd, { silent: true, rmRootConsent: check.rmRootConsent === true });
     const blocked = res.blocked === true;
     const failed = blocked || (res.error !== undefined && res.code === undefined);
 
@@ -287,6 +315,57 @@ await sleep(300);
 if (!ok) { skipped = commands.slice(i + 1).map(commandText); break; }   // a later step must not run on top of a failed one
   }
   return { ok: results.every(r => r.ok), results, skipped };
+}
+const runDisplay = (r) => (Array.isArray(r && r.argv) ? r.argv.join(' ') : String((r && r.argv) || ''));
+async function loopRunBinaries(runs) {
+const results = [];
+let skipped = [];
+for (let i = 0; i < runs.length; i++) {
+const r = runs[i] || {};
+const argv = Array.isArray(r.argv) ? r.argv.map(String) : [];
+const display = argv.join(' ');
+if (!argv.length || !argv[0].trim()) {
+results.push({ command: '(empty run)', code: -1, ok: false, stderr: 'A run entry needs argv: ["./binary", "arg", ...].', blocked: true, ran: false });
+skipped = runs.slice(i + 1).map(runDisplay);
+break;
+}
+const expect = r.expect !== undefined ? r.expect : 0;
+const verify = r.verify || null;
+const check = await checkPermission({ type: 'binary', path: argv[0], workdir: r.workdir || '.' });
+if (!check.allowed) {
+results.push({ command: display, code: -1, ok: false, stderr: 'Permission denied: ' + check.reason, blocked: true, ran: false });
+loopState.taskJournal.push(journalLine(display, -1, false) + ' [refused]');
+skipped = runs.slice(i + 1).map(runDisplay);
+break;
+}
+updateLoopStatus('Running: ' + display);
+const res = await window.CockpitAPI.runBinary(argv, { workdir: r.workdir || '.', timeoutMs: r.timeoutMs, silent: true });
+const blocked = res.blocked === true;
+const failed = blocked || (res.error !== undefined && res.code === undefined);
+let ok = false, exitOk = false, verifyFailed = false;
+const interactive = !failed && res.interactive === true;
+if (interactive) ok = true;
+else if (!failed) {
+exitOk = expect === -1 ? res.code !== 0 : res.code === expect;
+ok = exitOk;
+if (ok && verify) {
+const output = (res.stdout || '') + '\n' + (res.stderr || '');
+if (!output.toLowerCase().includes(String(verify).toLowerCase())) { ok = false; verifyFailed = true; }
+}
+}
+results.push({
+command: display,
+code: failed ? -1 : (interactive ? 0 : res.code),
+interactive: interactive, brief: String(res.brief || ''),
+expected: expect, verify: verify, exitOk: exitOk, ran: !failed && !interactive, verifyFailed: verifyFailed,
+stdout: res.stdout || '', stderr: res.stderr || res.error || '',
+blocked: blocked, ok: ok
+});
+loopState.taskJournal.push(journalLine(display, failed ? -1 : (interactive ? 0 : res.code), ok));
+await sleep(300);
+if (!ok) { skipped = runs.slice(i + 1).map(runDisplay); break; }
+}
+return { ok: results.every(r => r.ok), results, skipped };
 }
 
 async function loopExecuteTools(toolCalls) {
@@ -359,7 +438,8 @@ const okW = wr.results.filter(r => r.ok);
 loopState.taskMutations += okW.length;
 loopState.taskFiles.push(...okW.map(r => r.path));
 if (okW.length) loopState.memorySaved = false;   // changes made after an earlier save need saving again
-    reportParts.push("FILES WRITTEN:\n" + wr.results.map(r => {
+    reportParts.push("[harness] FILES WRITTEN:\n" + wr.results.map(r => {
+      if (r.stats && r.cmp) return receiptLine(r.path, r.stats, r.cmp);
       if (r.ok) return "  ✓ " + r.path;
       const hint = /no such file|ENOENT/i.test(r.error) ? " [HINT: Parent directory might not exist. Create it first.]" :
         /permission/i.test(r.error) ? " [HINT: Permission denied.]" : "";
@@ -376,7 +456,7 @@ const okP = pr.results.filter(r => r.ok);
 loopState.taskMutations += okP.length;
 loopState.taskFiles.push(...okP.map(r => r.path));
 if (okP.length) loopState.memorySaved = false;
-    reportParts.push("PATCHES APPLIED:\n" + pr.results.map(r => {
+    reportParts.push("[harness] PATCHES APPLIED:\n" + pr.results.map(r => {
       if (r.ok) return "  ✓ " + r.path;
       const hint = /hidden|dot file/i.test(r.error) ? " [HINT: dot files cannot be read for patching. Send the whole file in a FILES block instead.]" :
         /more than one place/i.test(r.error) ? " [HINT: include more neighbouring lines so the FIND text is unique.]" :
@@ -391,7 +471,7 @@ if (okP.length) loopState.memorySaved = false;
   if (touched.length) {
     touched.forEach(touchFile);
     const diag = await runDiagnostics(touched);
-    if (diag) reportParts.push(diag);
+    if (diag) reportParts.push("[harness] " + diag);
   }
 
   // 3. Execute Registered Tools (from MACHINE BLOCK)
@@ -403,11 +483,11 @@ if (okP.length) loopState.memorySaved = false;
       ok: r.ok,
       error: typeof r.result === 'object' ? JSON.stringify(r.result) : String(r.result)
     })));
-    reportParts.push("TOOLS EXECUTED:\n" + tr.results.map(r => {
+    reportParts.push("[harness] TOOLS EXECUTED:\n" + tr.results.map(r => {
       const statusIcon = r.ok ? "✓" : "✗";
       const argsStr = r.args ? JSON.stringify(r.args) : "{}";
       const resultStr = typeof r.result === 'object' ? JSON.stringify(r.result) : String(r.result);
-      return `  ${statusIcon} ${r.name}(${argsStr})\n     -> ${resultStr}`;
+      return `  ${statusIcon} ${r.name}(${argsStr})\n     -> [program] ${resultStr}`;
     }).join("\n"));
   }
 
@@ -417,8 +497,9 @@ if (okP.length) loopState.memorySaved = false;
     execResults.push(...cr.results);
     reportParts.push(cr.results.map(r => {
       if (r.interactive) {
-        return r.brief || ("COMMAND: " + r.command + "\nScreen-redrawing program, stopped automatically. Not an error. Output not shown.");
+        return "[harness] " + (r.brief || ("COMMAND: " + r.command + "\nScreen-redrawing program, stopped automatically. Not an error. Output not shown."));
       }
+      const L = reportLabels(r);
       const clipOpts = { lines: getContextSettings().outputLines };
       const output = clipOutput(r.stdout, clipOpts) || "(empty)";
       // F-004/F-006: STDERR shows only the process's real stderr, never hints or stdout.
@@ -435,33 +516,50 @@ if (okP.length) loopState.memorySaved = false;
           checks.push("- verify check [output must contain \"" + r.verify + "\"]: " +
             (r.verifyFailed ? "FAILED" : (r.exitOk ? "PASSED" : "NOT RUN (exit-code check failed first)")));
         }
-        checksStr = "\nCHECKS (which annotation failed):\n" + checks.join("\n");
+        checksStr = "\n" + L.checks + "\n" + checks.join("\n");
       }
 
       // F-004: Forge's own analysis is labelled and kept out of STDERR.
       let notesStr = "";
       if (!r.ok && !r.blocked) {
         const hints = diagnosisHints(r.stdout, r.stderr);
-        if (hints) notesStr = "\nFORGE NOTES (Prometheus analysis, not program output):\n🤖 AI DIAGNOSIS HINTS:\n" + hints;
+        if (hints) notesStr = "\n" + L.notes + "\n" + hints;
       }
 
-      return "COMMAND: " + r.command +
-        "\nEXIT CODE: " + r.code + (r.blocked ? " (BLOCKED)" : "") + expectStr + verifyStr +
-        "\nSTDOUT:\n" + output +
-        "\nSTDERR:\n" + errOutput +
+      return L.command + r.command +
+        "\n" + L.exit + r.code + (r.blocked ? " (BLOCKED)" : "") + expectStr + verifyStr +
+        "\n" + L.stdout + "\n" + output +
+        "\n" + L.stderr + "\n" + errOutput +
         checksStr + notesStr;
     }).join("\n\n"));
     if (cr.skipped && cr.skipped.length) {
-      reportParts.push("NOT RUN: " + cr.skipped.length + " later command(s) were skipped because the command above failed. Fix it, then send them again:\n" + cr.skipped.map(s => "  - " + s).join("\n"));
+      reportParts.push("[harness] NOT RUN: " + cr.skipped.length + " later command(s) were skipped because the command above failed. Fix it, then send them again:\n" + cr.skipped.map(s => "  - " + s).join("\n"));
     }
   }
 
   const reportOutput = reportParts.join("\n\n");
-  const status = allOk ? "success" : "failed";
+  const runs = (parsed.agentState && Array.isArray(parsed.agentState.run)) ? parsed.agentState.run : [];
+if (runs.length) {
+const br = await loopRunBinaries(runs);
+if (!br.ok) allOk = false;
+execResults.push(...br.results);
+reportParts.push(br.results.map(r => {
+const L = reportLabels(r);
+const clipOpts = { lines: getContextSettings().outputLines };
+const output = clipOutput(r.stdout, clipOpts) || "(empty)";
+const errOutput = clipOutput(r.stderr, clipOpts) || "(empty)";
+const expectStr = (r.expected !== undefined && r.expected !== 0) ? ` (expected: ${r.expected === -1 ? 'failure' : r.expected})` : "";
+return L.command + r.command + "\n" + L.exit + r.code + (r.blocked ? " (BLOCKED)" : "") + expectStr + "\n" + L.stdout + "\n" + output + "\n" + L.stderr + "\n" + errOutput;
+}).join("\n"));
+if (br.skipped && br.skipped.length) {
+reportParts.push("[harness] NOT RUN: " + br.skipped.length + " later run(s) were skipped because the one above failed:\n" + br.skipped.map(s => "  - " + s).join("\n"));
+}
+}
+const status = allOk ? "success" : "failed";
 
   let finalReport = reportOutput;
   if (!allOk) {
-    finalReport = "⚠️ DIAGNOSIS REQUIRED: The previous action failed. Analyze the STDERR/STDOUT below carefully. Do NOT repeat the exact same command without fixing the root cause. Fix the code or command and try again.\n\n" + reportOutput;
+    finalReport = "[harness] ⚠️ DIAGNOSIS REQUIRED: The previous action failed. Analyze the STDERR/STDOUT below carefully. Do NOT repeat the exact same command without fixing the root cause. Fix the code or command and try again.\n\n" + reportOutput;
   }
 
   // Circuit breaker

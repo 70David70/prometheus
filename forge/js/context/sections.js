@@ -9,6 +9,8 @@ import { logDelta, dropLatestIfDup } from './log.js';
 import { stripGenerated } from '../core/prometheus-md.js';
 import { getAdditionalDirs, getReadDirs } from '../core/permissions.js';
 import { isMemoryDue } from './flags.js';
+import { postRun, newJobId, bridgeSettings } from '../agent/bridge.js';
+import { PROBE_VERSION, cacheValid, formatEnvironment, probeEnvironment } from './environment.js';
 
 const registry = new Map();
 export function registerSection(def) {
@@ -45,7 +47,7 @@ const RULES = [
   '- For larger existing files, provide exact FILE / FIND / REPLACE blocks. FIND must match the file exactly ONCE: include 2-3 neighbouring lines so it is unique.',
   '- Include exact verification steps and expected output.',
   '- EXECUTION ENVIRONMENT: commands run unattended, with no human at the keyboard. A terminal may or may not be attached: isatty() can be true (PTY) or false (pipe) depending on the machine. NEVER exit with an error just because stdin/stdout is or is not a terminal, and never require a keypress to quit.',
-  '- Programs that animate, loop forever, or wait for input are killed after 120 seconds and count as FAILED. Give such programs a bounded demo mode (for example --frames 60 or --seconds 3) that prints its output and exits 0, and use that mode in COMMANDS.',
+  '- Programs that animate, loop forever, or wait for input are killed after the command timeout (default 120 seconds; the user can change it in Settings → Automation) and count as FAILED. Give such programs a bounded demo mode (for example --frames 60 or --seconds 3) that prints its output and exits 0, and use that mode in COMMANDS or run.',
   '- COMMAND ENVIRONMENT: commands run in a POSIX shell (bash). On Windows that is Git Bash — never cmd.exe or PowerShell. Only whitelisted programs run (node, npm, npx, git [only status, diff, log, branch, add, commit, rm, mv, checkout, stash, show, init, config; no global flags such as -C], python, ls, cat, grep, find, echo, mkdir, cp, mv, make, gcc, clang, java and similar). cmd, powershell, PowerShell cmdlets (Get-Date, Get-TimeZone, ...), py, and any program not on the whitelist are refused with "Not whitelisted" — do not try them; use POSIX commands or node -e. Use POSIX syntax: forward-slash paths and single quotes; there is no %VAR% expansion and no $() substitution (shell operators: see COMMANDS).',
   '- AUTOMATION: after every write Prometheus syntax-checks code files where it can and adds the result to the report. If a served page is open in the browser tools, writing any file under the served folder reloads that page and resets its in-page state (PROMETHEUS.md excluded); web_scenario waits for a pending reload. Do not assume page state survives a write. With the git-auto-commit plugin (on by default), written files are also auto-committed to the project repo (created if missing; messages start with "agent:"), so git status is normally clean and routine saves need no manual commit.'].join('\n');
 
@@ -63,12 +65,13 @@ const OUTPUT = [
   '   exact old text',
   '   REPLACE:',
   '   exact new text',
-  '7. COMMANDS: if commands must be run, output each command in its own shell block. The first line must be: # COMMAND: short label. You can add (expect <code>) or (expect failure) for expected failures. You can also add (verify "substring") to ensure the command\'s stdout/stderr contains a specific success message. Example: # COMMAND: run tests (verify "ALL TESTS PASSED"). CRITICAL: Do NOT use shell operators like &&, ||, pipes |, or redirection >, <. The local bridge security filter blocks these characters. Use simple, separate commands. CRITICAL: Each command runs in a new, stateless shell process. Do NOT use `cd` to change directories, as it will not persist to the next command. Always use paths relative to the project root.',
+  '7. COMMANDS: if commands must be run, output each command in its own shell block. The first line must be: # COMMAND: short label. You can add (expect <code>) or (expect failure) for expected failures. You can also add (verify "substring") to ensure the command\'s stdout/stderr contains a specific success message. Example: # COMMAND: run tests (verify "ALL TESTS PASSED"). CRITICAL — COMMAND CHARACTER FILTER: the bridge scans the raw command text before the shell runs, so these are refused everywhere, INCLUDING inside quoted arguments: ; & ` < > and newline, plus $( and ||. That rules out &&, redirection and multi-line commands. A single | pipe is allowed only when every segment is a whitelisted program. This filter applies to COMMANDS shell text only; tool_calls arguments are JSON and are not shell-filtered. Workaround for complex logic: write a script file in a FILES block and run it with one simple command (for example node tools/build.js). CRITICAL: Each command runs in a new, stateless shell process. Do NOT use `cd` to change directories, as it will not persist to the next command. Always use paths relative to the project root.',
   '8. MANUAL ACTIONS: if I must click, configure, install, or observe something, list exact steps.',
   '9. VERIFICATION: how I know the step worked.',
-  '10. MACHINE BLOCK: end with a fenced block named agent-state containing JSON with these keys: status, next_action, files, commands, questions, expected_verification, read_files, tool_calls.',
+  '10. MACHINE BLOCK: end with a fenced block named agent-state containing JSON with these keys: status, next_action, files, commands, questions, expected_verification, read_files, tool_calls, run.',
   '    - tool_calls: Use this array to invoke registered tools. Format: [{"name": "tool_name", "arguments": { ... }}].',
   '    - CRITICAL: If a registered tool exists for a task, use `tool_calls` INSTEAD of a shell command. Code-reading tools (search_code, find_symbol, read_code) are the way to look at code.',
+'    - run: execute a binary the PROJECT built (a compiled .exe, a.out, or any executable inside the project or an allowed folder). Format: [{"argv": ["./build/game", "--frames", "60"], "workdir": ".", "timeoutMs": 8000, "expect": 0, "verify": "OK"}]. argv[0] is the binary path (relative to the project root or absolute); the rest are literal arguments — they NEVER pass through the shell character filter, so spaces, quotes and ; & < > are safe here. Use run instead of COMMANDS for project binaries; COMMANDS is for whitelisted programs (node, git, make, gcc...). A binary outside the project asks the user first; protected paths (.git, config, system dirs) are always refused.',
   'RULE (not a header) FILE AWARENESS: the REPO MAP (when present) lists files with their functions and classes. Do NOT ask for whole files. To look inside code, use tool_calls (search_code to find text, find_symbol to locate a definition, read_code for a line range or one function); they run automatically and the results come back in my next message. Or list entries in the read_files array: "path", "path:120-220" (line range) or "path#functionName". Always ask for the narrowest range that answers your question. Files longer than about 300 lines come back as an outline unless you give a range. When you only request files, set STATUS to READY and send no other actions in that response (they would not be run).',
   'RULE (not a header) AUTOMATED TESTING: When implementing complex logic, write a small test script (e.g. test.py or test.js) that verifies the feature. The script should exit with 0 on success and non-zero on failure. Run it with: `# COMMAND: run tests`. If it fails, I will return the test output for you to diagnose.',
   'RULE (not a header) ACTION JOURNAL: Prometheus records every file write, patch and notable command outcome automatically (install, test, build, lint, git state change, migration, or any failure). At the end of a task it writes an ACTIONS THIS TASK entry, and saves project memory only when files actually changed (inside your next reply, never as an extra step). Do not restate the command list or narrate bookkeeping; say what the result means.',
@@ -170,4 +173,34 @@ registerSection({
   build: () => isMemoryDue()
     ? 'The previous task changed project files but its memory was never saved. In your reply to THIS prompt, also include a `memory` object in the MACHINE BLOCK (complete replacement text for each field that changed: project, manifest, decisions, gotchas, state), based on the SESSION LOG. Do the new request as normal.'
     : ''
+});
+
+// ---------- environment: one cached probe per project (HTR-06) ----------
+const ENV_KEY = 'prometheus-env-probe';
+const envInflight = new Map();
+registerSection({
+  id: 'environment', cadence: 'change', priority: 3, maxTokens: 220, minTokens: 60,
+  build: async (ctx) => {
+    const cwd = ctx.cwd;
+    if (!cwd || !bridgeSettings.token) return '';
+    let cache = {};
+    try { cache = JSON.parse(localStorage.getItem(ENV_KEY) || '{}') || {}; } catch (e) { cache = {}; }
+    const entry = cache[cwd];
+    if (cacheValid(entry, cwd)) return formatEnvironment(entry.data);
+    if (ctx.offline) return '';   // a preview must never run commands
+    if (envInflight.has(cwd)) return envInflight.get(cwd);
+    const job = (async () => {
+      const run = async (command) => {
+        try { const { data } = await postRun(command, cwd, newJobId()); return data; }
+        catch (e) { return null; }
+      };
+      const data = await probeEnvironment({ run });
+      if (!data) return '';   // offline: skip caching, retry next prompt
+      cache[cwd] = { version: PROBE_VERSION, path: cwd, at: Date.now(), data };
+      try { localStorage.setItem(ENV_KEY, JSON.stringify(cache)); } catch (e) {}
+      return formatEnvironment(data);
+    })().finally(() => envInflight.delete(cwd));
+    envInflight.set(cwd, job);
+    return job;
+  }
 });

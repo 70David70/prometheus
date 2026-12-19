@@ -1,3 +1,4 @@
+// plugins/code-intel/lib/languages.js
 'use strict';
 // One entry per language family. To support a new language, add an entry here; nothing else changes.
 //  symbols: [{ re, kind, name? }]  first match per line wins; `name` = capture group index (default 1)

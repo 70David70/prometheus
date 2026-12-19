@@ -9,7 +9,7 @@ function dir() {
   const base = process.platform === 'win32'
     ? (process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'))
     : path.join(os.homedir(), '.config');
-  return path.join(base, 'qwen-cockpit', 'web-dev', 'shots');
+  try { return path.join(require('../../../server/config-home').configDir(), 'web-dev', 'shots'); } catch (e) { return path.join(base, 'qwen-cockpit', 'web-dev', 'shots'); }
 }
 function prune(d, keep) {
   try {

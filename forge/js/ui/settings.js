@@ -4,7 +4,8 @@ import { listThemes, applyTheme, currentThemeId } from '../../themes/index.js';
 import { getPrefs, setPref } from './prefs.js';
 import { getContextSettings, setContextSetting } from '../context/settings.js';
 import { getAdditionalDirs, addDirectory, removeDirectory, getPermissionMode, setPermissionMode, getReadDirs, removeReadDir } from '../core/permissions.js';
-import { pickFolderForPermission } from '../agent/bridge.js';
+import { pickFolderForPermission, getRunTimeout, setRunTimeout } from '../agent/bridge.js';
+import { TOKEN_PATH_HINT, CONFIG_DIR_NAME } from '../core/brand.js';
 import { getUpdateStatus, saveUpdateConfig, checkForUpdates, showUpdateCard } from './updater.js';
 
 const el = (tag, cls, text) => {
@@ -159,7 +160,7 @@ function buildConnection(pane, a) {
     return r;
   };
   fieldRow(pane, { title: 'Bridge address', desc: 'Normally http://127.0.0.1:4321', legacyId: 'bridgeUrl' });
-  fieldRow(pane, { title: 'Bridge token', desc: 'Run  cat ~/.config/qwen-cockpit/bridge-token  in a terminal and paste the result.', legacyId: 'bridgeToken', type: 'password' });
+  fieldRow(pane, { title: 'Bridge token', desc: 'Run  cat ' + TOKEN_PATH_HINT + '  in a terminal and paste the result.', legacyId: 'bridgeToken', type: 'password' });
   actionRow(pane, { title: 'Test connection', desc: 'Checks the address and the token.', label: 'Test', run: check });
   check();
 }
@@ -317,7 +318,7 @@ async function buildUpdates(pane) {
   };
   if (s.pending) show('ok', 'Update staged: v' + s.pending.version, 'Quit Prometheus and start it again to install.');
   else if (s.last) paint(s.last);
-  else if (s.lastApply && s.lastApply.ok) show('ok', 'Updated to v' + s.lastApply.version, 'Backup kept in ~/.config/qwen-cockpit/update-backup.');
+  else if (s.lastApply && s.lastApply.ok) show('ok', 'Updated to v' + s.lastApply.version, 'Backup kept in ~/.config/' + CONFIG_DIR_NAME + '/update-backup.');
   else paint(null);
 
   const repoRow = row(pane, 'Update repository', 'owner/repo or a full GitHub URL. Point this at any repo to change where updates come from.');
@@ -400,6 +401,11 @@ function buildLoop(pane) {
     });
   }
   fieldRow(pane, { title: 'Max retries', desc: 'After this many failures in a row the loop stops.', legacyId: 'loopMaxRetries' });
+const { ctrl: tCtrl } = row(pane, 'Command timeout (seconds)', 'How long a command or project binary may run before it is killed. Saved per project. Default 120.');
+const tIn = el('input'); tIn.type = 'number'; tIn.min = '1'; tIn.max = '600';
+tIn.value = String(Math.round(getRunTimeout() / 1000));
+tIn.addEventListener('change', () => { tIn.value = String(Math.round(setRunTimeout(Number(tIn.value) * 1000) / 1000)); });
+tCtrl.append(tIn);
 }
 
 function buildData(pane, a) {

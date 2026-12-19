@@ -35,25 +35,30 @@ export function touchFile(p) {
   if (s) focus = [s, ...focus.filter((x) => x !== s)].slice(0, 8);
 }
 
-// ---- repo map (cached; the plugin keeps its own incremental index) ----
-const mapCache = new Map();
-const lastMap = new Map();
+// ---- repo map ----
+// HTR-07b: ONE index and ONE freshness rule. The plugin owns the index and busts
+// it on every successful /write and /run. The header map is a pass-through to the
+// same repo_map tool the AI calls, so the two can never disagree. No independent
+// time cache here: a 60 s TTL served stale maps after external edits while the
+// plugin re-walked after 1 s (F-094).
+const lastMap = new Map();      // offline previews only (context meter)
+const mapInflight = new Map();  // coalesce identical concurrent builds
 let generation = 0;
-export const invalidateMaps = () => { generation++; };
-
+export const invalidateMaps = () => { generation++; mapInflight.clear(); };
 export async function repoMap({ cwd, query, focus: fo, maxTokens, offline }) {
-  if (!cwd || !hasTool('repo_map')) return '';
-  const key = [cwd, query, (fo || []).join(','), maxTokens, generation].join('|');
-  const hit = mapCache.get(key);
-  if (hit && (offline || Date.now() - hit.at < 60000)) return hit.text;
-  if (offline) return lastMap.get(cwd) || '';
-  try {
-    const text = await callTool('repo_map', { cwd, query, focus: fo, maxTokens });
-    mapCache.set(key, { at: Date.now(), text });
-    lastMap.set(cwd, text);
-    if (mapCache.size > 20) mapCache.delete(mapCache.keys().next().value);
-    return text;
-  } catch (e) { console.warn('[Context] repo_map failed:', e.message); return ''; }
+if (!cwd || !hasTool('repo_map')) return '';
+if (offline) return lastMap.get(cwd) || '';
+const key = [cwd, query, (fo || []).join(','), maxTokens, generation].join('|');
+if (mapInflight.has(key)) return mapInflight.get(key);
+const job = (async () => {
+try {
+const text = await callTool('repo_map', { cwd, query, focus: fo, maxTokens });
+lastMap.set(cwd, text);
+return text;
+} catch (e) { console.warn('[Context] repo_map failed:', e.message); return ''; }
+})().finally(() => mapInflight.delete(key));
+mapInflight.set(key, job);
+return job;
 }
 
 // ---- tool calls from the AI: force the project root, whatever the AI wrote ----

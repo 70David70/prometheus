@@ -30,7 +30,11 @@ const MIME = {
 const servers = new Map();   // realpath of dir -> { port, server, url, dir }
 
 function configRoots() {
-  const roots = [path.join(os.homedir(), '.config', 'qwen-cockpit')];
+  const roots = [];
+  // The live config folder, whatever brand.json calls it.
+  try { roots.push(require('../../../server/config-home').configDir()); } catch (e) { }
+  // The legacy folder too: a rebrand can leave it behind, and it still holds a token.
+  roots.push(path.join(os.homedir(), '.config', 'qwen-cockpit'));
   if (process.env.APPDATA) roots.push(path.join(process.env.APPDATA, 'qwen-cockpit'));
   return roots;
 }
@@ -38,10 +42,16 @@ function inside(parent, child) {
   const rel = path.relative(parent, child);
   return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
 }
-function validateDir(raw) {
-  const s = String(raw || '').trim();
+function validateDir(raw, cwd) {
+  let s = String(raw || '').trim();
   if (!s) return { ok: false, reason: 'Pass dir: the absolute path of the project folder (usually the project root).' };
-  if (!path.isAbsolute(s)) return { ok: false, reason: 'dir must be an absolute path.' };
+  // A relative dir (".", "dist") resolves against the project cwd. With no project
+  // cwd it is still refused: never fall back to the bridge's own folder.
+  if (!path.isAbsolute(s)) {
+    const base = String(cwd || '').trim();
+    if (!base || !path.isAbsolute(base)) return { ok: false, reason: 'dir must be an absolute path.' };
+    s = path.resolve(base, s);
+  }
   let real;
   try { real = fs.realpathSync(s); } catch (e) { return { ok: false, reason: 'Folder does not exist: ' + s }; }
   let st;
@@ -132,7 +142,7 @@ async function start(rootReal, wantPort, cfg) {
 }
 
 async function webServe(a) {
-  const v = validateDir(a.dir || a.cwd);
+  const v = validateDir(a.dir || a.cwd, a.cwd);
   if (!v.ok) throw new Error(v.reason);
   let wantPort = 0;
   if (a.port != null && a.port !== '') {

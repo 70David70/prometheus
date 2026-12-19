@@ -18,8 +18,8 @@ import {
     loadRequestedFiles, loadProjectTree,
     clearRequestedFilesBlock,
     showTerminal, hideTerminal, interruptActiveCommand,
-    newJobId, postRun, fetchTools, executeTool, fetchFileContent,
-    pickFolderForPermission
+    newJobId, postRun, postRunBinary, fetchTools, executeTool, fetchFileContent,
+pickFolderForPermission
 } from './agent/bridge.js';
 import {
         getProjectDirHandle, hasProjectFiles, restoreDirectoryHandle, selectProjectDirectory,
@@ -31,7 +31,7 @@ import {
     executeLoopActions, showApprovalGate
 } from './agent/loop.js';
 import { setPromptSender, sendPrompt } from './agent/transport.js';
-import { decideTurn, isBusy, memoryPlan, taskJournalEntry, hasExecutableActions } from './agent/turn.js';
+import { decideTurn, isBusy, memoryPlan, taskJournalEntry, hasExecutableActions, newTaskFields } from './agent/turn.js';
 import { isMemoryDue, setMemoryDue, noteMemoryAsked } from './context/flags.js';
 import { getProjectPath, getProjectName } from './core/project.js';
 import { estimateTokens } from './context/budget.js';
@@ -585,7 +585,7 @@ async function sendChatInput() {
         lastUserDisplayText = typed;
         // For now, typed chat messages become the TASK field.
         // Phase 5/6 may introduce a richer message model.
-        workspaceStore.setKey('task', typed);
+        const pivot = newTaskFields(typed); workspaceStore.setKey('task', pivot.task); workspaceStore.setKey('errorLog', pivot.errorLog);   // HTR-05: a new task clears the old failure report; the session log stays
         scheduleSave();
         // Structural loop: a new message starts it; it ends when a reply has no actions.
         loopState.autoTurns = 0;
@@ -1335,7 +1335,7 @@ window.CockpitAPI = {
         }
 
         try {
-            const { data } = await postRun(cmd, cwd, jobId);
+            const { data } = await postRun(cmd, cwd, jobId, { rmRootConsent: opts.rmRootConsent === true });
             if (!opts.noEvent) {
                 this.emit('commandExecuted', { command: cmd, cwd: cwd, result: data });
             }
@@ -1345,9 +1345,28 @@ window.CockpitAPI = {
         }
     },
 
-    readFile: async function (path, cwd) {
-        return await fetchFileContent(path, cwd || getProjectPath());
-    },
+    runBinary: async function (argv, opts = {}) {
+const cwd = opts.cwd || getProjectPath();
+if (!String(cwd || '').trim()) {
+toast('Pick the project folder first (sidebar: Open folder…).');
+return { code: -1, blocked: true, error: 'No project folder is set, so the binary was NOT run.', stdout: '', stderr: '' };
+}
+const list = Array.isArray(argv) ? argv.map(String) : [];
+const display = list.join(' ');
+const jobId = newJobId();
+if (!opts.hideTerminal) showTerminal(jobId, display);
+if (!opts.silent) toast('Running: ' + display);
+try {
+const { data } = await postRunBinary(list, opts.workdir || '.', jobId, { timeoutMs: opts.timeoutMs });
+if (!opts.noEvent) this.emit('commandExecuted', { command: display, cwd: cwd, result: data });
+return data;
+} catch (e) {
+return { code: -1, error: e.message, stdout: '', stderr: '' };
+}
+},
+readFile: async function (path, cwd) {
+return await fetchFileContent(path, cwd || getProjectPath());
+},
 
     toast: toast,
     getState: () => getGlobalData(),
