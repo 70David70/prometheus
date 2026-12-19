@@ -400,6 +400,11 @@ globalThis.CockpitAdapters = [];
           '.qwen-chat-package-comp-new-action-control'
         ],
 
+        // Exists only once the reply is finished (copy / feedback buttons). content-chat trusts it.
+        finalFooter: [
+          '.response-message-footer-actions'
+        ],
+
         // Positive "still generating" markers.
         generating: [
           '.qwen-chat-thinking-status-card:not(.qwen-chat-thinking-status-card-completed)',
@@ -437,7 +442,11 @@ globalThis.CockpitAdapters = [];
           'button[aria-label="Copy"]'
         ],
       },
-    textSignals: { comparison: [/which response do you prefer/i, /select one to continue/i] }
+    textSignals: {
+      comparison: [/which response do you prefer/i, /select one to continue/i],
+      // Qwen renders a failed native tool call as its own segment. It is not part of the answer.
+      noise: [/^Tool\s+\S+\s+does not exists?\.?$/i]
+    }
   });
 })();
 // providers/qwen/dom-hooks.js
@@ -449,6 +458,7 @@ globalThis.CockpitAdapters = [];
 (function () {
   const adapter = globalThis.CockpitAdapters.find(a => a.id === 'qwen');
   if (!adapter) return;
+  console.log('[Prometheus] Qwen hooks loaded (model-select v2)');
 
   const KEY = 'prometheus:landing-url:';
   const here = () => location.origin + location.pathname;   // ignore ?query and #hash
@@ -474,7 +484,85 @@ globalThis.CockpitAdapters = [];
     return { newSession: url === saved, detail: 'url=' + url + ' recorded=' + saved };
   }
 
-  adapter.hooks = Object.assign(adapter.hooks || {}, { detectSession });
+    // ---- page info: the open chat's title in the sidebar and the model in the selector (polled by content-chat) ----
+  const TITLE_SELECTORS = [
+    '.chat-item-drag-active .chat-item-title-text',
+    'a[aria-label="chat-item"].chat-item-drag-active .chat-item-title-text',
+    '.project-chat-item-selected .project-chat-item-title-text',        // UNVERIFIED: selected class of the project chat list
+    '.project-chat-item[class*="active"] .project-chat-item-title-text' // UNVERIFIED
+  ];
+  const vis = (D, el) => { try { return D.isVisible(el); } catch (e) { return false; } };
+
+  function pageInfo(ctx) {
+    const D = ctx.D;
+    let title = '';
+    for (const sel of TITLE_SELECTORS) {
+      const hit = D.queryAll(sel).find((el) => vis(D, el));
+      if (hit) { title = String(hit.textContent || '').replace(/\s+/g, ' ').trim(); if (title) break; }
+    }
+    const m = D.queryAll('.wms-trigger__text').find((el) => vis(D, el));
+    return { title, model: m ? String(m.textContent || '').trim() : '' };
+  }
+
+  // ---- model selection: open the selector, find the model by its name (also under "Expand more models"), click it ----
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function until(fn, ms, step) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { let v = null; try { v = fn(); } catch (e) { } if (v) return v; await sleep(step || 100); }
+    return null;
+  }
+  const low = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  function hover(el) {
+    const r = el.getBoundingClientRect();
+    const o = { bubbles: true, cancelable: true, composed: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+    for (const t of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove']) {
+      try { el.dispatchEvent(t.startsWith('pointer') ? new PointerEvent(t, Object.assign({ pointerId: 1, pointerType: 'mouse' }, o)) : new MouseEvent(t, o)); } catch (e) { }
+    }
+  }
+  const closeMenus = () => { try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true })); } catch (e) { } };
+
+    async function selectModel(ctx, want) {
+    const D = ctx.D;
+    const log = ctx.log || (() => { });
+    log('selectModel: asked for "' + want + '"');
+    const target = low(want);
+    if (!target) return { ok: false, error: 'No model was named.' };
+    const triggerText = () => { const el = D.queryAll('.wms-trigger__text').find((e) => vis(D, e)); return el ? String(el.textContent || '').trim() : ''; };
+    if (low(triggerText()) === target) return { ok: true, model: triggerText(), unchanged: true };
+
+    const trigger = D.queryAll('.wms-trigger').find((e) => vis(D, e));
+    if (!trigger) return { ok: false, error: 'The model selector was not found on the page.' };
+    const options = () => D.queryAll('.wms-list__item[role="option"]').filter((e) => vis(D, e));
+    const findOpt = () => options().find((o) => { const n = o.querySelector('.wms-list__name-text'); return n && low(n.textContent) === target; });
+
+    // A plain .click() is what the page's own handler answers (verified by hand) and it is
+    // instant. realClick is only a fallback: it is slow in a background tab and can toggle shut.
+    try { trigger.click(); } catch (e) { }
+    if (!(await until(() => options().length, 2000, 100))) {
+      await D.realClick(trigger);
+      if (!(await until(() => options().length, 3000, 100))) { closeMenus(); return { ok: false, error: 'The model list did not open.' }; }
+    }
+
+    let opt = findOpt();
+    if (!opt) {   // not in the main list: it may be under "Expand more models" (opens on hover)
+      const more = D.queryAll('.wms-more-entry').find((e) => vis(D, e));
+      if (more) {
+        hover(more);
+        opt = await until(findOpt, 1500, 100);
+        if (!opt) { try { more.click(); } catch (e) { } opt = await until(findOpt, 1500, 100); }
+      }
+    }
+    if (!opt) { closeMenus(); return { ok: false, error: 'The AI page has no model called "' + want + '".' }; }
+
+    try { opt.click(); } catch (e) { }
+    let done = await until(() => low(triggerText()) === target, 2500, 100);
+    if (!done) { await D.realClick(opt); done = await until(() => low(triggerText()) === target, 3000, 100); }
+    if (!done) { closeMenus(); return { ok: false, error: 'The AI page did not switch to "' + want + '".' }; }
+    log('selectModel: now using "' + triggerText() + '"');
+    return { ok: true, model: triggerText() };
+  }
+
+  adapter.hooks = Object.assign(adapter.hooks || {}, { detectSession, pageInfo, selectModel });
 })();
 
 })();
@@ -1112,10 +1200,18 @@ return hit ? hit.el : root;
 // siblings (native tool-call errors, thinking, then the real answer). Reading
 // only the first segment is what hung the capture (F-051). Read them all, in
 // document order, and join.
+// A segment that holds only a provider notice (adapter.textSignals.noise), e.g. a failed native tool call.
+function isNoiseSegment(n) {
+const pats = (TXT && TXT.noise) || [];
+if (!pats.length) return false;
+const t = String((n && (n.innerText || n.textContent)) || '').trim();
+return !!t && t.length < 200 && pats.some((re) => re.test(t));
+}
 function contentNodes(root) {
 if (!root) return [];
 const nodes = D.collectVisible(S.assistantContent, root);
-return nodes.length ? nodes : [root];
+const real = nodes.filter((n) => !isNoiseSegment(n));
+return real.length ? real : (nodes.length ? nodes : [root]);
 }
 function markdownOf(root, opts) {
 const parts = [];
@@ -1411,7 +1507,7 @@ return root.textContent || '';
     if (hasVirtualized && !pending.recovering && !pending.recoveryDone && stableFor >= SETTLE_MS && !sig.any) {
       pending.recovering = true;
       setPhase(Phase.SETTLING, 'Recovering full code from the page…');
-      recoverVirtualizedCode(root).then((overrides) => {
+      withTimeout(recoverVirtualizedCode(root), 12000, 'Code recovery').then((overrides) => {
         if (pending) { pending.codeOverrides = overrides; pending.recovering = false; pending.recoveryDone = true; }
       }).catch((e) => {
         warn('Code recovery failed:', e && e.message);
@@ -1436,6 +1532,23 @@ if (md) textForCheck = md;
 
     if (!sig.any && haveNewContent && pastMinimum && stableFor >= settleNeeded && (structurallyCompleteCheck || forceComplete)) {
       return finish('complete', '', text, marker ? 'marker:' + marker : 'stability:' + stableFor + 'ms' + (forceComplete && !structurallyCompleteCheck ? ' (virtualized-forced)' : ''));
+    }
+
+    // The page's own "finished" footer is showing, nothing is being generated (no Stop control) and the text has
+    // settled: trust it, even when the structure check is unhappy (a plain answer with no MACHINE BLOCK, an
+    // unclosed fence). Waiting for the 15-minute cap helps nobody.
+    const footerDone = !!(S.finalFooter && S.finalFooter.length && root && D.firstVisible(S.finalFooter, root));
+    if (footerDone && !sig.stop && haveNewContent && pastMinimum && !pending.recovering && stableFor >= SETTLE_MS * 2) {
+      return finish('complete', '', text, 'page-footer:' + stableFor + 'ms');
+    }
+    if (elapsed > 30000 && Date.now() - (pending.lastDiagAt || 0) > 30000) {
+      pending.lastDiagAt = Date.now();
+      log('Still waiting for the reply to finish: ' + JSON.stringify({
+        elapsedSec: Math.round(elapsed / 1000), stableSec: Math.round(stableFor / 1000),
+        signals: sig.any ? sig.reason : 'none', footer: footerDone, marker: marker || 'none',
+        structurallyComplete: structurallyComplete, virtualized: hasVirtualized,
+        recovering: !!pending.recovering, recoveryDone: !!pending.recoveryDone, textLen: text.length
+      }));
     }
 
     // If structurally incomplete, DO NOT complete. Keep waiting — but let the
@@ -1496,6 +1609,12 @@ if (md) textForCheck = md;
 
     setPhase(sig.any ? Phase.STREAMING : Phase.SETTLING,
       sig.any ? sig.reason : 'Waiting for the reply to settle');
+  }
+
+  function withTimeout(promise, ms, what) {
+    let t;
+    const timer = new Promise((_, rej) => { t = setTimeout(() => rej(new Error(what + ' timed out after ' + ms + 'ms')), ms); });
+    return Promise.race([promise, timer]).finally(() => clearTimeout(t));
   }
 
   function readClipboard() {
@@ -1643,6 +1762,7 @@ if (p.querySelector('.view-lines, [class*="view-lines"]')) pres.push(p);
         captureHow: how || '',
         requestId: requestId,
         partialAnswer: limitExtra ? limitExtra.partialAnswer : '',
+        pageUrl: location.href,
         thinkingTail: limitExtra ? limitExtra.thinkingTail : ''
       });
     } catch (e) { warn('Failed to relay response:', e); }
@@ -2056,6 +2176,14 @@ if (p.querySelector('.view-lines, [class*="view-lines"]')) pres.push(p);
       return;
     }
 
+    if (msg.action === 'SELECT_MODEL') {
+      if (!(adapter.hooks && adapter.hooks.selectModel)) { sendResponse({ ok: false, error: 'This provider cannot switch models.' }); return; }
+      if (pending || injecting) { sendResponse({ ok: false, error: 'The AI is busy. Wait for it to finish, then pick the model again.' }); return; }
+      adapter.hooks.selectModel({ D, S, adapter, log, warn }, String(msg.model || ''))
+        .then(sendResponse, (e) => sendResponse({ ok: false, error: e.message }));
+      return true; // async
+    }
+
     if (msg.action === 'NEW_CHAT') {
       if (adapter.hooks && adapter.hooks.startNewChat) {
         const ctx = {
@@ -2073,6 +2201,21 @@ if (p.querySelector('.view-lines, [class*="view-lines"]')) pres.push(p);
   });
 
   startIdlePolling();
+  // Chat title and model as the AI page shows them (adapter.hooks.pageInfo). Sent only when something changed.
+  let lastInfoKey = '';
+  function reportPageInfo() {
+    if (!(adapter.hooks && adapter.hooks.pageInfo)) return;
+    let info = null;
+    try { info = adapter.hooks.pageInfo({ D, S, adapter, log, warn }); } catch (e) { return; }
+    if (!info) return;
+    const msg = { action: 'PAGE_INFO', title: String(info.title || '').slice(0, 120), model: String(info.model || '').slice(0, 80), url: location.href };
+    const key = msg.title + '|' + msg.model + '|' + msg.url;
+    if (key === lastInfoKey) return;
+    lastInfoKey = key;
+    try { const p = chrome.runtime.sendMessage(msg); if (p && p.catch) p.catch(() => { }); } catch (e) { }
+  }
+  setInterval(reportPageInfo, 3000);
+
   log('Ready. Phase:', session.phase);
 })();
 // agent-page/dock-manager.js

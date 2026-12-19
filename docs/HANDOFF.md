@@ -1,5 +1,5 @@
 # PROMETHEUS — AGENT HANDOFF
-**Format:** v2 (agent-first) · **Revision:** 62 · **Date:** 2026-12-15 · **Status:** Active development · **Repository:** `qwen-manual-Harness`
+**Format:** v2 (agent-first) · **Revision:** 66 · **Date:** 2026-12-19 · **Status:** Active development · **Repository:** `qwen-manual-Harness`
 
 This document is the single source of orientation for any AI agent or human working on Prometheus. It replaces `docs/HANDOFF.md` Rev48 (all Rev48 facts are preserved in Part A, condensed). Source files and observed test output are always authoritative over this document. Where this document and the code disagree, the code wins and this document must be corrected in the same change.
 
@@ -51,7 +51,7 @@ After the Foundation work (Part 1, FND series), a generated `docs/STATUS.md` rep
 
 ## 0.3 Identifier scheme
 
-`INV-nn` invariant · `ADR-nnn` decision record · `WO-nnn` work order · `GATE-Gn` verification gate · `FZ` frozen zone · `SZ` sensitive zone · `UV-nn` open verification item · `OC-nn` opencode borrowing entry · `FND-nn`, `LAB-nn`, `ARC-nn`, `TPL-nn`, `REV-nn`, `CTX-nn`, `EXT-nn`, `SES-nn`, `PRV-nn`, `UXD-nn`, `DIF-nn`, `OPS-nn` work-package series.
+`INV-nn` invariant · `ADR-nnn` decision record · `WO-nnn` work order · `GATE-Gn` verification gate · `FZ` frozen zone · `SZ` sensitive zone · `UV-nn` open verification item · `OC-nn` opencode borrowing entry · `FND-nn`, `LAB-nn`, `ARC-nn`, `TPL-nn`, `REV-nn`, `CTX-nn`, `EXT-nn`, `SES-nn`, `PRV-nn`, `UXD-nn`, `DIF-nn`, `OPS-nn`, `HTR-nn` work-package series.
 
 ## 0.4 Rules every agent follows
 
@@ -158,11 +158,11 @@ qwen-manual-Harness/
 ├── docs/                  HANDOFF.md, STRUCTURE.md
 ├── extension/             background.js, manifest.json, offscreen/, diagnostics/, ai-bundle.js (generated)
 ├── forge/
-│   ├── css/               codex.css, panels.css, style.css
+│   ├── css/               tokens, base, shell, chat, composer, surfaces
 │   ├── js/agent/          bridge.js, loop.js, transport.js, turn.js, ws-transport.js
 │   ├── js/context/        budget, chat-state, flags, index, log, retrieval, sections, settings, templates
-│   ├── js/core/           brand, filesystem, parser, paths, permissions, project, prometheus-md, prompts, safety, state, store
-│   ├── js/ui/             chat-search, composer, consent, context-meter, dom, drawer, palette, prefs, settings, tools-modal, updater
+│   ├── js/core/           brand, changes, chats, diff, filesystem, parser, paths, permissions, project, prometheus-md, prompts, safety, state, store
+│   ├── js/ui/             changes-pane, chat-search, composer, consent, context-meter, dom, drawer, hero, model-picker, palette, prefs, settings, sidebar, tools-modal, updater
 │   ├── themes/            _template, aurora, ember, light, midnight, nord, sakura, terminal, _kit.js, index.js
 │   ├── brand.json, index.html, tests.html, js/main.js
 ├── installer/             launcher.cs, setup.iss
@@ -276,7 +276,7 @@ Plugins live in `plugins/<id>/`; each has `plugin.json`, optional `server.js` (b
 
 ## A10 Providers
 
-- **Qwen:** project docking works; send button works `[R]` (user-confirmed regression 2026-12-07). Selectors in `providers/qwen/`.
+- **Qwen:** project docking works; send button works `[R]` (user-confirmed regression 2026-12-07). Selectors in `providers/qwen/`. The model list lives in `metadata.js` `models` (ids are the names on the page, `more: true` = under "Expand more models") `[R:DOM captured 2026-12-15]`; `dom-hooks.js` holds `pageInfo` and `selectModel`. The list is static and may drift: a missing model fails with a message, it never picks another.
 - **DeepSeek:** DISABLED 2026-12-11 `[R:applied]` — `metadata.js` `enabled:false`, skipped by `server/providers.js`, removed from the extension manifest matches and `background.js` `AI_HOSTS`. Reason: unstable, automation risks account bans. Re-enable only after a terms/risk review (PRV-08). The DeepSeek length-limit recovery in `main.js` (`buildLengthLimitReloadPrompt`, `handleLengthLimitCapture`, `LENGTH_LIMIT_MAX_CONSECUTIVE`) is now dead code and still violates INV-02; remove in ARC-06.
 - **Adding a provider:** knowledge goes in `providers/<id>/{metadata,adapter,dom-hooks}.js`; the extension manifest must list the provider origin in host, content-script and web-accessible-resource matches; generic code stays free of selectors.
 - **Trusted input:** click, text insertion, key events and clipboard paste through Chrome/CDP; send attempts a trusted click with an Enter fallback; clicks are re-measured after main-thread idle with a bounded deadline.
@@ -293,7 +293,7 @@ Plugins live in `plugins/<id>/`; each has `plugin.json`, optional `server.js` (b
 
 ## A12 Forge, state and prompt pipeline
 
-- **Layout:** left sidebar (projects, file tree, footer controls; buttons left-aligned); main column (top bar, chat, composer); `#rightSidebar` is now a vertical RIGHT sidebar (reparented into the app row by `drawer.js`, collapses to width 0, Ctrl+J toggles, drag its left edge to resize). Opening a project scrolls the chat to the bottom; the scroll-down button floats opaque above the composer. `[R:applied 2026-12-11]` Chat action host shows approval gates, questions, dock status, paste-reply, reports, permission cards and update cards. Drawer tabs: Reply, Activity, Terminal. Shortcuts: Ctrl+B sidebar, Ctrl+J drawer, Ctrl+K palette, Ctrl+F chat search, Ctrl+L focus composer, Esc close.
+- **Layout:** left sidebar in two pages (Projects; one project's folder, chats and files) with Plugins and Settings pinned in the footer (UXD-17); main column (top bar, chat, composer); `#rightSidebar` is now a vertical RIGHT sidebar (reparented into the app row by `drawer.js`, collapses to width 0, Ctrl+J toggles, drag its left edge to resize). Opening a project scrolls the chat to the bottom; the scroll-down button floats opaque above the composer. `[R:applied 2026-12-11]` Chat action host shows approval gates, questions, dock status, paste-reply, reports, permission cards and update cards. Drawer tabs: Reply, Activity, Terminal. Shortcuts: Ctrl+B sidebar, Ctrl+J drawer, Ctrl+K palette, Ctrl+F chat search, Ctrl+L focus composer, Esc close.
 - **Hidden `#legacy-ui`** still holds bound fields; do not rename or remove IDs without moving logic and checking references. `#providerStatusText` and `#chatActionHost` must stay in the DOM. Since A15e (2026-12-14, proposed): `core/project.js` (`getProjectPath`, `getProjectName`) reads the store, and `permissions.js`, `filesystem.js`, `agent/bridge.js`, `main.js` and the loop report prompt no longer read hidden DOM for the project path (F-064/F-069/F-070). Remaining hidden reads (`loopRequireApproval`, `reportOutput`, others) are ARC-12.
 - **Loop:** Send becomes Stop with a timer while pending; requests are tracked by id and phase; permissions applied per action; unknown results are never treated as success. Action order per reply: files, patches, syntax checks, tool calls, commands. A reply containing `read_files` runs the reads and reports that other actions were not executed. Since 2026-12-10 (A15b): a failed command stops the rest of that reply's commands (NOT RUN); a tool payload reporting failure counts as failure; a reply arriving after its request was abandoned is shown but never executed; only the first line of STATUS is read. Since 2026-12-14 (12.9 Phase 1): there is no arm button, mode chip or loop banner; Send↔Stop is the only control and is busy while a reply is pending **or** the loop is working (`isBusy`). "Ask me before running" lives only in Settings and defaults off. Continuation is structural; `STATUS` is a hint. A 25-round cap and the existing circuit breaker bound a task; Stop during a run keeps the report locally and sends nothing (F-058). Since the A15e pass (2026-12-14, proposed): the loop arms only after the prompt is built and disarms on a failed send (F-060); arming is silent (F-061); a question turn releases the loop until the answer is sent (F-062); failure counters reset per typed message; `/memory` forces a compact turn (A15e).
 - **State:** `core/store.js` (nanostores); large fields and chat history in IndexedDB, small state in localStorage; project folder handles in IndexedDB `cockpit-fs`; project memory in `PROMETHEUS.md` (fields: project, manifest, decisions, gotchas, philosophy). Deleting a project scrubs its draft, folder handle and chat; the composer no longer re-saves a deleted project's draft (F-047, F-049); Load Starter keeps the project path (F-046).
@@ -422,6 +422,44 @@ A second session applied change sets A–G. All rows `[R:session summary 2026-12
 | F-071 | Extension `devUrlOk` and the WebSocket URL hardcode port 4321 | `extension/background.js` | Open: same family as F-007/UV-27; fix with FND-18 (SZ, manual release) |
 | F-072 | Three "inside refused" Forge permission tests failed after set D: the `getProjectPath` import was added, but `getAllowedDirs()` and `isReadAllowed()` still read the hidden `#projectPath` DOM field, which does not exist on the test page `[V:source read 2026-12-14]` | `permissions.js` | **Fixed 2026-12-14** `[R:user-confirmed]`: both functions now call `getProjectPath()`; no test was changed; Forge suite all green (A14). SZ: covered by the existing store-path adversarial tests |
 Tests added (Forge): memoryPlan truth table; taskJournalEntry with files; clampMemory; the memory-due flag; permissions reading the project path from the store (SZ adversarial: trailing slash, empty path, spaces, Windows path, read-only never grants write); optional blocklist set (valid only with set E applied).
+### A15f UI overhaul findings (2026-12-15)
+All rows `[R:applied 2026-12-15]` unless noted.
+| ID | Finding | Where | Disposition |
+| --- | --- | --- | --- |
+| F-073 | Theme message and input variables (`--msg-*`, `--input-*`) had no CSS consumer, so themes could not restyle them `[V:source read]` | `chat.css`, `composer.css`, themes | Fixed (Phase 1); consumer test added |
+| F-074 | The `resizerRight` handler targeted an element that does not exist `[V:source read]` | `main.js` | Fixed (Phase 1) |
+| F-075 | Right-sidebar markup is built in `index.html`, again by `initWorkspacePanel`, then rebuilt by `setupDrawer` `[V:source read]` | `index.html`, `main.js`, `drawer.js` | Partly fixed; the rest is an ARC-12 slice |
+| F-076 | "Ask me before running" was not persisted and the footer label only opened Settings | `main.js`, `prefs.js` | Fixed (Phase 3): `askBeforeRun`, footer toggle |
+| F-077 | Harness reports appeared as user messages ("Action report sent to the AI") | `main.js` | Fixed (Phase 3): hidden user entries |
+| F-078 | Launch reopened the last chat | `main.js` | Fixed (Phase 3): launch creates or reuses an empty chat |
+| F-079 | Per-turn toasts ("Prompt sent", "Report built & sent", "Parsed", "Reply captured and parsed") | `main.js`, `loop.js` | Fixed (Phase 3): removed |
+| F-080 | The drawer opened on every command and switched tab on every parsed reply | `drawer.js` | Fixed (Phase 3) |
+| F-081 | The first send in a new or switched Forge chat continued the old Qwen conversation | `main.js` | Fixed (Phase 3): forced dock sync (`aiChatStale`); existing-chat selection is PRV-12 |
+### A15g Capture, prompt, titles and model findings (2026-12-15)
+All rows `[R:applied 2026-12-15]`.
+| ID | Finding | Where | Disposition |
+| --- | --- | --- | --- |
+| F-082 | A capture could wait the full 15 minutes: the Copy recovery of code blocks had no time limit (`pending.recovering` returns early on every later tick), and the page's own finished footer was only logged, never trusted, so a reply the structure check rejected waited for the cap. The exact cause of the user's hang was not reproduced (`dom-utils.js` not read) | `content-chat.js` | Fixed: 12 s limit on recovery; footer-confirmed completion (`selectors.finalFooter`, no visible Stop control, 6 s stable text); a log line every 30 s names what it waits for |
+| F-083 | Qwen's failed native tool call ("Tool x does not exists.") was kept as the first line of the reply | `content-chat.js`, qwen adapter | Fixed: `textSignals.noise`; such segments are skipped |
+| F-084 | After "hi" the model resumed paused work from memory: the user's message sat mid-prompt under "GOAL" and the new-chat notice said "continue from the log" | `templates.js`, `sections.js`, `prompts.js` | Fixed: the user's message is the last section; one OPERATING RULE; notice reworded. G8 snapshot owed (UV-37) |
+| F-085 | The model button kept showing the last pick with no AI page open | `model-picker.js` | Fixed: "Model" unless a page is open, then the model the page reports |
+| F-086 | Forge chat titles differed from the AI site's | `chats.js`, `main.js`, qwen hooks | Fixed: titles follow the site; a manual rename wins |
+### A15h Retrospective triage (2026-12-19)
+From `HARNESS_RETROSPECTIVE.md` `[R:transcript 2026-12-16]`, triaged against the code. Owner: the HTR prerequisite (12.0). Rows are `[R]` until a test or log is attached.
+| ID | Finding | Where | Disposition |
+| --- | --- | --- | --- |
+| F-087 | A ~250-line file persisted as 35 lines and the receipt still reported success. The model's "size cap in the write path" is a hypothesis: the bridge cap is 800 000 characters. Real cause unknown | write path: `parser.js`, `filesystem.js`, `loop.js`, `/write` | Open, critical. HTR-01; UV-43 |
+| F-088 | `DIAGNOSIS REQUIRED` and the previous build failure keep being pushed after the GOAL changed to a different task | `loop.js`, `context/sections.js`, `main.js` | Open. HTR-05 |
+| F-089 | `rm` refused; deleting project files needed a `git rm -f` workaround | command policy | Decision HTR-D1. HTR-03 |
+| F-090 | Zero compilers on PATH; `python` is the Windows Store stub (exit 9009). Whitelisted does not mean available | environment | Environment, not a harness defect. HTR-06 reports it |
+| F-091 | Project-built binaries not runnable; every native run needed a `tools/run.js` wrapper | command policy | Decision HTR-D2. HTR-04 |
+| F-092 | The forbidden-character set is discoverable only by failure; `;`, backtick and newline are never named, and "applies inside quotes" is not stated | `context/sections.js` | Open. HTR-05 |
+| F-093 | A long `child_process` stack trace buried the compiler error | the model's own `tools/build.js` | Not a harness defect. HTR-04 keeps the harness runner from adding its own trace |
+| F-094 | `repo_map` returned 0 files while the header map showed 5 | code-intel | Open. HTR-07 |
+| F-095 | `web_serve` rejected `dir:"."`, cascading "No page is open" to every web tool | web-dev lib | Partly fixed by F-025 (`dir||cwd`); relative resolution still missing. HTR-07 |
+| F-096 | Report lines do not say whether the harness or the program produced them | `loop.js` report builder | Open. HTR-05 |
+| F-097 | The 120 s kill is not configurable and bounded-demo guidance is easy to miss | command policy, prompt | Open. HTR-04, HTR-05 |
+| F-098 | The model wrote "files over 200 lines may be silently truncated" into project memory; it now steers it to write tiny files | test project `PROMETHEUS.md` | Open. HTR-09, after HTR-01 names the cause |
 ## A16 Unverified ledger
 
 | ID | Item |
@@ -465,8 +503,17 @@ Tests added (Forge): memoryPlan truth table; taskJournalEntry with files; clampM
 | UV-37 | 12.9 Phase 1 + A15e automated debt: suite total recorded 2026-12-14 — 108/108 `[R:user-confirmed]` (A14). Still owed: G5 coverage of auto-continue and consent, and the G8 prompt snapshot for the reworded output/memory sections. Manual checks passed `[R:user-confirmed 2026-12-14]`; see UV-39 |
 | UV-38 | Resolved (proposed) 2026-12-14 `[R:session summary]`: a reply arriving with no pending request while the loop is armed is shown as a "late" chat message and never executed (F-067); `renderTargetTabs` no longer throws on an empty URL. Automated G5 assertion still owed |
 | UV-39 | A15e pass (sets A–G) applied, not yet promoted. Forge 108/108 and bridge 40/40 green after the F-072 fix `[R:user-confirmed 2026-12-14]`. Remaining debt: SZ reviewer sign-off artifacts (sets D, E, G) not pasted; F-066 verified by manual check only; web-dev suite not reported for this pass |
+| UV-40 | UI overhaul Phases 0–3 applied without a recorded suite total. Forge suite expected about 126 (108 + 3 Phase 0 + 6 Phase 2 + 9 Phase 3); record the real total. Manual checks owed: Qwen fresh chat on first send, Ask/Auto persistence across reload, Changes diff for write and patch, themes with the new background and mascot offset |
+| UV-41 | PRV-12 applied without automated coverage of the SZ side. Owed: adversarial tests for `NAVIGATE_TAB` (non-AI host, `http:`, `javascript:`, a non-AI tab, a capture in flight each refused); a driver test for the origin check in `SELECT_CHAT`; manual: reopen an old chat after a restart, a deleted Qwen chat falls back to a fresh one. Also verify the bridge `/agent-ws` forwards `SELECT_CHAT` to the driver (server.js not re-read) |
+| UV-42 | Phase 3c applied without a recorded run. Manual checks owed: a reply that starts with the native tool error completes (look for `page-footer` in the Qwen tab console; if it still hangs, the "Still waiting for the reply to finish" line gives the cause); the footer rule never cuts a long reply short; switching models including one under "Expand more models"; the sidebar title reaches Forge; `server/providers.js` passes `models` through to Forge (the picker shows only "Qwen" if it strips it). Owed: adversarial tests for `SELECT_MODEL` (the model string is compared with option text only). The selected-item class of the project chat list is unverified (`TITLE_SELECTORS`) |
 
 
+| UV-43 | Root cause of the 250-to-35-line write loss (F-087). Needs a transcript fixture plus `parser.js`, `filesystem.js`, `loop.js` and the `/write` path; until then "size cap" stays a hypothesis |
+| UV-44 | HTR-02 spike: `require()` of an ESM `shared/` module on Node v26, Windows and Linux. Fallback is dynamic `import()` in the bridge, never a second copy |
+| UV-45 | Parity of the 12.0.3 hard-block corpus across `core/safety.js`, `server/server.js` and web-dev `process.js` after unification (F-048) |
+| UV-46 | Project-binary execution on both platforms: relative and absolute paths, spaces, non-executable files, outside-scope consent, protected-path refusal, timeout |
+| UV-47 | Native input mechanism per platform and the window-scoping rule; Wayland and X11 outcome recorded, Windows first. Whether the path joins 0.5 is a human decision |
+| UV-48 | Environment probe accuracy (Store-stub `python`, absent compilers) and its prompt cost against the G8 ceiling |
 ## A17 Technical notes
 
 - Captured replies may lose closing code fences (once observed); `dom-utils.js` `toMarkdown` is the suspect.
@@ -479,10 +526,10 @@ Tests added (Forge): memoryPlan truth table; taskJournalEntry with files; clampM
 
 ## A18 Compatibility identifiers (do not mass-rename)
 
-- **localStorage:** `qwen-cockpit-settings`, `qwen-prompt-cockpit-v1`, `qwen-prompt-cockpit-global-v1`, `cockpit-plugin-<id>`, `prometheus-ui-layout`, `prometheus:landing-url:<project>`, `prometheus-theme`, `prometheus-prefs`, `prometheus-prompt-history`, `prometheus-draft:<project>`, `prometheus-drawer-h`, `prometheus-context`, `prometheus-permissions`, `prometheus-update-dismissed`, `prometheus-update-apply-seen`.
-- **IndexedDB:** `cockpit-fs` (`projectDir:<workspace>` handles); `idb-keyval` default store with `prometheus-idb-<project>-<field>` and chat history entries (`user`, `assistant`, `event`).
+- **localStorage:** `qwen-cockpit-settings`, `qwen-prompt-cockpit-v1`, `qwen-prompt-cockpit-global-v1`, `cockpit-plugin-<id>`, `prometheus-ui-layout`, `prometheus:landing-url:<project>`, `prometheus-theme`, `prometheus-prefs`, `prometheus-prompt-history`, `prometheus-draft:<project>`, `prometheus-drawer-h`, `prometheus-context`, `prometheus-permissions`, `prometheus-update-dismissed`, `prometheus-update-apply-seen`, `prometheus-chats-v1` (chat index per project), `prometheus-model` (last picked model); `prometheus-prefs` also holds `askBeforeRun`.
+- **IndexedDB:** `cockpit-fs` (`projectDir:<workspace>` handles); `idb-keyval` default store with `prometheus-idb-<project>-<field>` and chat history entries (`user`, `assistant`, `event`; a `user` entry may be `hidden`). The key is `prometheus-idb-<project>-chatHistory` for chat id `main` and `…-chatHistory-<chatId>` for every other chat.
 - **Runtime paths:** config dir resolved by `config-home.js` from `forge/brand.json` `configDirName` (default `qwen-cockpit`, legacy fallback + copy-migration); bridge token `<configDir>/bridge-token`; Chrome profile `~/.prometheus-chrome`; env `PROMETHEUS_PORT` or `QWEN_BRIDGE_PORT`; updater `update-config.json` (holds the PAT), `update-stage/`, `update-backup/`, `update-result.json`, `<appRoot>/.prometheus-release.json`.
-- **Message contract:** `FROM_COCKPIT` and `TO_COCKPIT` with actions `PING`, `SELECT_TARGET`, `SEND_PROMPT`, `CANCEL_CAPTURE`, `NEW_CHAT`, `CONNECT_PROVIDER`, `CLOSE_AGENT`, `DOCK_ENSURE`, `DOCK_ENSURE_AND_SYNC`, `DOCK_STATE`, `SESSION_INFO`, `SESSION_PROBE`, `SESSION_STATE_CHANGED`, `RESPONSE_PROGRESS`, `RESPONSE_SCRAPED`, `RECEIVE_RESPONSE`, `TARGET_CHANGED`, `TRANSPORT_READY`, `TRANSPORT_DOWN`, with corresponding result messages where defined (`PING_RESULT`, `SELECT_RESULT`, `SEND_RESULT`, `CANCEL_RESULT`, `CONNECT_PROVIDER_RESULT`, `DOCK_RESULT`, `NEW_CHAT_RESULT`). The agent id is the tab id. `[V:source read main.js]` — FND-06 must derive the authoritative list from source, not from this paragraph alone.
+- **Message contract:** `FROM_COCKPIT` and `TO_COCKPIT` with actions `PING`, `SELECT_TARGET`, `SEND_PROMPT`, `CANCEL_CAPTURE`, `NEW_CHAT`, `SELECT_CHAT` (Forge → driver; the driver sends `NAVIGATE_TAB` to the extension, which answers with `CMD_RESULT`), `SELECT_MODEL` (Forge → driver → extension → page hook, answered by `CMD_RESULT`), `PAGE_INFO` (page → Forge: chat title, model, URL), `CONNECT_PROVIDER`, `CLOSE_AGENT`, `DOCK_ENSURE`, `DOCK_ENSURE_AND_SYNC`, `DOCK_STATE`, `SESSION_INFO`, `SESSION_PROBE`, `SESSION_STATE_CHANGED`, `RESPONSE_PROGRESS`, `RESPONSE_SCRAPED`, `RECEIVE_RESPONSE`, `TARGET_CHANGED`, `TRANSPORT_READY`, `TRANSPORT_DOWN`, with corresponding result messages where defined (`PING_RESULT`, `SELECT_RESULT`, `SELECT_CHAT_RESULT`, `SELECT_MODEL_RESULT`, `SEND_RESULT`, `CANCEL_RESULT`, `CONNECT_PROVIDER_RESULT`, `DOCK_RESULT`, `NEW_CHAT_RESULT`). The agent id is the tab id. `[V:source read main.js]` — FND-06 must derive the authoritative list from source, not from this paragraph alone.
 - **Globals:** `CockpitAPI`, `CockpitDOM`, `CockpitAdapters`, `window.loopState`, `window.workspaceStore`, `__prometheusTick`.
 - **Policy:** legacy internal names stay (storage keys, `CockpitAPI`, `FROM_COCKPIT`/`TO_COCKPIT`); renaming them loses data or breaks plugins. Display name is the single source `forge/brand.json` (`appName`), read via `server/brand.js` and `forge/js/core/brand.js` (`APP_NAME`); `package.json` name is `prometheus`. `prometheus-drawer-h` now stores the sidebar WIDTH. `rebrand.js` flips `configDirName`/`repo` and stamps static artifacts; internal storage-key migration still goes only through the versioned storage layer (Part 2).
 
@@ -1205,7 +1252,7 @@ OpenAI-compatible endpoints, Ollama and LM Studio as opt-in transports. They unl
 
 ## 8.8 Work packages
 
-PRV-01 transport contract and refactor of existing adapters · PRV-02 adapter contract suite · PRV-03 Qwen and DeepSeek fixtures and suites · PRV-04 drift canary · PRV-05 resilience pass (capture-loss, length-limit hooks, rate limits) · PRV-06 model cards (with CTX-10) · PRV-07 provider scaffolding generator (`scripts/new-provider.js`) · PRV-08 terms-of-service register and per-provider risk notes · PRV-09 first additional site end to end · PRV-10 OpenAI-compatible and Ollama transports · PRV-11 retry-policy hook + per-kind model routing (cheap model for title/compaction, strong for build) + effort parameter instead of prompt boosters (OC-27, CC-13, Appendix I).
+PRV-01 transport contract and refactor of existing adapters · PRV-02 adapter contract suite · PRV-03 Qwen and DeepSeek fixtures and suites · PRV-04 drift canary · PRV-05 resilience pass (capture-loss, length-limit hooks, rate limits) · PRV-06 model cards (with CTX-10) · PRV-07 provider scaffolding generator (`scripts/new-provider.js`) · PRV-08 terms-of-service register and per-provider risk notes · PRV-09 first additional site end to end · PRV-10 OpenAI-compatible and Ollama transports · PRV-11 retry-policy hook + per-kind model routing (cheap model for title/compaction, strong for build) + effort parameter instead of prompt boosters (OC-27, CC-13, Appendix I) · PRV-12 select an existing chat on the AI page (9.10).
 
 ---
 
@@ -1219,7 +1266,7 @@ Progressive disclosure; keyboard-first; status always visible (provider, role, s
 
 ## 9.2 Information architecture
 
-Left: projects, sessions, files. Centre: conversation with the Explore, Plan, Build toggle and the composer. Drawer: Reply, Activity, Terminal, Diff, Timeline, Lab. The workspace is now a vertical right sidebar (A12); Diff/Timeline/Lab remain planned. Hidden `#legacy-ui` IDs are retired only after their logic moves and a reference check passes.
+Left: projects, sessions, files. Centre: conversation with the Explore, Plan, Build toggle and the composer. Drawer: Changes, Terminal, Activity, Details (the parsed reply); Plan, Timeline and Lab are planned. The workspace is a vertical right sidebar (A12) that opens on demand and never switches tabs by itself. Hidden `#legacy-ui` IDs are retired only after their logic moves and a reference check passes.
 
 ## 9.3 Technology and conventions
 
@@ -1256,9 +1303,11 @@ G4 uses DOM and layout assertions, accessibility audits, and scenario scripts dr
 | UXD-13 | Decision inbox + notifications (with LAB-14): batched one-click approve with diff summary, attention flag, steer-vs-queue delivery, question UI by click/number/typed, daily digest |
 | UXD-14 | **Auto-continuation, no loop control** (with TPL-06/13): a reply with actions continues by default. The Loop arm button, the mode chip and the loop banner are all removed `[D:2026-12-14, user decision]`. Send↔Stop is the only control, busy while a request is pending **or** the loop is working. "Ask me before running" lives only in Settings. Consent is the only pause; out-of-project and dangerous actions always ask. Detailed steps in 12.9 |
 | UXD-15 | **One-click model picker** (with SES-03): pick a model, the adapter selects it on the provider page, docks and connects; recent-models cycle; no separate provider-then-agent step. Qwen model-menu DOM captured 2026-12-13 |
-| UXD-17 | **UI overhaul** (9.10): design tokens, two-page left sidebar (projects, then chats), transcript anatomy, on-demand right panes (Changes, Plan, Terminal, Activity), legacy-DOM removal in slices (ARC-12) |
-| UXD-18 | **Plan card** (9.10): model-written plan with pending, in-progress and completed steps; persists across compaction |
-| UXD-19 | **Worked-for disclosure and grouped activity**: elapsed time from send to capture, tool and command events grouped per reply | (with PRV-05): phase, elapsed and count, always-visible Stop, thinking-phase timeout re-scan, recap on return; a stalled capture can never hang silently |
+| UXD-16 | **Progress + stall fallback** (with PRV-05): phase, elapsed and count, always-visible Stop, thinking-phase timeout re-scan, recap on return; a stalled capture can never hang silently |
+| UXD-17 | **UI overhaul** (9.10): design tokens, two-page left sidebar (projects, then chats), transcript anatomy, on-demand right panes, legacy-DOM removal in slices (ARC-12) |
+| UXD-18 | **Plan card** (9.10): model-written plan with pending, in-progress and completed steps; persists across compaction `[P]` |
+| UXD-19 | **Worked-for disclosure and grouped activity**: elapsed time from send to capture; command, file, patch and tool events grouped per reply |
+| UXD-20 | **Changes pane**: per-file line diff of what the agent changed in the open chat, opened from a chip in the chat (9.10) |
 
 ## 9.8 Visual verification loop (VIS)
 | ID | Package | Exit criteria |
@@ -1297,7 +1346,19 @@ Plan card protocol `[P]`:
 | Tests | Parser corpus (valid, invalid status, two in_progress, oversize), render truth table, G8 prompt snapshot for the reworded output section |
 | Later link | DIF-09 executable plans reuse this schema |
 Worked-for time is send-to-capture only; never labelled "thought" unless the adapter reports a thinking phase (F-051/F-052).
-Findings: F-073 theme message and input variables had no CSS consumer; F-074 `resizerRight` handler targets a missing element; F-075 right-sidebar markup built twice (`initWorkspacePanel` then `setupDrawer`). All `[V:source read 2026-12-15]`; fixed by UXD-17.
+Phase status `[R:applied 2026-12-15]` (suite totals not yet recorded, UV-40):
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 0 | DOM-contract test; theme-variable consumer test | Applied |
+| 1 | Tokens; CSS consolidated to tokens, base, shell, chat, composer, surfaces; themes own their background; mascots stay clear of the sidebar; reply header "Worked for"; dead markup removed | Applied |
+| 2 | Two-page left sidebar; chats per project (`core/chats.js`, `ui/sidebar.js`); empty-chat hero (`ui/hero.js`); model menu (`ui/model-picker.js`, UXD-15 UI half) | Applied |
+| 3 | Launch on the starting screen; Ask/Auto toggle; harness reports hidden; grouped activity rows; Changes pane (`core/diff.js`, `core/changes.js`, `ui/changes-pane.js`); fresh AI chat per new or switched Forge chat | Applied |
+| 3b | Select an existing chat on the AI page (PRV-12): the AI page address is stored per chat and reopened on the first send | Applied |
+| 3c | Qwen model selection (UXD-15 adapter half: model list in `metadata.js`, page hooks `selectModel` / `pageInfo`, `SELECT_MODEL`, `PAGE_INFO`); chat titles follow the AI site; capture hang fixes (F-082/F-083); prompt fix (F-084); model button shows "Model" with no AI page open (F-085) | Applied |
+| 4 | Plan card (UXD-18) | Planned |
+| 5 | Legacy-DOM removal in slices (ARC-12): `#targetTabSelect`, hidden terminal and plugin list, DeepSeek length-limit block (ARC-06), `#legacy-ui` fields | Planned |
+Decisions `[D:2026-12-15, user decision]`: Forge launches on the starting screen (Projects page, empty chat). The composer footer shows Ask or Auto and clicking it toggles; this supersedes "Ask me before running lives only in Settings" in 9.9 and UXD-14: the footer and Settings share one value, persisted as `prometheus-prefs.askBeforeRun`. Reports and memory prompts the harness sends by itself are hidden user entries (`hidden: true`) and never appear as messages; the user's own answers to questions do. A new chat on the AI side is made by docking the project again (forced `DOCK_ENSURE_AND_SYNC`), once per new or switched Forge chat. Selecting an existing chat on the AI page is PRV-12.
+PRV-12 `[R:applied 2026-12-15]`: select an existing chat on the AI page, URL-first. After a complete reply the content script reports `location.href` (`RESPONSE_SCRAPED.pageUrl`, relayed by `chrome-driver.js` as `RECEIVE_RESPONSE.pageUrl`); Forge stores it as `aiUrl` on the chat (`chats.setChatAiUrl`: https only, hash dropped, 500-char cap). On the first send of a new or switched chat `ensureAiChat` sends `SELECT_CHAT` (driver checks https and the provider's own origin) → `NAVIGATE_TAB` (extension: https and AI host only, the tab must already be an AI tab, refused while a capture is in flight, no reload when already on that URL) → `SELECT_CHAT_RESULT` with `finalUrl`. If the result fails, or `finalUrl` is on another page (the chat no longer exists), Forge says so and falls back to a fresh chat (forced dock sync). A resumed chat skips the NEW CHAT notice and still sends the full context. `extension/background.js` is SZ: adversarial tests owed (UV-41). Chat titles now follow the AI site (page hook `pageInfo`, `PAGE_INFO`; a manual rename in Forge wins), but selection never depends on titles. Not built: choosing the chat by clicking its item in the Qwen project list. Forge chat titles differ from Qwen's own titles, so a DOM fallback needs Qwen's title recorded per chat, which needs the DOM of the active list item. Qwen DOM captured 2026-12-15: list `.pct__chats`, item `.pch__item .project-chat-item`, title `.project-chat-item-title-text`, time `.project-chat-item-time`, menu `button[aria-label="Chat Menu"]`; the selected-item class is still unknown.
 ---
 
 # PART 10 — BEYOND OPENCODE: DIFFERENTIATORS (DIF)
@@ -1373,6 +1434,65 @@ Stamp every commit/WO with how it was verified, including "none", so unverified 
 ---
 
 # PART 12 — ROADMAP, DEPENDENCIES AND MILESTONES
+
+## 12.0 Prerequisite: harness trust and reach (HTR)
+
+**Status `[P]`.** This section runs **before** 12.1–12.9 and before Parts 1–12. It adds work; it does not replace, reorder or renumber anything. The milestone table (12.2), 12.8a and 12.8 are unchanged and resume when HTR exits.
+
+Source: a full agent session (NEON SERPENT teardown to Death Star C++ build) produced `HARNESS_RETROSPECTIVE.md` in the test project `[R:transcript 2026-12-16]`. Its claims were triaged against the code; A15h records which are harness defects, which are environment facts and which are model-side errors. Two decisions were taken by the user.
+
+### 12.0.1 Why this comes first
+
+The session lost a full turn to a write that reported success but persisted 35 of about 250 lines, then lost more turns discovering the command character filter by failure and working around a refused `rm`. A harness that reports false success and hides its own rules cannot be trusted by any model, and every later automation built on it inherits that distrust. HTR closes the trust defects and removes the reach friction before the Lab is built on top.
+
+### 12.0.2 Decisions
+
+| ID | Decision |
+| --- | --- |
+| HTR-D1 `[D:2026-12-19, user decision]` | `rm` and `rm -f` run **inside the chosen project** without a prompt. Outside it they **ask**, and "don't ask again" saves a folder-scoped rule (the existing B3 write-consent store). Catastrophic targets are **hard-blocked in every mode**; no consent, mode or saved rule can unlock them. |
+| HTR-D2 `[D:2026-12-19, user decision]` | The harness runs **binaries the project built** and can drive them to test them: keyboard, mouse, code and scripts. Native input is consent-gated and window-scoped (12.0.5). |
+
+Design basis, already verified: CC-06 and CC-23 (fixed decision order, never-auto list, deny in every mode), OC-17 (ordered rules, saved approvals never override a deny), OC-18 (shell scanner, explicit `workdir`, fail closed on unanalysable commands), OC-30 (protected-path defaults), CC-07 (sandbox is not a security boundary). No new research is claimed.
+
+### 12.0.3 Hard-block corpus (never auto-approved, no consent path)
+
+Refused in every mode, in Forge and in the bridge, for `rm` and for any delete path:
+filesystem root / drive roots C:\ C:/ UNC roots \server\share
+home directory, ~, $HOME /etc /usr /bin /sbin /lib /boot /dev /proc /sys
+C:\Windows C:\Program Files C:\Program Files (x86) C:\Users (the container)
+the app root itself the config directory (config-home.js)
+.git anywhere any ancestor of the project root
+.. escaping an allowed scope root-level globs (rm -rf /*) --no-preserve-root
+symlinked targets unresolvable or substitution-built targets
+
+
+The project root **itself** is not hard-blocked but always asks once with an explicit warning; its contents are ordinary project files. Unresolvable targets fail closed (refuse), never fall through to a prompt.
+
+### 12.0.4 Work packages
+
+| ID | Package | Zone | Exit criteria |
+| --- | --- | --- | --- |
+| HTR-01 | **Write integrity.** Diagnose the 250-to-35-line loss with a fixture from the transcript. Every write and patch returns bytes, lines and sha256, reads back and compares. A mismatch or an over-cap file is a loud failure, never a tick. The 800 000-character cap refuses instead of truncating | NZ + SZ (`filesystem.js`) | A forced short write reports failure; a >200-line round trip, CRLF and unicode round trip green; the real cause is named with evidence |
+| HTR-02 | **One command policy.** Spike `require()` of ESM on Node v26 on both platforms, then `shared/command-policy.js` consumed by `core/safety.js`, `server/server.js` and `plugins/web-dev/lib/process.js`. Closes F-048 drift | SZ | Three copies replaced by one; the parity corpus is green on Windows and Linux |
+| HTR-03 | **`rm` policy** (HTR-D1). Allow inside the project, consent outside with a durable folder rule, hard-block 12.0.3, refuse symlinks, Windows drive/UNC/case handling | SZ | Every 12.0.3 case refused in Forge **and** in the bridge even when Forge asks; consent truth table green |
+| HTR-04 | **Project binaries and argv run** (HTR-D2). Execute a binary whose realpath is inside the project or an approved dir. argv array plus explicit `workdir`, so binary arguments never meet the shell character filter. Timeout configurable per project, 120 s default. The runner never adds its own stack trace to program output | SZ | Relative and absolute paths, spaces in paths, non-executable files, outside-scope consent and protected-path refusal all green; the timeout is honoured |
+| HTR-05 | **Report truth.** A new typed task clears the previous failure and stops pushing `DIAGNOSIS REQUIRED`; the session log is kept. The prompt states the exact forbidden characters (`;` `&` backtick `<` `>` newline, `$(`, `||`), that they apply **inside quoted arguments**, the script-file workaround, and which execution path they apply to. Every report line is tagged harness or program | NZ | Pivot truth table; G8 prompt snapshot; provenance snapshot |
+| HTR-06 | **Environment section.** One cached probe per project: compilers, make/cmake, ffmpeg, and PATH stubs (the Windows Store `python` alias). A short `ENVIRONMENT` block in the first prompt. Never installs anything | NZ | Stub and missing-tool detection green; cache invalidation tested; prompt-size ceiling respected |
+| HTR-07 | **Tool consistency.** `repo_map` and the header map agree (one index, one freshness rule). `web_serve`, `web_project_info`, `web_process` resolve a relative `dir` against the project cwd | NZ | Agreement test on a fixture repo; `dir:"."` serves and the cascade of "No page is open" disappears |
+| HTR-08 | **Native input** (HTR-D2), spike then implement. Mechanism decision per platform; input only to a window owned by a process the harness started; consent per session unless the user saves a rule; never auto-approved; kill switch always available | risk tier 2, reviewed as SZ-equivalent | Windows: keyboard and mouse drive a project binary through a bounded test. Linux: works, or an explicit deferral with a `UV-` item. Adding the path to 0.5 is a human decision |
+| HTR-09 | **Memory and docs.** Correct the false "files over 200 lines may be silently truncated" gotcha in the test project's `PROMETHEUS.md` once HTR-01 names the real cause. Record findings, UV evidence and `module.json` | NZ | The false rule is gone; every HTR row carries evidence or an explicit deferral |
+
+### 12.0.5 Order, limits and non-goals
+HTR-01 (first: trust) HTR-05, HTR-06, HTR-07 may run in parallel (disjoint write-sets)
+HTR-02 -> HTR-03 -> HTR-04 -> HTR-08 -> HTR-09
+
+Every package is test-first (0.4 rule 2) and lands in the existing suites (`tests/bridge.test.js`, `forge/tests.html`, `plugins/web-dev/test/run.js`) until FND-03 exists. Tests are appended, never weakened. Size caps of 1.10 apply; split a package rather than exceed them.
+
+**Honest limits.** INV-10 is unchanged: the allowlist is a guardrail, not a sandbox, and `node` already runs arbitrary code, so project binaries are friction removal rather than a new capability for an attacker. Native input is the only item that leaves the project boundary; consent, window scoping and the kill switch contain accidents, not a determined attacker. Wayland may refuse synthetic input from another client; that is a platform fact, not a bug to code around. No compiler can be provisioned by harness code — HTR-06 reports the gap, it cannot fill it.
+
+**Non-goals.** No OS sandbox (FND-19, LAB-12), no permission-mode UI (TPL-13, UXD-14), no server-side roles (TPL-05), no Code Mode (TPL-12), no new dependency or network host without explicit approval, no change to FZ auth, updater or launcher, and no edit to the milestone table.
+
+**Exit.** All nine packages green on Windows and Linux or with a recorded deferral; the retrospective's A1 and A2 closed with evidence; the false memory rule corrected; FZ untouched. Then 12.8a's remaining items and 12.8 resume exactly as written.
 
 ## 12.1 Rules
 
@@ -1451,7 +1571,7 @@ From the non-technical user test (A15d). Test-first (0.4 rule 2); each ships thr
 1. **Capture hang (F-051/F-052) — DONE 2026-12-13** `[R:user-confirmed]`. Joined all content segments in `content-chat.js`; parser needed no change (F-052). Fixture in `providers/qwen/tests/fixtures/`. Owed: the automated completion assertion in the adapter contract suite (PRV-02/03, UV-35).
 2. **Loop finish (UXD-14, UXD-16 partial, F-053/F-055/F-056/F-057/F-058; 9.9) — DONE 2026-12-14** `[R:user-confirmed]`. Steps 1–5 of 12.9 applied; 22 tests added. Write-set: `forge/js/agent/loop.js`, `forge/js/agent/turn.js`, `forge/js/main.js`, `forge/js/context/sections.js`, `forge/js/ui/settings.js` (also F-054), `forge/index.html`, `forge/css/{codex,panels,style}.css`. Actions continue by default; the arm button, mode chip and banner are removed; Send↔Stop is the only control; memory becomes evidence-based. Exit: a non-technical user completes a multi-step request without discovering a loop control, and a plain follow-up never rewrites memory; G5 covers auto-continue and consent.
 **Follow-up pass 2026-12-14 (A15e, proposed):** F-059 memory-turn removal, loop fixes (F-060..062), stale text and Windows paths (F-054/F-065), legacy-DOM decoupling (F-064/F-069/F-070), blocklist narrowing (F-068), late-reply guard (F-067, UV-38), capture-cancel cleanup (F-066). Bridge and Forge suites green (F-072 fixed 2026-12-14); item 3 (model picker) can proceed.
-3. **Model picker (UXD-15, SES-03) — NEXT.** Write-set: model-picker UI, `providers/qwen/{adapter,metadata,dom-hooks}.js`, connect flow. One click selects the model on the Qwen page, docks and connects. Qwen model-menu DOM already captured. Exit: pick model to connected agent with no separate provider/agent step.
+3. **Model picker (UXD-15, SES-03) — DONE 2026-12-15 (UI in Phase 2, Qwen model selection in Phase 3c; checks in UV-42).** Write-set: model-picker UI, `providers/qwen/{adapter,metadata,dom-hooks}.js`, connect flow. One click selects the model on the Qwen page, docks and connects. Qwen model-menu DOM already captured. Exit: pick model to connected agent with no separate provider/agent step.
 **Then resume 12.8** (F-050, FND-01..04, FND-20, ...) exactly as written.
 ## 12.8 Immediate next actions (first WOs)
 
@@ -1579,7 +1699,10 @@ All rows were verified by OC-00 live web research on 2026-12-09 `[V:docs/OC-00-o
 **Judge:** pinned gate runner plus judge-owned tests, outside the clone. **Lab:** the clone-based self-improvement system. **WO:** work order. **Ratchet:** baseline of measurable quality that can only improve. **FZ / SZ / NZ:** frozen, sensitive, normal zones. **Run report:** generated review document. **FakeTransport:** scripted transport used for AI-free tests. **Golden transcript:** recorded session used as a test fixture. **Context pack:** generated file bundle for one WO and role. **Taint:** marker on a turn that contains untrusted tool output. **Prometheus-Bench:** harness evaluation suite. **DECISION:** a first-class question artifact the Lab parks on (LAB-14). **Holdout:** bench tasks never shown to agents, rotated (FND-20). **Code Mode:** one program instead of many tool calls (TPL-12). **Outer loop:** daily outcomes→evals→classifier update (OPS-09). **Verification stamp:** how a commit/WO was verified, including "none" (OPS-10). **Mailbox:** validated per-agent message store (SES-11). **Manual-check debt:** count of behaviour changes without automated coverage (ratcheted).
 
 ## Appendix H — Revision history
-
+* **Rev66 — 2026-12-19:** Added the HTR prerequisite as 12.0 (harness trust and reach): write integrity, one command policy, `rm` inside the project with consent outside and a hard-block corpus, project-built binaries via argv run, report truth (goal pivot, exact character filter, provenance), environment reporting, tool consistency, native input as a gated spike, and correction of the false truncation rule. Decisions HTR-D1 and HTR-D2 recorded `[D:user decision]`. A15h added (F-087..F-098, retrospective triage); UV-43..UV-48 added; `HTR-nn` registered in 0.3. Nothing existing was changed or deleted: 12.1–12.9, Parts 1–12 and the milestone table are untouched. No invariant, zone or Part-1 safety rule weakened.
+* **Rev65 — 2026-12-15:** Capture hang hardened (F-082, F-083), prompt puts the user's message last (F-084), model button and Qwen model selection (UXD-15 adapter half: `SELECT_MODEL`, `PAGE_INFO`, `metadata.js` `models`, F-085), chat titles follow the AI site (F-086). SZ file `extension/background.js` touched (one word, UV-42). A10, A15g, A18, 9.10, 12.8a updated. No invariant, zone or Part-1 safety rule weakened.
+* **Rev64 — 2026-12-15:** PRV-12 applied: the AI page address is stored per chat and reopened on the first send (`SELECT_CHAT`, `NAVIGATE_TAB`, `SELECT_CHAT_RESULT`, `RESPONSE_SCRAPED.pageUrl`); falls back to a fresh chat; the DOM-list fallback is not built (needs Qwen's active-item DOM). SZ file `extension/background.js` touched (UV-41). A18, 9.10 updated. No invariant, zone or Part-1 safety rule weakened.
+* **Rev63 — 2026-12-15:** UI overhaul Phases 0–3 recorded (9.10, A15f): tokens and CSS consolidation, two-page sidebar and chats per project, hero, model menu, launch on the starting screen, Ask/Auto footer toggle, hidden harness reports, grouped activity rows, Changes pane, fresh AI chat per new or switched chat. F-073..F-081 recorded; UXD-16 row restored (lost in Rev62), UXD-20 and PRV-12 added; UV-40 added (no suite total yet). 9.9's "Ask lives only in Settings" superseded by a shared footer toggle. No invariant, zone or Part-1 safety rule weakened.
 * **Rev62 — 2026-12-15:** UI overhaul and plan card planned (9.10, UXD-17..19); header revision corrected (was 59, history already at Rev61); F-073..F-075 opened. No invariant, zone or Part-1 safety rule weakened.
 
 * **Rev61 — 2026-12-14:** Forge suite total recorded: 108/108, 0 failed `[R:user-confirmed]` (summary line pasted). A14, UV-37 and UV-39 updated; the suite-total debt is closed. G5/G8 assertions (UV-37) and the remaining UV-39 items stay open. No invariant, zone or Part-1 safety rule weakened.

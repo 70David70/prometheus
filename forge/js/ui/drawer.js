@@ -1,6 +1,7 @@
 // forge/js/ui/drawer.js  —  the workspace drawer: Reply / Activity / Terminal tabs.
 // Rebuilds the layout from the existing elements, so every id the old code writes into keeps working.
 import { $, toast } from './dom.js';
+import { mountChangesPane } from './changes-pane.js';
 
 const H_KEY = 'prometheus-drawer-h';
 const el = (tag, cls, text) => {
@@ -61,7 +62,7 @@ export function setupDrawer() {
   const head = el('div', 'dr-head');
   const tabs = el('div', 'dr-tabs');
   const actions = el('div', 'dr-actions');
-  head.append(tabs, actions);
+  head.append(tabs);   // the manual action buttons live in the Details tab
   side.append(head);
 
   const body = el('div', 'dr-body');
@@ -69,9 +70,9 @@ export function setupDrawer() {
 
 
 
-  const defs = [['reply', 'Reply'], ['activity', 'Activity'], ['terminal', 'Terminal']];
+  const defs = [['changes', 'Changes'], ['terminal', 'Terminal'], ['activity', 'Activity'], ['reply', 'Details']];
   const tab = {}, pane = {}, badge = {};
-  let active = 'reply';
+  let active = 'changes';
   let unseen = 0;
 
   function show(id) {
@@ -110,6 +111,11 @@ export function setupDrawer() {
   maxBtn.addEventListener('click', () => side.classList.toggle('max'));
   head.append(maxBtn);
   if (refs.close) { refs.close.title = 'Close (Ctrl+J)'; head.append(refs.close); }
+
+  // ---- Changes pane ----
+  mountChangesPane(pane.changes, { onCount: (n) => { badge.changes.textContent = n ? String(n) : ''; } });
+  window.openWsTab = (id) => { open(); show(id); };   // the "Review changes" chip in the chat uses this
+  pane.reply.prepend(actions);
 
   // ---- Reply pane ----
   const summary = el('div', 'dr-summary');
@@ -225,22 +231,16 @@ export function setupDrawer() {
     const orig = window.showWorkspaceTerminal;
     window.showWorkspaceTerminal = function (command) {
       if (orig) orig(command);
-      setTerm('run', 'Running…');
-      open();
-      show('terminal');
+      setTerm('run', 'Running…');   // the tab's dot pulses; the drawer stays where it is
     };
   }
 
   // ---- reacting to replies ----
-  API.on('responseParsed', (p) => {
-    const total = onParsed(p || {});
-    show('reply');
-    // The drawer stays closed: approvals live in the chat. The Reply tab shows a count badge.
-  });
+  API.on('responseParsed', (p) => { onParsed(p || {}); });   // badge only: the drawer never opens or switches by itself
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && side.classList.contains('max')) side.classList.remove('max');
   });
 
-  show('reply');
+  show('changes');
   return { show, open };
 }

@@ -36,6 +36,7 @@ const ROLE = [
 const RULES = [
   'OPERATING RULES:',
   '- You have no direct access to my machine, files, compiler, debugger, or browser. Only the reports I send back are evidence of what happened; never claim you ran or checked something yourself.',
+  '- Do what the user message asks, and only that. The project memory and session log describe past work: they are background, never a task to start or resume on your own. A greeting or a question gets a short plain answer with no actions.',
   '- Work in the smallest possible verifiable step.',
   '- Do not invent APIs, file paths, engine behavior, or library functions.',
   '- If you are uncertain, mark the uncertain part as UNVERIFIED instead of guessing.',
@@ -77,7 +78,7 @@ const OUTPUT = [
 ].join('\n');
 
 registerSection({ id: 'role', text: ROLE, priority: 1 });
-registerSection({ id: 'rules', text: RULES, priority: 1, reminder: 'Same OPERATING RULES as before: smallest verifiable step, no invented APIs, mark UNVERIFIED, FIND text must be unique. Commands run unattended in a POSIX shell (Git Bash on Windows — never cmd/powershell) under a program whitelist; cmd, powershell, cmdlets and unlisted programs are refused. No isatty() error-exits, no keypress-to-quit, bounded demo mode for animations.' });
+registerSection({ id: 'rules', text: RULES, priority: 1, reminder: 'Same OPERATING RULES as before: do only what the user message asks (memory and log are background, never a task), smallest verifiable step, no invented APIs, mark UNVERIFIED, FIND text must be unique. Commands run unattended in a POSIX shell (Git Bash on Windows — never cmd/powershell) under a program whitelist; cmd, powershell, cmdlets and unlisted programs are refused. No isatty() error-exits, no keypress-to-quit, bounded demo mode for animations.' });
 registerSection({
   id: 'output', text: OUTPUT, priority: 1,
   reminder: 'FORMAT REMINDER: answer in the same AGENT OUTPUT FORMAT as before (STATUS, SUMMARY, ASSUMPTIONS / UNVERIFIED, PLAN STEP, FILES, FIND/REPLACE, COMMANDS, MANUAL ACTIONS, VERIFICATION, MACHINE BLOCK with status, next_action, files, commands, questions, expected_verification, read_files, tool_calls). One executable step only. For each file change use EITHER a FILES block OR a FIND/REPLACE patch, never both for the same file in one reply. Actions drive the loop, not the STATUS word. DONE only when the GOAL is achieved and verified; a plain answer is READY with no actions. Writes, patches and notable command outcomes are recorded automatically.'

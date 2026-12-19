@@ -6,7 +6,8 @@ import { $, toast, sleep, setTransport, updateLoopStatus } from '../ui/dom.js';
 import { scheduleSave } from '../core/state.js';
 import { workspaceStore } from '../core/store.js';
 import { buildPrompt } from '../core/prompts.js';
-import { ensureProjectDir, writeFileByPath, applyPatch } from '../core/filesystem.js';
+import { ensureProjectDir, writeFileByPath, applyPatch, readFileByPath } from '../core/filesystem.js';
+import { recordChange } from '../core/changes.js';
 import { executeTool } from './bridge.js';
 import { sendPrompt } from './transport.js';
 import { classifyAction, payloadFailure } from '../core/safety.js';
@@ -163,7 +164,7 @@ export async function buildAndSendReport(status, output) {
     if (loopState.enabled) stopLoop("⚠️ Could not send the report to the AI. Loop stopped; fix the tab, then resend.");
     return false;
   }
-  toast("Report built & sent!");
+  // no toast: the composer already shows Stop and the timer
   return true;
 }
 
@@ -183,7 +184,15 @@ async function loopWriteFiles(files) {
       continue;
     }
     
-    try { await writeFileByPath(f.filename, f.code); results.push({ path: f.filename, ok: true }); }
+    // What the file held before, for the Changes pane. A missing file is a new file; any other failure means "unknown".
+    let before = null, known = true;
+    try { before = await readFileByPath(f.filename); }
+    catch (e) { if (!/not found|ENOENT|no such file/i.test(String((e && e.message) || ''))) known = false; }
+    try {
+      await writeFileByPath(f.filename, f.code);
+      results.push({ path: f.filename, ok: true });
+      recordChange({ path: f.filename, kind: 'write', before, after: f.code, known });
+    }
     catch (e) { results.push({ path: f.filename, ok: false, error: e.message }); }
   }
   return { ok: results.every(r => r.ok), results };
@@ -201,7 +210,11 @@ async function loopApplyPatches(patches) {
       continue;
     }
     
-    try { await applyPatch(p); results.push({ path: p.path, ok: true }); }
+    try {
+      await applyPatch(p);
+      results.push({ path: p.path, ok: true });
+      recordChange({ path: p.path, kind: 'patch', find: p.find, replace: p.replace });
+    }
     catch (e) { results.push({ path: p.path, ok: false, error: e.message }); }
   }
   return { ok: results.every(r => r.ok), results };

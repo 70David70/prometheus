@@ -39,7 +39,7 @@ function entry(project) {
 // The first thing the user typed, shortened. Machine-made user rows are skipped.
 function titleFrom(history) {
   for (const m of history) {
-    if (!m || m.role !== 'user') continue;
+    if (!m || m.role !== 'user' || m.hidden) continue;
     const t = String(m.text || '').replace(/\s+/g, ' ').trim();
     if (!t || t === 'Generated prompt' || /^(Action report|Saving project memory)/.test(t)) continue;
     return t.length > 48 ? t.slice(0, 47).trimEnd() + '…' : t;
@@ -100,7 +100,7 @@ export function touchChatFromHistory(project, id, history) {
   const c = entry(project).chats.find((x) => x.id === id);
   if (!c) return;
   const h = Array.isArray(history) ? history : [];
-  const n = h.filter((m) => m && (m.role === 'user' || m.role === 'assistant')).length;
+  const n = h.filter((m) => m && !m.hidden && (m.role === 'user' || m.role === 'assistant')).length;
   const title = c.custom ? c.title : (n ? (c.title || titleFrom(h)) : '');
   let at = c.updatedAt;
   for (let i = h.length - 1; i >= 0; i--) { if (h[i] && h[i].timestamp) { at = h[i].timestamp; break; } }
@@ -125,4 +125,41 @@ export function dropProjectChats(project) {
 export function clearAllChats() {
   index = { v: 1, projects: {} };
   try { localStorage.removeItem(KEY); } catch (e) { }
+}
+
+
+// ---- the AI page's own address for this chat (so a later click can reopen that exact conversation) ----
+export function setChatAiUrl(project, id, url) {
+  const c = entry(project).chats.find((x) => x.id === id);
+  if (!c) return;
+  let clean = '';
+  try { const u = new URL(String(url)); if (u.protocol === 'https:') { u.hash = ''; clean = u.href; } } catch (e) { }
+  if (!clean || clean.length > 500 || c.aiUrl === clean) return;   // untrusted: https only, bounded
+  c.aiUrl = clean;
+  persist(false);
+}
+
+export function getChatAiUrl(project, id) {
+  const c = entry(project).chats.find((x) => x.id === id);
+  return (c && c.aiUrl) || '';
+}
+
+// Same page = same origin and path; the query string, hash and a trailing slash do not matter.
+export function sameAiPage(a, b) {
+  try {
+    const x = new URL(String(a)), y = new URL(String(b));
+    return x.origin === y.origin && x.pathname.replace(/\/+$/, '') === y.pathname.replace(/\/+$/, '');
+  } catch (e) { return false; }
+}
+
+
+// The chat's title as the AI site shows it. A title the user typed in Forge (custom) is never overwritten.
+export function setChatAiTitle(project, id, title) {
+  const c = entry(project).chats.find((x) => x.id === id);
+  if (!c || c.custom) return;
+  const t = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 80);   // untrusted text from the page
+  if (!t || c.title === t) return;
+  c.title = t;
+  c.aiTitled = true;
+  persist();
 }

@@ -231,7 +231,7 @@
     return true;
   }
 
-  async function setupOnce(project) {
+  async function setupOnce(project, force) {
     report('loading', 'Waiting for the chat page to settle');
     const composer = await waitFor(() => D.firstVisible(S.composer), 40000);
     if (!composer) { report('failed', 'Chat input never appeared.'); return; }
@@ -251,9 +251,21 @@
       if (!item) { report('failed', 'Could not create or find project.'); return; }
     }
 
-    if (isProjectSelected(project)) {
-      report('ready', 'Project "' + project + '" is already open and ready');
-      return;
+    if (isProjectSelected(project) && !force) {
+    report('ready', 'Project "' + project + '" is already open and ready');
+    return;
+    }
+    if (isProjectSelected(project) && force) {
+    // New Forge chat while already in this project: re-open it to reach the new-chat landing.
+    report('selecting', 'Re-opening project "' + project + '" for a fresh chat');
+    const beforeUrl0 = location.href;
+    const row0 = findProjectItem(project);
+    const target0 = row0 && (row0.querySelector(PROJ.itemText) || row0);
+    if (target0) await realClick(target0);
+    const fresh = await waitFor(() => location.href !== beforeUrl0 || D.collectVisible(S.assistantRoot).length === 0, 5000, 150);
+    if (fresh) report('ready', 'Project "' + project + '" is open and ready');
+    else report('failed', 'Re-opening the project did not return to a new chat.');
+    return;
     }
 
         report('selecting', 'Opening project "' + project + '"');
@@ -292,9 +304,9 @@
   let running = false;
   let want = null;
 
-  async function runSetup(project) {
-    want = { project: project };
-    if (running) return;
+  async function runSetup(project, force) {
+  want = { project: project, force: !!force };
+  if (running) return;
     running = true;
     try {
       while (want) {
@@ -303,7 +315,7 @@
         for (let attempt = 1; attempt <= 3; attempt++) {
           softFail = attempt < 3;
           lastSoftFail = '';
-          try { await setupOnce(w.project); }
+          try { await setupOnce(w.project, w.force); }
           catch (e) { report('failed', 'Dock error: ' + e.message); }
           if (!lastSoftFail) break;      // finished, or the final failure was reported
           if (want) break;               // a newer request arrived: run that instead
@@ -317,8 +329,8 @@
 
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg && msg.action === 'DOCK_SETUP') {
-      runSetup(String(msg.project || ''));
-      sendResponse({ ok: true });
+    runSetup(String(msg.project || ''), !!msg.force);
+    sendResponse({ ok: true });
     }
   });
 

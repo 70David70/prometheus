@@ -1,3 +1,4 @@
+//extension/background.js
 // Prometheus Chrome driver: WS relay, tab management, CDP trusted input,
 // unthrottled capture ticks, and a full throttle-diagnostics subsystem.
 const AI_HOSTS = ['chat.qwen.ai'];   // DeepSeek disabled: no hardening, no capture, no automation
@@ -213,6 +214,41 @@ async function trustedInput(tabId, op) {
     } catch (e) { return { ok: false, error: e.message }; }
 }
 
+// ---------------- model switch (CDP-driven, unthrottled) ----------------
+const bgSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function evalInTab(tabId, expression) {
+  const r = await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', { expression, returnByValue: true });
+  if (r && r.exceptionDetails) throw new Error((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text || 'page eval failed');
+  return r && r.result ? r.result.value : undefined;
+}
+const visPick = (sel) => `Array.from(document.querySelectorAll(${JSON.stringify(sel)})).find(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0;})`;
+async function selectModelViaCdp(tabId, model, sel) {
+  if (!(await ensureAttached(tabId))) return { ok: false, error: 'Could not attach to the AI tab. Close DevTools on that tab and try again.' };
+  const want = String(model || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!want) return { ok: false, error: 'No model was named.' };
+  const readCur = `(()=>{const e=${visPick(sel.triggerText)};return e?e.textContent.replace(/\\s+/g,' ').trim():'';})()`;
+  const cur = await evalInTab(tabId, readCur);
+  if (String(cur || '').toLowerCase() === want) return { ok: true, model: cur, unchanged: true };
+  const opened = await evalInTab(tabId, `(()=>{const t=${visPick(sel.trigger)};if(t)t.click();return !!t;})()`);
+  if (!opened) return { ok: false, error: 'The model selector was not found on the page.' };
+  await bgSleep(400);
+  const readNames = `(()=>Array.from(document.querySelectorAll(${JSON.stringify(sel.option)})).map(o=>{const n=o.querySelector(${JSON.stringify(sel.optionName)});return n?n.textContent.replace(/\\s+/g,' ').trim():'';}))()`;
+  let names = (await evalInTab(tabId, readNames)) || [];
+  let idx = names.findIndex((n) => String(n).toLowerCase() === want);
+  if (idx < 0 && sel.more) {
+    await evalInTab(tabId, `(()=>{const m=${visPick(sel.more)};if(m){m.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));m.click();}return !!m;})()`);
+    await bgSleep(500);
+    names = (await evalInTab(tabId, readNames)) || [];
+    idx = names.findIndex((n) => String(n).toLowerCase() === want);
+  }
+  if (idx < 0) return { ok: false, error: 'The AI page has no model called "' + model + '".' };
+  await evalInTab(tabId, `(()=>{const o=Array.from(document.querySelectorAll(${JSON.stringify(sel.option)}))[${idx}];if(o)o.click();return !!o;})()`);
+  await bgSleep(400);
+  const now = await evalInTab(tabId, readCur);
+  if (String(now || '').toLowerCase() !== want) return { ok: false, error: 'The AI page did not switch to "' + model + '".' };
+  return { ok: true, model: now };
+}
+
 // ---------------- config propagation ----------------
 async function pushConfigToProbes() {
     const tabs = await chrome.tabs.query({}).catch(() => []);
@@ -357,7 +393,32 @@ function connect() {
         }
         if (msg.action === 'CLOSE_TAB') { capturing.delete(msg.tabId); inflight.delete(msg.tabId); suspect.delete(msg.tabId); try { await chrome.tabs.remove(msg.tabId); } catch (e) { } return; }
 
-        const cmd = ['INJECT_PROMPT', 'CANCEL_CAPTURE', 'NEW_CHAT', 'SESSION_PROBE', 'DOCK_SETUP'];
+        if (msg.action === 'NAVIGATE_TAB') {
+            const tabId = Number(msg.tabId);
+            const reply = (ok, extra) => send(Object.assign({ action: 'CMD_RESULT', ok, requestId: msg.requestId, tabId }, extra));
+            try {
+                const u = new URL(String(msg.url));
+                if (u.protocol !== 'https:' || !isAiUrl(u.href)) return reply(false, { error: 'Refused: not an AI chat page.' });
+                const tab = await chrome.tabs.get(tabId);
+                if (!isAiUrl(tab.url)) return reply(false, { error: 'That tab is not an AI chat page.' });
+                if (inflight.has(tabId)) return reply(false, { error: 'A reply is still being captured on that tab.' });
+                if ((tab.url || '') === u.href) return reply(true, { finalUrl: tab.url });   // already there: no reload
+                const loaded = waitTabComplete(tabId, 30000);   // listen BEFORE navigating
+                await chrome.tabs.update(tabId, { url: u.href });
+                return reply(true, { finalUrl: await loaded });
+            } catch (e) { return reply(false, { error: e && e.message ? e.message : 'Could not open the chat.' }); }
+        }
+
+        if (msg.action === 'SELECT_MODEL') {
+      const tabId = msg.tabId || await firstAiTab();
+      const done = (res) => send(Object.assign({ action: 'CMD_RESULT', tabId, requestId: msg.requestId }, res));
+      if (!tabId) return done({ ok: false, error: 'No AI tab open' });
+      if (!msg.select) return done({ ok: false, error: 'This provider cannot switch models.' });
+      try { done(await selectModelViaCdp(tabId, msg.model, msg.select)); }
+      catch (e) { done({ ok: false, error: e && e.message ? e.message : 'Model switch failed' }); }
+      return;
+    }
+    const cmd = ['INJECT_PROMPT', 'CANCEL_CAPTURE', 'NEW_CHAT', 'SESSION_PROBE', 'DOCK_SETUP'];
         if (cmd.includes(msg.action)) {
             const tabId = msg.tabId || await firstAiTab();
             if (!tabId) { send({ action: 'CMD_RESULT', ok: false, error: 'No AI tab open', requestId: msg.requestId }); return; }
@@ -381,6 +442,22 @@ function connect() {
             });
         }
     };
+}
+// Resolves with the tab's final URL once it finishes loading (or after ms, whichever comes first).
+function waitTabComplete(tabId, ms) {
+    return new Promise((resolve) => {
+        let done = false;
+        const finish = async () => {
+            if (done) return;
+            done = true;
+            chrome.tabs.onUpdated.removeListener(listener);
+            clearTimeout(timer);
+            try { const t = await chrome.tabs.get(tabId); resolve(t.url || ''); } catch (e) { resolve(''); }
+        };
+        const listener = (id, info) => { if (id === tabId && info.status === 'complete') finish(); };
+        const timer = setTimeout(finish, ms);
+        chrome.tabs.onUpdated.addListener(listener);
+    });
 }
 async function firstAiTab() { const tabs = await chrome.tabs.query({}); const t = tabs.find(t => isAiUrl(t.url)); return t ? t.id : null; }
 

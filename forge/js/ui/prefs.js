@@ -1,6 +1,6 @@
 // forge/js/ui/prefs.js  —  small user preferences + desktop notifications
 const KEY = 'prometheus-prefs';
-const defaults = { fontSize: 14, width: 800, notify: true, sound: false, motion: 'full' };
+const defaults = { fontSize: 14, width: 800, notify: true, sound: false, motion: 'full', askBeforeRun: false };
 let prefs = null;
 
 export function getPrefs() {

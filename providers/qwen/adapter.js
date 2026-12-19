@@ -88,6 +88,11 @@
           '.qwen-chat-package-comp-new-action-control'
         ],
 
+        // Exists only once the reply is finished (copy / feedback buttons). content-chat trusts it.
+        finalFooter: [
+          '.response-message-footer-actions'
+        ],
+
         // Positive "still generating" markers.
         generating: [
           '.qwen-chat-thinking-status-card:not(.qwen-chat-thinking-status-card-completed)',
@@ -125,6 +130,10 @@
           'button[aria-label="Copy"]'
         ],
       },
-    textSignals: { comparison: [/which response do you prefer/i, /select one to continue/i] }
+    textSignals: {
+      comparison: [/which response do you prefer/i, /select one to continue/i],
+      // Qwen renders a failed native tool call as its own segment. It is not part of the answer.
+      noise: [/^Tool\s+\S+\s+does not exists?\.?$/i]
+    }
   });
 })();

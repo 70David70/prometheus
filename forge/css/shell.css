@@ -38,8 +38,12 @@
 .sb-pages.show-project .sb-page-project, .sb-pages:not(.show-project) .sb-page-projects { transform: none; opacity: 1; visibility: visible; transition-delay: 0s, 0s, 0s; }
 
 .sb-actions { padding: 4px 10px 8px; }
-.sb-primary { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 8px 12px; background: var(--accent-blue); border-color: var(--accent-blue); color: #fff; font-weight: 600; }
-.sb-primary:hover:not(:disabled) { background: var(--accent-blue-light); border-color: var(--accent-blue-light); }
+/* Quiet action rows, same language as .side-row / .hero-chip: subtle card, left icon + text,
+   brightens on hover. Token-only so themes restyle it. */
+.sb-primary { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; background: color-mix(in srgb, var(--bg-card) 70%, transparent); border: 1px solid var(--border-color); border-radius: var(--radius-sm); color: var(--text-secondary); font-size: 12.5px; font-weight: 600; text-align: left; }
+.sb-primary svg { flex: none; color: var(--text-muted); }
+.sb-primary:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--border-accent); color: var(--text-primary); }
+.sb-primary:hover:not(:disabled) svg { color: var(--accent-blue-light); }
 .sb-filter { padding: 0 10px 6px; }
 .sb-filter input { width: 100%; }
 .sb-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 8px 8px; }

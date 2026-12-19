@@ -42,6 +42,9 @@ function build() {
   root.append(logo(), el('h1', 'hero-title', 'What are we building?'),
     el('p', 'hero-sub', 'Describe a task. Prometheus plans it, edits your files and runs commands on your machine.'));
 
+  const where = opts.getWhere ? opts.getWhere() : '';
+  if (where) root.append(el('p', 'hero-where', where));
+
   const chips = el('div', 'hero-chips');
   for (const s of STARTERS) {
     const b = el('button', 'hero-chip');
@@ -63,7 +66,9 @@ function build() {
       const r = el('div', 'hero-setup-row');
       r.append(el('span', 'hero-setup-dot'), el('span', 'hero-setup-text', text));
       const b = el('button', 'mini', label);
-      b.addEventListener('click', run);
+      // This click may open a menu; it must not also count as an "outside click"
+      // that closes the menu it just opened.
+      b.addEventListener('click', (e) => { e.stopPropagation(); run(); });
       r.append(b);
       card.append(r);
     }

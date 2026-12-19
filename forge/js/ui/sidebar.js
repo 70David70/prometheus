@@ -34,7 +34,7 @@ function ago(ts) {
 }
 
 let opts = { canSwitch: () => true, isBusy: () => false };
-let page = 'project';            // 'projects' | 'project'
+let page = 'projects';   // Forge opens on the Projects page            // 'projects' | 'project'
 let qProj = '', qChat = '';
 let lastSig = '';
 let raf = 0;
@@ -206,10 +206,9 @@ function switchChat(id) {
 export function newChat() {
   if (!guard()) return;
   const project = currentProject();
-  const before = getActiveChatId(project);
   const id = createChat(project);
   page = 'project';
-  if (id !== before) window.dispatchEvent(new CustomEvent('chat-switched', { detail: { project, chatId: id } }));
+  window.dispatchEvent(new CustomEvent('chat-switched', { detail: { project, chatId: id } }));
   refreshSidebar();
   const input = $('chatInput');
   if (input) input.focus();

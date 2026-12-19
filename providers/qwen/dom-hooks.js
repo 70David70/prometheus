@@ -32,5 +32,25 @@
     return { newSession: url === saved, detail: 'url=' + url + ' recorded=' + saved };
   }
 
-  adapter.hooks = Object.assign(adapter.hooks || {}, { detectSession });
+    // ---- page info: the open chat's title in the sidebar and the model in the selector (polled by content-chat) ----
+  const TITLE_SELECTORS = [
+    '.chat-item-drag-active .chat-item-title-text',
+    'a[aria-label="chat-item"].chat-item-drag-active .chat-item-title-text',
+    '.project-chat-item-selected .project-chat-item-title-text',        // UNVERIFIED: selected class of the project chat list
+    '.project-chat-item[class*="active"] .project-chat-item-title-text' // UNVERIFIED
+  ];
+  const vis = (D, el) => { try { return D.isVisible(el); } catch (e) { return false; } };
+
+  function pageInfo(ctx) {
+    const D = ctx.D;
+    let title = '';
+    for (const sel of TITLE_SELECTORS) {
+      const hit = D.queryAll(sel).find((el) => vis(D, el));
+      if (hit) { title = String(hit.textContent || '').replace(/\s+/g, ' ').trim(); if (title) break; }
+    }
+    const m = D.queryAll('.wms-trigger__text').find((el) => vis(D, el));
+    return { title, model: m ? String(m.textContent || '').trim() : '' };
+  }
+
+    adapter.hooks = Object.assign(adapter.hooks || {}, { detectSession, pageInfo });
 })();

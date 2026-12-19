@@ -145,3 +145,24 @@
 .ctx-gauge { height: 8px; border-radius: 99px; background: var(--bg-input); overflow: hidden; margin: 6px 0 14px; }
 .ctx-gauge > i { display: block; height: 100%; background: var(--accent-green); }
 .ctx-gauge.warn > i { background: var(--accent-yellow); } .ctx-gauge.high > i { background: var(--accent-red); }
+
+
+/* ---- Changes pane ---- */
+.dr-pane > .dr-actions { flex-basis: auto; flex-shrink: 0; order: 0; }
+.chg-empty { color: var(--text-muted); text-align: center; padding: 40px 16px; font-size: 12.5px; }
+.chg-head { display: flex; align-items: center; gap: var(--sp-2); font-size: 12.5px; color: var(--text-secondary); flex-shrink: 0; }
+.chg-file { border: 1px solid var(--border-color); border-radius: var(--radius-sm); overflow: hidden; flex-shrink: 0; }
+.chg-row { display: flex; align-items: center; gap: var(--sp-2); width: 100%; padding: 7px 10px; background: transparent; border: none; border-radius: 0; text-align: left; font-size: 12.5px; }
+.chg-row:hover:not(:disabled) { background: var(--bg-hover); }
+.chg-caret { color: var(--text-muted); transition: transform var(--dur-fast); }
+.chg-file.open .chg-caret { transform: rotate(90deg); }
+.chg-path { flex: 1; min-width: 0; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chg-kind { font-size: 10.5px; padding: 1px 8px; border-radius: var(--radius-full); border: 1px solid var(--border-light); color: var(--text-muted); }
+.chg-diff { font-family: var(--font-mono); font-size: 12px; line-height: 1.5; overflow: auto; max-height: 380px; border-top: 1px solid var(--border-color); background: var(--bg-code); }
+.chg-line { display: flex; white-space: pre; min-width: max-content; }
+.chg-sign { width: 18px; flex: none; text-align: center; color: var(--text-muted); user-select: none; }
+.chg-line.add { background: color-mix(in srgb, var(--accent-green) 16%, transparent); }
+.chg-line.del { background: color-mix(in srgb, var(--accent-red) 16%, transparent); }
+.chg-line.fold { justify-content: center; padding: 2px 0; font-size: 11px; color: var(--text-muted); background: color-mix(in srgb, var(--bg-hover) 40%, transparent); }
+.chg-note { padding: 8px 10px; font-size: 12px; color: var(--text-muted); }
+.chg-hunk-label { padding: 4px 10px; font-size: 11px; color: var(--text-muted); border-top: 1px solid var(--border-color); }

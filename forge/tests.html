@@ -40,9 +40,12 @@ import { templateForNewMessage } from './js/context/templates.js';
     import { getPermissionMode, setPermissionMode, getAdditionalDirs, addDirectory, removeDirectory, isPathAllowed, getReadDirs, addReadDir, removeReadDir, isReadAllowed, getReadAccessDirs } from './js/core/permissions.js';
     import { isAbsolutePath, normalizePath, stripTrailingSlash, isDriveRoot, pathInside } from './js/core/paths.js';
     import { memoryPlan } from './js/agent/turn.js';
-    import { getActiveChatId, listChats, createChat, removeChat, renameChat, touchChatFromHistory, renameProjectChats, dropProjectChats, reloadChatIndex } from './js/core/chats.js';
+    import { getActiveChatId, listChats, createChat, removeChat, renameChat, touchChatFromHistory, renameProjectChats, dropProjectChats, reloadChatIndex, setChatAiUrl, getChatAiUrl, sameAiPage, setChatAiTitle } from './js/core/chats.js';
     import { chatHistoryKey } from './js/core/store.js';
-    import { modelsOf } from './js/ui/model-picker.js';
+    import { diffLines, withContext } from './js/core/diff.js';
+    import { recordChange, getChanges, totals, clearChanges } from './js/core/changes.js';
+    import { modelsOf, initModelPicker, updateModelPicker, openModelMenu } from './js/ui/model-picker.js';
+    import { mountHero } from './js/ui/hero.js';
     import { clampMemory, MEMORY_LIMITS } from './js/core/prometheus-md.js';
     import { isMemoryDue, setMemoryDue, noteMemoryAsked } from './js/context/flags.js';
     import { workspaceStore } from './js/core/store.js';
@@ -962,6 +965,206 @@ await test('modelsOf: a provider without a model list is one choice; a list is u
   assert(modelsOf({ id: 'q', models: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }, { nope: 1 }] }).length === 2, 'list');
 });
 
+await test('hidden harness messages are not counted as messages and never become a title', () => {
+  try {
+    touchChatFromHistory(CP, 'main', [{ role: 'user', hidden: true, text: '', timestamp: 1 }]);
+    assert(listChats(CP)[0].n === 0 && !listChats(CP)[0].title, JSON.stringify(listChats(CP)[0]));
+  } finally { dropProjectChats(CP); restoreChats(); }
+});
+
+await test('the AI page address is stored per chat: https only, hash dropped, junk refused', () => {
+  try {
+    setChatAiUrl(CP, 'main', 'https://chat.qwen.ai/c/abc123?x=1#frag');
+    assert(getChatAiUrl(CP, 'main') === 'https://chat.qwen.ai/c/abc123?x=1', getChatAiUrl(CP, 'main'));
+    for (const bad of ['http://chat.qwen.ai/c/x', 'javascript:alert(1)', 'not a url', '', 'https://chat.qwen.ai/' + 'a'.repeat(600)]) {
+      setChatAiUrl(CP, 'main', bad);
+      assert(getChatAiUrl(CP, 'main') === 'https://chat.qwen.ai/c/abc123?x=1', 'accepted: ' + bad.slice(0, 30));
+    }
+    const other = createChat(CP);   // untouched chat 'main' has no messages: it is reused, so give it some first
+    assert(typeof other === 'string', 'createChat');
+  } finally { dropProjectChats(CP); restoreChats(); }
+});
+await test('sameAiPage ignores query, hash and a trailing slash, but not another path or origin', () => {
+  assert(sameAiPage('https://chat.qwen.ai/c/a?x=1#h', 'https://chat.qwen.ai/c/a/') === true, 'same');
+  assert(sameAiPage('https://chat.qwen.ai/c/a', 'https://chat.qwen.ai/c/b') === false, 'path');
+  assert(sameAiPage('https://chat.qwen.ai/c/a', 'https://evil.example/c/a') === false, 'origin');
+  assert(sameAiPage('', 'https://chat.qwen.ai/') === false, 'empty');
+});
+
+await test('the AI site title names the chat, survives saves, and never overwrites a manual rename', () => {
+  try {
+    touchChatFromHistory(CP, 'main', [{ role: 'user', text: 'fix the bug', timestamp: 1 }]);
+    setChatAiTitle(CP, 'main', '  Death   Star Movie Fix ');
+    assert(listChats(CP)[0].title === 'Death Star Movie Fix', listChats(CP)[0].title);
+    touchChatFromHistory(CP, 'main', [{ role: 'user', text: 'fix the bug', timestamp: 1 }, { role: 'assistant', text: 'ok', timestamp: 2 }]);
+    assert(listChats(CP)[0].title === 'Death Star Movie Fix', 'title lost on save');
+    renameChat(CP, 'main', 'Mine');
+    setChatAiTitle(CP, 'main', 'Qwen says');
+    assert(listChats(CP)[0].title === 'Mine', 'manual rename overwritten');
+    setChatAiTitle(CP, 'main', '   ');
+    assert(listChats(CP)[0].title === 'Mine', 'blank title accepted');
+  } finally { dropProjectChats(CP); restoreChats(); }
+});
+await test('modelsOf keeps the list order and the "more" flag', () => {
+  const ms = modelsOf({ id: 'q', models: [{ id: 'A', label: 'A' }, { id: 'B', label: 'B', more: true }] });
+  assert(ms.length === 2 && ms[0].id === 'A' && ms[1].more === true, JSON.stringify(ms));
+});
+
+section('Changes pane: diff and change list');
+await test('diffLines keeps order and counts additions and deletions', () => {
+  const d = diffLines('a\nb\nc', 'a\nB\nc\nd');
+  assert(d.ops.map((o) => o.t + o.s).join('|') === ' a|-b|+B| c|+d', d.ops.map((o) => o.t + o.s).join('|'));
+  assert(d.add === 2 && d.del === 1, d.add + '/' + d.del);
+});
+await test('identical text has no changes; an empty "before" is all additions; CRLF equals LF', () => {
+  const same = diffLines('x\ny', 'x\ny');
+  assert(same.add === 0 && same.del === 0, 'same');
+  const fresh = diffLines('', 'a\nb');
+  assert(fresh.add === 2 && fresh.del === 0, 'fresh');
+  assert(diffLines('a\r\nb', 'a\nb').add === 0, 'crlf');
+});
+await test('withContext folds long unchanged stretches and keeps every change', () => {
+  const lines = Array.from({ length: 30 }, (_, i) => 'l' + i);
+  const after = lines.slice(); after[15] = 'X';
+  const d = diffLines(lines.join('\n'), after.join('\n'));
+  const out = withContext(d.ops, 3);
+  assert(out.some((o) => o.t === '~') && out.length < d.ops.length, 'not folded');
+  assert(out.filter((o) => o.t === '+' || o.t === '-').length === 2, 'a change was lost');
+});
+await test('a huge replacement falls back to delete-all, add-all instead of hanging', () => {
+  const a = Array.from({ length: 3000 }, (_, i) => 'a' + i).join('\n');
+  const b = Array.from({ length: 3000 }, (_, i) => 'b' + i).join('\n');
+  const d = diffLines(a, b);
+  assert(d.tooLarge === true && d.add === 3000 && d.del === 3000, d.add + '/' + d.del);
+});
+await test('recordChange keeps the first "before" of a file and updates "after"', () => {
+  clearChanges();
+  try {
+    recordChange({ path: 'a.js', kind: 'write', before: 'one', after: 'two' });
+    recordChange({ path: 'a.js', kind: 'write', before: 'two', after: 'three' });
+    const c = getChanges();
+    assert(c.length === 1 && c[0].before === 'one' && c[0].after === 'three', JSON.stringify(c.map((x) => [x.before, x.after])));
+    assert(c[0].kind === 'edit' && c[0].add === 1 && c[0].del === 1, c[0].add + '/' + c[0].del);
+  } finally { clearChanges(); }
+});
+await test('a missing file is a new file; an identical rewrite of an untracked file is ignored; a revert removes the entry', () => {
+  clearChanges();
+  try {
+    recordChange({ path: 'n.js', kind: 'write', before: null, after: 'x\ny' });
+    assert(getChanges()[0].kind === 'new' && getChanges()[0].add === 2, 'new file');
+    recordChange({ path: 'same.js', kind: 'write', before: 'q', after: 'q' });
+    assert(getChanges().length === 1, 'identical rewrite was recorded');
+    recordChange({ path: 'r.js', kind: 'write', before: 'orig', after: 'changed' });
+    recordChange({ path: 'r.js', kind: 'write', before: 'changed', after: 'orig' });
+    assert(getChanges().length === 1, 'reverted file stayed in the list');
+  } finally { clearChanges(); }
+});
+await test('patches on one file become hunks and totals add up; an unreadable "before" is flagged', () => {
+  clearChanges();
+  try {
+    recordChange({ path: 'p.js', kind: 'patch', find: 'a', replace: 'b' });
+    recordChange({ path: 'p.js', kind: 'patch', find: 'c\nd', replace: 'c' });
+    assert(getChanges().length === 1 && getChanges()[0].hunks.length === 2, 'hunks');
+    const t = totals();
+    assert(t.files === 1 && t.add === 1 && t.del === 2, JSON.stringify(t));
+    recordChange({ path: 'u.js', kind: 'write', before: null, known: false, after: 'z' });
+    assert(getChanges().find((c) => c.path === 'u.js').known === false, 'unknown before not flagged');
+  } finally { clearChanges(); }
+});
+
+section('Model picker — two-level menu (UXD-15)');
+const mpHost = document.createElement('div');
+mpHost.className = 'provider-picker';
+mpHost.innerHTML = '<button id="providerPickerBtn"></button><div id="providerMenu" class="model-menu" role="menu"></div>';
+document.body.appendChild(mpHost);
+const mpPicks = [];
+initModelPicker({ onPick: (p, m) => mpPicks.push([p, m]), onDisconnect: () => { } });
+const MP_PROVIDERS = [
+  { id: 'qwen', label: 'Qwen', models: [{ id: 'A', label: 'Model A', note: 'fast' }, { id: 'B', label: 'Model B' }, { id: 'C', label: 'Model C', more: true }] },
+  { id: 'plain', label: 'Plain AI' }
+];
+const mpMenu = document.getElementById('providerMenu');
+const mpRows = () => Array.from(mpMenu.querySelectorAll('.mp-item'));
+const mpOpen = () => mpMenu.classList.contains('open');
+const mpSet = () => updateModelPicker({ providers: MP_PROVIDERS, tabs: [], selectedTabId: null, pageModel: '' });
+
+await test('level 1 shows one row per provider and no model names', () => {
+  mpSet(); openModelMenu();
+  assert(mpOpen(), 'menu did not open');
+  assert(mpRows().length === 2, 'rows=' + mpRows().length);
+  assert(mpRows()[0].textContent.includes('Qwen') && mpRows()[1].textContent.includes('Plain AI'), 'wrong labels');
+  assert(!mpMenu.textContent.includes('Model A'), 'a model leaked into level 1');
+});
+await test('clicking a provider opens its models and keeps the menu open (regression)', () => {
+  mpSet(); openModelMenu();
+  mpRows()[0].click();
+  assert(mpOpen(), 'the menu closed on drill-in');
+  assert(mpMenu.textContent.includes('Model A') && mpMenu.textContent.includes('Model B'), 'models missing');
+  assert(mpMenu.textContent.includes('More models'), 'the "more" divider is missing');
+  assert(mpMenu.querySelector('.mp-link'), 'the back link is missing');
+});
+await test('the back link returns to the provider list without closing', () => {
+  mpSet(); openModelMenu(); mpRows()[0].click();
+  mpMenu.querySelector('.mp-link').click();
+  assert(mpOpen(), 'the menu closed on back');
+  assert(mpRows().length === 2 && !mpMenu.textContent.includes('Model A'), 'not back at level 1');
+});
+await test('Escape goes back one level, then closes', () => {
+  mpSet(); openModelMenu(); mpRows()[0].click();
+  mpMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert(mpOpen() && mpRows().length === 2, 'first Escape should go back');
+  mpMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert(!mpOpen(), 'second Escape should close');
+});
+await test('picking a model closes the menu and reports provider + model id', () => {
+  mpPicks.length = 0;
+  mpSet(); openModelMenu(); mpRows()[0].click();
+  mpRows().find((r) => r.textContent.includes('Model B')).click();
+  assert(!mpOpen(), 'the menu stayed open');
+  assert(mpPicks.length === 1 && mpPicks[0][0] === 'qwen' && mpPicks[0][1] === 'B', JSON.stringify(mpPicks));
+});
+await test('a provider without a model list connects directly', () => {
+  mpPicks.length = 0;
+  mpSet(); openModelMenu();
+  mpRows()[1].click();
+  assert(!mpOpen(), 'the menu stayed open');
+  assert(mpPicks.length === 1 && mpPicks[0][0] === 'plain' && mpPicks[0][1] === 'default', JSON.stringify(mpPicks));
+});
+await test('an outside click closes the menu', () => {
+  mpSet(); openModelMenu();
+  document.body.click();
+  assert(!mpOpen(), 'an outside click did not close the menu');
+});
+await test('hero "Pick a model" opens the menu and it stays open (regression)', () => {
+  const heroPanel = document.createElement('div');
+  document.body.appendChild(heroPanel);
+  try {
+    mountHero(heroPanel, {
+      getSetup: () => ({ bridge: true, folder: true, agent: false }),
+      getWhere: () => '', fill: () => { }, chooseFolder: () => { }, openSettings: () => { },
+      pickModel: openModelMenu
+    });
+    const btn = Array.from(heroPanel.querySelectorAll('.hero-setup-row button')).find((b) => b.textContent === 'Pick a model');
+    assert(btn, 'the hero button is missing');
+    btn.click();
+    assert(mpOpen(), 'the hero click closed the menu it just opened');
+  } finally {
+    heroPanel.remove();
+    if (mpOpen()) document.body.click();
+  }
+});
+await test('a provider refresh while drilled keeps the list; a vanished provider falls back to level 1', () => {
+  mpSet(); openModelMenu(); mpRows()[0].click();
+  updateModelPicker({ providers: MP_PROVIDERS, tabs: [{ tabId: 7, provider: 'qwen' }], selectedTabId: 7, pageModel: 'Model B' });
+  assert(mpOpen() && mpMenu.textContent.includes('Model A'), 'the drill was lost on refresh');
+  assert(mpMenu.querySelector('.mp-item[aria-checked="true"]'), 'the live model is not checked');
+  updateModelPicker({ providers: [{ id: 'plain', label: 'Plain AI' }], tabs: [], selectedTabId: null, pageModel: '' });
+  assert(mpOpen() && mpRows().length === 1 && !mpMenu.textContent.includes('Model A'), 'a vanished provider was not handled');
+  document.body.click();
+});
+updateModelPicker({ providers: [], tabs: [], selectedTabId: null, pageModel: '' });
+mpHost.remove();
+
 section('DOM contract: ids the app code depends on (UXD-17 safety net)');
 const appDoc = new DOMParser().parseFromString(await (await fetch('/index.html')).text(), 'text/html');
 const REQUIRED_IDS = [
@@ -997,6 +1200,13 @@ await test('the stylesheets consume the theme variables themes set (F-073)', asy
   for (const v of ['--msg-user-bg', '--msg-user-color', '--msg-user-radius', '--msg-ai-bg', '--msg-ai-border', '--msg-ai-radius', '--msg-ai-pad', '--input-radius', '--input-shadow', '--bg-image']) {
     assert(css.includes('var(' + v), v + ' has no consumer');
   }
+});
+await test('sidebar action buttons are quiet token-driven rows (no solid accent block)', async () => {
+  const shell = await (await fetch('/css/shell.css')).text();
+  const block = shell.slice(shell.indexOf('.sb-primary'), shell.indexOf('.sb-filter'));
+  assert(!block.includes('#fff'), 'hard-coded white text still present');
+  assert(!block.includes('var(--accent-blue)'), 'still a solid accent block');
+  for (const v of ['--text-secondary', '--border-color', '--bg-hover']) assert(block.includes('var(' + v), v + ' not used');
 });
 
 const total = passed + failed;

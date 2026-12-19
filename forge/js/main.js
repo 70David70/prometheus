@@ -44,7 +44,7 @@ import { templateForNewMessage } from './context/templates.js';
 import { setupChatSearch } from './ui/chat-search.js';
 import { setupComposer } from './ui/composer.js';
 import { setupContextMeter } from './ui/context-meter.js';
-import { applyPrefs, notify } from './ui/prefs.js';
+import { applyPrefs, notify, getPrefs, setPref } from './ui/prefs.js';
 
 import { openSettings } from './ui/settings.js';
 import { initUpdater } from './ui/updater.js';
@@ -52,11 +52,21 @@ import { addDirectory, getAdditionalDirs } from './core/permissions.js';
 import { openTools } from './ui/tools-modal.js';
 import { setupDrawer } from './ui/drawer.js';
 import { setupSidebar, refreshSidebar, showProjectsPage, openProject, newChat, createProjectFlow, chooseProjectFolder } from './ui/sidebar.js';
+import { createChat, getActiveChatId, setChatAiUrl, getChatAiUrl, sameAiPage, listChats, setChatAiTitle } from './core/chats.js';
+import { clearChanges, onChanges, totals as changeTotals } from './core/changes.js';
 import { mountHero, refreshHero } from './ui/hero.js';
-import { initModelPicker, updateModelPicker, chooseModel, openModelMenu } from './ui/model-picker.js';
+import { initModelPicker, updateModelPicker, chooseModel, openModelMenu, wantedModel } from './ui/model-picker.js';
 import { setGenerating as themeSetGenerating, emit as themeEmit, themeString } from '../themes/index.js';
 
 let lastParsed = null;
+let aiChatStale = true;           // the AI page may still be inside an older conversation
+let freshing = false;             // a fresh AI chat is being opened
+let sessionSeq = 0;               // counts session reports from the selected AI tab: a new page announces itself with one
+let pageModel = '';               // the model the AI page says it is using
+let modelJob = null;              // a model switch in progress
+let modelWaiter = null;
+let selectWaiter = null;          // resolves when the extension finishes opening an earlier AI chat
+let dockSeq = 0;                  // counts DOCK_STATE messages, so "the dock answered" can be told apart from "nothing happened"
 let lastBusyState = false;        // lets the sidebar show a "working" dot
 // One-shot permission for a manual Parse to continue the loop. Only the
 // paste-reply card and a confirmed per-message Parse set it; the workspace
@@ -458,6 +468,97 @@ function setupChatInput() {
     renderProviderStatus();
 }
 
+// Make the AI page use the model picked in the menu. A page that already uses it answers "unchanged" at once.
+function applyWantedModel() {
+    if (modelJob) return modelJob;
+    modelJob = (async () => {
+        const want = wantedModel();
+        if (!want || selectedTabId == null) return true;
+        const result = await new Promise((resolve) => {
+            // Must outlast the driver's 30 s SELECT_MODEL timeout, so the real ok/error result
+      // arrives before this fallback and the user sees the actual reason, not "timed out".
+            // Must outlast the driver's 30 s SELECT_MODEL timeout so the real ok/error arrives first.
+      const t = setTimeout(() => { modelWaiter = null; resolve({ ok: false, error: 'timed out' }); }, 35000);
+            modelWaiter = (r) => { clearTimeout(t); modelWaiter = null; resolve(r); };
+            window.postMessage({ type: 'FROM_COCKPIT', action: 'SELECT_MODEL', tabId: selectedTabId, model: want }, '*');
+        });
+        if (!result.ok) { toast('Could not switch to ' + want + ': ' + (result.error || 'unknown reason')); return false; }
+        if (result.model) { pageModel = result.model; renderProviderPicker(); }
+        return true;
+    })().finally(() => { modelJob = null; });
+    return modelJob;
+}
+
+// Send the AI tab to the address of this chat's earlier conversation. False = it could not be opened.
+async function openAiChat(url) {
+    if (selectedTabId == null) return false;
+    freshing = true;
+    try {
+        const seq = sessionSeq;
+        const result = await new Promise((resolve) => {
+            const t = setTimeout(() => { selectWaiter = null; resolve({ ok: false, error: 'timed out' }); }, 45000);
+            selectWaiter = (r) => { clearTimeout(t); selectWaiter = null; resolve(r); };
+            setTransport('Transport: opening the earlier AI chat…', '#facc15');
+            window.postMessage({ type: 'FROM_COCKPIT', action: 'SELECT_CHAT', tabId: selectedTabId, url }, '*');
+        });
+        if (!result.ok) return false;
+        if (result.finalUrl && !sameAiPage(result.finalUrl, url)) return false;   // the site sent us elsewhere: that chat is gone
+        const t0 = Date.now();
+        while (sessionSeq === seq && Date.now() - t0 < 10000) await sleep(250);   // wait for the new page to report in
+        return true;
+    } finally { freshing = false; }
+}
+
+// One call before the first send in a new or switched Forge chat: reopen its AI conversation, or start a fresh one.
+async function ensureAiChat() {
+    if (!aiChatStale) return true;
+    const project = getProjectName();
+    const url = getChatAiUrl(project, getActiveChatId(project));
+    if (url && selectedTabId != null) {
+        if (await openAiChat(url)) {
+            aiChatStale = false;
+            freshSessionTabs.delete(selectedTabId);   // the AI remembers this conversation: no "NEW CHAT" notice
+            return true;
+        }
+        toast('The earlier AI chat could not be opened. Starting a fresh one.');
+    }
+    return ensureFreshAiChat();
+}
+
+// Docking the project again makes Qwen start a new chat inside it. Runs once per new or switched Forge chat.
+async function ensureFreshAiChat() {
+    if (!aiChatStale) return true;
+    if (selectedTabId == null || !selectedDock()) { aiChatStale = false; return true; }   // no dock on this site: nothing to do
+    freshing = true;
+    try {
+        const before = dockSeq;
+        setTransport('Transport: opening a fresh chat…', '#facc15');
+        window.postMessage({ type: 'FROM_COCKPIT', action: 'DOCK_ENSURE_AND_SYNC', tabId: selectedTabId, projectName: getProjectName(), force: true }, '*');
+        const t0 = Date.now();
+        while (Date.now() - t0 < 30000) {
+            await sleep(400);
+            const ds = dockStates.get(selectedTabId);
+            if (dockSeq === before) { if (Date.now() - t0 > 4000) { aiChatStale = false; return true; } continue; }   // the dock had nothing to do
+            if (ds && ds.stage === 'failed') return false;
+            if (ds && ds.stage === 'ready' && ds.project === getProjectName()) { aiChatStale = false; return true; }
+        }
+        return false;
+} finally { freshing = false; }
+}
+// Move the AI page to the active Forge chat as soon as it is opened (not on first send).
+async function syncAiPageToChat() {
+if (selectedTabId == null || freshing) return;
+const project = getProjectName();
+const url = getChatAiUrl(project, getActiveChatId(project));
+const docked = await ensureDockReady();          // open the project so its chat list exists
+if (!docked) return;
+if (url && await openAiChat(url)) {              // existing chat: reopen its exact conversation
+aiChatStale = false;
+freshSessionTabs.delete(selectedTabId);
+return;
+}
+await ensureFreshAiChat();                        // new/empty chat: forced dock -> fresh landing
+}
 async function sendChatInput() {
     if (composerApi && await composerApi.trySlash(($('chatInput') || {}).value || '')) return;
     const input = $('chatInput');
@@ -467,6 +568,7 @@ async function sendChatInput() {
         toast('The AI is still answering. Wait for it, or press Stop.');
         return;
     }
+    if (freshing) { toast('Opening a fresh chat on the AI page…'); return; }
 
     const typed = input.value.trim();
     lastTypedForRestore = typed;
@@ -499,6 +601,14 @@ loopState.lastErrorSig = null;
         return;
     }
 
+    if (!(await ensureAiChat())) {
+        toast('Could not open a fresh chat on the AI page. Check the AI tab, then send again.');
+        return;
+    }
+
+    freshing = true;
+    try { await applyWantedModel(); } finally { freshing = false; }   // a failed switch only shows a message; the send goes on
+
     // Build the real prompt from the existing prompt system.
     await loadProjectTree({ silent: true });   // keep the manifest fresh
     const promptText = await buildPrompt();
@@ -516,7 +626,7 @@ loopState.lastErrorSig = null;
 }
 
 function renderProviderPicker() {
-    updateModelPicker({ providers: availableProviders, tabs: knownTabs, selectedTabId });
+    updateModelPicker({ providers: availableProviders, tabs: knownTabs, selectedTabId, pageModel });
     renderProviderStatus();
 }
 
@@ -721,26 +831,17 @@ function renderStreamingProgress(text, requestId) {
     panel.scrollTop = panel.scrollHeight;
 }
 
+// Reports and memory prompts the harness sends by itself are not chat messages.
+function isMachinePrompt() {
+    if (lastUserDisplayText && lastUserDisplayText.trim()) return false;
+    const tpl = workspaceStore.get().template;
+    return tpl === 'agent_report' || tpl === 'compact';
+}
+
 function getUserDisplayText() {
-    if (!(lastUserDisplayText && lastUserDisplayText.trim())) {
-        const tpl = workspaceStore.get().template;
-        if (tpl === 'agent_report') return 'Action report sent to the AI';
-        if (tpl === 'compact') return 'Saving project memory…';
-    }
-    // Phase 4's chat input will set lastUserDisplayText to exactly what the user typed.
-    // Until then, use the current TASK as the human-readable message.
-    if (lastUserDisplayText && lastUserDisplayText.trim()) {
-        return lastUserDisplayText.trim();
-    }
-
+    if (lastUserDisplayText && lastUserDisplayText.trim()) return lastUserDisplayText.trim();
     const task = workspaceStore.get().task || '';
-    if (task.trim()) {
-        return task.trim();
-    }
-
-    // Old prompt-builder workflow: no explicit user chat line exists yet.
-    // Show a short label and keep the real generated prompt behind the expander.
-    return 'Generated prompt';
+    return task.trim() ? task.trim() : 'Generated prompt';
 }
 
 // "Worked for 8s": time from the prompt that went out to the reply that came back.
@@ -774,6 +875,10 @@ function heroOptions() {
             i.focus();
             i.setSelectionRange(text.length, text.length);
         },
+        getWhere: () => {
+            const folder = String(getProjectPath() || '').split(/[\\/]+/).filter(Boolean).pop();
+            return getProjectName() + (folder ? ' · ' + folder : '');
+        },
         chooseFolder: openFolderFromSidebar,
         openSettings: openSettingsModal,
         pickModel: openModelMenu
@@ -781,6 +886,62 @@ function heroOptions() {
 }
 
 // §22 Step 3 / Phase 3: Render chat history safely into the new chat panel
+// ---- activity groups: consecutive event rows share one line ("Ran 2 commands, wrote 3 files ›") ----
+const EVENT_NOUN = { file: ['wrote', 'file', 'files'], patch: ['patched', 'file', 'files'], command: ['ran', 'command', 'commands'], tool: ['used', 'tool', 'tools'] };
+
+function paintChip(chip) {
+    const t = changeTotals();
+    chip.hidden = t.files === 0;
+    chip.textContent = '';
+    const a = document.createElement('span'); a.className = 'chg-add'; a.textContent = '+' + t.add;
+    const d = document.createElement('span'); d.className = 'chg-del'; d.textContent = '−' + t.del;
+    chip.append(document.createTextNode('Review ' + t.files + (t.files === 1 ? ' file ' : ' files ')), a, document.createTextNode(' '), d);
+}
+
+function newEventGroup() {
+    const row = document.createElement('div');
+    row.className = 'chat-row event';
+    const wrap = document.createElement('details');
+    wrap.className = 'chat-evgroup';
+    const sum = document.createElement('summary');
+    const dot = document.createElement('span'); dot.className = 'ev-dot';
+    const text = document.createElement('span'); text.className = 'evg-text';
+    sum.append(dot, text);
+    const body = document.createElement('div'); body.className = 'evgroup-body';
+    wrap.append(sum, body);
+    row.appendChild(wrap);
+    row._evs = [];
+    return row;
+}
+
+function addToEventGroup(row, msg) {
+    row._evs.push(msg);
+    const wrap = row.firstChild;
+    wrap.lastChild.appendChild(buildEventNode(msg));
+    const counts = {};
+    let bad = 0;
+    for (const m of row._evs) { counts[m.kind] = (counts[m.kind] || 0) + 1; if (m.ok === false) bad++; }
+    const parts = Object.keys(counts).map((k) => {
+        const [verb, one, many] = EVENT_NOUN[k] || ['did', 'action', 'actions'];
+        return verb + ' ' + counts[k] + ' ' + (counts[k] === 1 ? one : many);
+    });
+    let s = parts.join(', ');
+    s = s.charAt(0).toUpperCase() + s.slice(1);
+    if (bad) s += ' · ' + bad + ' failed';
+    wrap.firstChild.querySelector('.evg-text').textContent = s;
+    wrap.classList.toggle('bad', bad > 0);
+    if ((counts.file || counts.patch) && !row._chip) {
+        const chip = document.createElement('button');
+        chip.className = 'evg-chip';
+        chip.type = 'button';
+        chip.title = 'Open the Changes pane';
+        chip.addEventListener('click', () => { if (window.openWsTab) window.openWsTab('changes'); });
+        row._chip = chip;
+        row.appendChild(chip);
+    }
+    if (row._chip) paintChip(row._chip);
+}
+
 function renderChatHistory() {
     const panel = $('chatMessagesPanel');
     if (!panel) return;
@@ -795,65 +956,41 @@ function renderChatHistory() {
     }
 
     let lastUserTs = 0;
+    let group = null;   // the open activity group
     for (const msg of chatHistory) {
-        const row = document.createElement('div');
+        if (msg.role === 'event') {
+            if (!group) { group = newEventGroup(); panel.appendChild(group); }
+            addToEventGroup(group, msg);
+            continue;
+        }
+        group = null;
 
         if (msg.role === 'user') {
             lastUserTs = msg.timestamp || 0;
+            if (msg.hidden) continue;   // a report the harness sent on its own: only its time is used
+            const row = document.createElement('div');
             row.className = 'chat-row user';
-
             const bubble = document.createElement('div');
             bubble.className = 'chat-bubble user';
-
-            // Show only the user-facing text, not the full generated prompt.
-            // For old history entries that stored the full prompt in `text`,
-            // collapse them to a short label and expose the full prompt below.
             let userDisplay = msg.text || '';
-            if (!msg.fullPrompt && userDisplay.length > 300) {
-                userDisplay = 'Generated prompt';
-            }
+            if (!msg.fullPrompt && userDisplay.length > 300) userDisplay = 'Generated prompt';
             bubble.textContent = userDisplay;
-            attachEditButton(bubble, userDisplay);
-
-            // If we stored the full generated prompt, add an expander button.
             const fullPrompt = msg.fullPrompt || (msg.text && msg.text.length > 300 ? msg.text : '');
-            if (fullPrompt && fullPrompt !== userDisplay) {
-                const details = document.createElement('details');
-                details.className = 'full-prompt-details';
-
-                const summary = document.createElement('summary');
-                summary.className = 'full-prompt-summary';
-                summary.textContent = '🔍 View full generated prompt';
-
-                const fullBox = document.createElement('pre');
-                fullBox.className = 'full-prompt-box';
-                fullBox.textContent = fullPrompt; // textContent is safe
-
-                details.appendChild(summary);
-                details.appendChild(fullBox);
-                bubble.appendChild(details);
-            }
-
+            attachUserTools(bubble, userDisplay, fullPrompt && fullPrompt !== userDisplay ? fullPrompt : '');
             row.appendChild(bubble);
-
-        } else if (msg.role === 'event') {
-            row.className = 'chat-row event';
-            row.appendChild(buildEventNode(msg));
+            panel.appendChild(row);
         } else if (msg.role === 'assistant') {
+            const row = document.createElement('div');
             row.className = 'chat-row assistant';
-
             const bubble = document.createElement('div');
             bubble.className = 'chat-bubble assistant';
-
             // SECURITY: parse markdown, then sanitize.
             fillAssistantBubble(bubble, msg.text || '', false, replyLabel(msg, lastUserTs));
             attachCopyButton(bubble, msg.text || '');
             attachReplyActions(bubble, msg);
-
             row.appendChild(bubble);
+            panel.appendChild(row);
         }
-
-        panel.appendChild(row);
     }
 
     const sc = $('chatScroll');
@@ -1683,6 +1820,7 @@ function showQuestionsCard(questionsText) {
         }
         send.disabled = true;
         if (!loopState.enabled) startLoop({ silent: true });
+        lastUserDisplayText = ta.value.trim();   // the user's own answers are a real message: show them
         const ok = await buildAndSendReport('success', ta.value);
         if (ok) card.remove();
         else send.disabled = false;
@@ -2031,6 +2169,7 @@ function paletteCommands() {
         { label: 'Write parsed files', run: click('wsWriteFilesBtn') },
         { label: 'Apply parsed patches', run: click('wsApplyPatchesBtn') },
         { label: 'Send results to the AI', run: click('wsReportBtn') },
+        { label: 'Toggle Ask / Auto', run: click('permModeLabel') },
         { label: 'Stop the loop', run: click('loopStopBtn') },
         { label: 'Stop generating', run: click('chatStopBtn') },
         { label: 'Refresh file list', run: click('btnRefreshFiles') },
@@ -2102,28 +2241,45 @@ function pushChatEvent(kind, text, detail, ok) {
     const ph = panel.querySelector(':scope > .empty-hero');
     if (ph) ph.remove();
     setEmptyMode(false);
-    const row = document.createElement('div');
-    row.className = 'chat-row event';
-    row.appendChild(buildEventNode(msg));
-    panel.appendChild(row);
+    const last = panel.lastElementChild;
+    let group = (last && last._evs) ? last : null;
+    if (!group) { group = newEventGroup(); panel.appendChild(group); }
+    addToEventGroup(group, msg);
 }
 
 // ---- message actions ----
-function attachEditButton(bubble, text) {
-    if (!text || text === 'Generated prompt' || /^(Action report|Saving project memory)/.test(text)) return;
-    const b = document.createElement('button');
-    b.className = 'msg-edit';
-    b.textContent = 'Edit';
-    b.title = 'Put this message back in the box';
-    b.addEventListener('click', () => {
-        const input = $('chatInput');
-        if (!input) return;
-        input.value = text;
-        autoGrow(input);
-        input.focus();
-        toast('Edit it and press Enter to send it again.');
-    });
-    bubble.appendChild(b);
+// Hover tools on your own messages: Edit puts the text back in the box, Prompt shows what was really sent.
+function attachUserTools(bubble, text, fullPrompt) {
+    const editable = !!text && text !== 'Generated prompt';
+    if (!editable && !fullPrompt) return;
+    const tools = document.createElement('div');
+    tools.className = 'msg-tools';
+    if (editable) {
+        const b = document.createElement('button');
+        b.textContent = 'Edit';
+        b.title = 'Put this message back in the box';
+        b.addEventListener('click', () => {
+            const input = $('chatInput');
+            if (!input) return;
+            input.value = text;
+            autoGrow(input);
+            input.focus();
+            toast('Edit it and press Enter to send it again.');
+        });
+        tools.appendChild(b);
+    }
+    if (fullPrompt) {
+        const p = document.createElement('button');
+        p.textContent = 'Prompt';
+        p.title = 'See the full prompt that was sent to the AI';
+        p.addEventListener('click', () => {
+            showModal('Full prompt', '<pre id="fullPromptPre" class="full-prompt-box"></pre>');
+            const pre = $('fullPromptPre');
+            if (pre) pre.textContent = fullPrompt;   // textContent: it contains project files
+        });
+        tools.appendChild(p);
+    }
+    bubble.appendChild(tools);
 }
 
 function attachReplyActions(bubble, msg) {
@@ -2171,7 +2327,7 @@ function exportChatMarkdown() {
     const out = ['# ' + name + ' — chat export', ''];
     for (const m of chatHistory) {
         const when = new Date(m.timestamp || Date.now()).toLocaleString();
-        if (m.role === 'user') out.push('## You · ' + when, '', m.text || '', '');
+        if (m.role === 'user') { if (!m.hidden) out.push('## You · ' + when, '', m.text || '', ''); }
         else if (m.role === 'assistant') out.push('## AI · ' + when, '', m.text || '', '');
         else if (m.role === 'event') out.push('> ' + (m.kind || 'event') + ': ' + (m.text || ''), '');
     }
@@ -2205,19 +2361,32 @@ function showShortcuts() {
         <p class="hint" style="margin-top:12px">Drop text files on the chat to add them to your next prompt.</p>`);
 }
 
-// Passive permission-mode label under the composer (design v3). Not a loop
-// control: it mirrors Settings -> Automation -> "Ask me before running".
+// The permission mode under the composer: Ask (every action waits for you) or Auto (actions run).
+// One value shared with Settings → Automation → "Ask me before running"; kept in prefs across launches.
 function syncPermLabel() {
   const el = $('permModeLabel');
   if (!el) return;
-  const ask = !!($('loopRequireApproval') || {}).checked;
+  const ask = !!loopState.requireApproval;
   el.textContent = ask ? 'Ask' : 'Auto';
-  el.title = (ask ? 'Actions ask for your approval first.' : 'Actions run automatically.') + ' Click to open Settings -> Automation.';
+  el.classList.toggle('ask', ask);
+  el.setAttribute('aria-pressed', ask ? 'true' : 'false');
+  el.title = ask
+    ? 'Ask: every action waits for your approval. Click to switch to Auto.'
+    : 'Auto: actions run without asking (outside-project and dangerous actions still ask or are blocked). Click to ask first.';
+}
+
+function setAskMode(ask) {
+  ask = !!ask;
+  loopState.requireApproval = ask;
+  const legacy = $('loopRequireApproval');
+  if (legacy) legacy.checked = ask;   // Settings reads this box
+  setPref('askBeforeRun', ask);
+  syncPermLabel();
 }
 
 function setupAppExtras() {
   applyPrefs();
-  syncPermLabel();
+  setAskMode(getPrefs().askBeforeRun);
     setupComposerState();
 
     const slashCommands = {
@@ -2302,7 +2471,7 @@ help: { hint: 'Keyboard shortcuts', run: showShortcuts }
     });
   }
   const permLabel = $('permModeLabel');
-  if (permLabel) permLabel.addEventListener('click', () => { const b = $('btnOpenSettings'); if (b) b.click(); });
+  if (permLabel) permLabel.addEventListener('click', () => setAskMode(!loopState.requireApproval));
     openContextPanel = setupContextMeter({ getLastPrompt: () => lastSentPrompt, showModal });
     setupChatSearch();
 
@@ -2333,6 +2502,7 @@ help: { hint: 'Keyboard shortcuts', run: showShortcuts }
 async function init() {
     // CRITICAL FIX: Actually assign the loaded data to globalData
     setGlobalData(await migrateAndLoadGlobal());
+    createChat(getGlobalData().currentProject);   // launch on the starting screen: an empty chat (reused if last time's was never used)
 
     // A different chat of the same project was opened (sidebar): load its transcript.
     window.addEventListener('chat-switched', async (e) => {
@@ -2340,16 +2510,20 @@ async function init() {
         clearStreamingBubble();
         chatHistory = await loadChatHistoryFromIDB(project);
         resetChat('chat switched');          // the next prompt carries the full context again
+        clearChanges();
+        aiChatStale = true;                  // the AI page is not on this chat: the next send opens a fresh one
         lastCaptureStatus = 'unknown';
         const parsedBox = $('checklist');
         if (parsedBox) parsedBox.textContent = '';
         renderChatHistory();
-    });
-    window.addEventListener('project-switched', async (e) => {
+        syncAiPageToChat();
+        });
+        window.addEventListener('project-switched', async (e) => {
         refreshSidebar();
         resetChat('project switched');
+        clearChanges();
+        aiChatStale = true;
         setMemoryDue(false);
-        requestDock(false);
         await restoreDirectoryHandle(); // folder handle belongs to the workspace
         refreshFolderButton();
         await loadPrometheusMd(); // PHASE 2: Load new project's memory
@@ -2357,7 +2531,8 @@ async function init() {
         chatHistory = await loadChatHistoryFromIDB(newProject);
         console.log('[Prometheus] Switched project; loaded chat history:', chatHistory.length, 'messages');
         renderChatHistory();
-    });
+        syncAiPageToChat();
+        });
 
     // NEW: Bind all UI elements to the Reactive Store
     bindElement('project', 'project');
@@ -2393,6 +2568,7 @@ async function init() {
     setupChatInput();      // §22 Phase 4: Wire chat input, template selector, provider picker
     initWorkspacePanel();
     setupDrawer();
+    onChanges(() => document.querySelectorAll('.evg-chip').forEach(paintChip));
     setupLayoutResize();
     setupFileTree();
     initContext({ getChatKey: () => selectedTabId });
@@ -2529,7 +2705,6 @@ async function init() {
         }
         renderChecklist(parsed);
         applyInterviewMemory(parsed);
-        toast("Parsed");
         {
             const st = ((parsed.agentState && parsed.agentState.status) || parsed.status || '').toUpperCase();
             const loopHandles = loopState.autoParse && continueLoop;
@@ -2859,7 +3034,7 @@ $("loopStopBtn").addEventListener("click", () => {
 });
 $("loopAutoParse").addEventListener("change", e => loopState.autoParse = e.target.checked);
 $("loopAutoExecute").addEventListener("change", e => loopState.autoExecute = e.target.checked);
-$("loopRequireApproval").addEventListener("change", e => { loopState.requireApproval = e.target.checked; syncPermLabel(); });
+$("loopRequireApproval").addEventListener("change", e => setAskMode(e.target.checked));
 $("loopAutoReport").addEventListener("change", e => loopState.autoReport = e.target.checked);
 $("loopMaxRetries").addEventListener("change", e => {
     const val = parseInt(e.target.value, 10);
@@ -2932,7 +3107,7 @@ window.addEventListener('message', (event) => {
     if (d.action === 'SEND_RESULT') {
         if (d.ok) {
             setTransport('Transport: sent, waiting for reply…', '#facc15');
-            toast('Prompt sent to AI tab');
+            // no toast: the composer already shows Stop and the timer
             themeEmit('send');
             lastTypedForRestore = '';
             if (d.tabId != null) freshSessionTabs.delete(d.tabId);   // the chat is no longer new
@@ -2942,13 +3117,9 @@ window.addEventListener('message', (event) => {
             // `text` is what the user sees.
             // `fullPrompt` is the complete generated prompt, hidden behind an expander.
             if (!d.requestId || !chatHistory.some(m => m.role === 'user' && m.requestId === d.requestId)) {
-                chatHistory.push({
-                    role: 'user',
-                    text: getUserDisplayText(),
-                    fullPrompt: lastSentPrompt,
-                    timestamp: Date.now(),
-                    requestId: d.requestId
-                });
+                chatHistory.push(isMachinePrompt()
+                    ? { role: 'user', hidden: true, kind: 'report', text: '', timestamp: Date.now(), requestId: d.requestId }   // kept for the "Worked for" time, never drawn
+                    : { role: 'user', text: getUserDisplayText(), fullPrompt: lastSentPrompt, timestamp: Date.now(), requestId: d.requestId });
                 saveChatHistoryToIDB(getGlobalData().currentProject, chatHistory);
                 renderChatHistory();
             }
@@ -3043,6 +3214,12 @@ window.addEventListener('message', (event) => {
             }
         }
 
+        // Remember where this conversation lives on the AI site, so clicking the chat later can reopen it.
+        if (d.captureStatus === 'complete' && typeof d.pageUrl === 'string' && d.pageUrl) {
+            const proj = getGlobalData().currentProject;
+            setChatAiUrl(proj, getActiveChatId(proj), d.pageUrl);
+        }
+
         const allowedStatuses = ["complete", "partial", "failed", "length-limit"];
         lastCaptureStatus = allowedStatuses.includes(d.captureStatus)
             ? d.captureStatus
@@ -3117,7 +3294,6 @@ window.addEventListener('message', (event) => {
                 toast("Response handling failed. No further automatic step was started.");
             });
         } else {
-            toast("Reply captured and parsed.");
             const autoParseBtn = $('parseBtn');
             if (autoParseBtn) autoParseBtn.click();
         }
@@ -3146,6 +3322,7 @@ window.addEventListener('message', (event) => {
         // Only the selected target may drive the session label; otherwise three open
         // chat tabs fight over one indicator.
         if (selectedTabId != null && d.tabId != null && d.tabId !== selectedTabId) return;
+        if (d.tabId === selectedTabId) sessionSeq++;
         if (pendingRequestId && (d.state === 'busy' || d.state === 'needs_input')) watchLastAlive = Date.now();
         updateSessionStatus(d.state, d.reason, d.tabUrl, d.tabId);
         // Refresh the dropdown's per-tab [state] badges.
@@ -3155,7 +3332,30 @@ window.addEventListener('message', (event) => {
         }
     }
 
+    if (d.action === 'SELECT_MODEL_RESULT') { if (modelWaiter) modelWaiter(d); return; }
+
+    if (d.action === 'PAGE_INFO') {
+        if (d.tabId !== selectedTabId) return;
+        if (typeof d.model === 'string' && d.model !== pageModel) { pageModel = d.model; renderProviderPicker(); }
+        // The chat's title follows the AI site's: only for a chat that already has messages, and only when this page is its conversation.
+        if (typeof d.title === 'string' && d.title.trim() && !aiChatStale) {
+            const proj = getGlobalData().currentProject, id = getActiveChatId(proj);
+            const c = listChats(proj).find((x) => x.id === id);
+            if (c && c.n > 0 && (!c.aiUrl || sameAiPage(c.aiUrl, d.url))) {
+                if (!c.aiUrl && d.url) setChatAiUrl(proj, id, d.url);
+                setChatAiTitle(proj, id, d.title);
+            }
+        }
+        return;
+    }
+
+    if (d.action === 'SELECT_CHAT_RESULT') {
+        if (selectWaiter) selectWaiter(d);
+        return;
+    }
+
     if (d.action === 'DOCK_STATE') {
+        dockSeq++;
         if (d.removed) {
             dockStates.delete(d.tabId);
             freshSessionTabs.delete(d.tabId);
@@ -3168,11 +3368,15 @@ window.addEventListener('message', (event) => {
         refreshDockIndicator();
     }
 
+    if (d.action === 'DOCK_STATE' && !d.removed && d.stage === 'ready' && d.tabId === selectedTabId) {
+        applyWantedModel().catch(() => { });   // the project page is open: make it use the picked model now
+    }
+
     if (d.action === 'TARGET_CHANGED') {
         const previousSelectedTabId = selectedTabId;
         // selectedTabId may be explicitly null (all agents closed). Clear our
         // copy so the picker/guard do not keep referring to a dead agent.
-        if (d.selectedTabId == null) selectedTabId = null;
+        if (d.selectedTabId == null) { selectedTabId = null; pageModel = ''; }
         renderTargetTabs(d.tabs || [], d.selectedTabId);
         if (d.selectedTabId == null) {
             updateSessionStatus('unknown', 'No AI tab', '', null);
@@ -3195,6 +3399,7 @@ window.addEventListener('message', (event) => {
         console.log('[Prometheus] Session probe:', d);
         if (d.newSession) {
             freshSessionTabs.add(d.tabId);
+            if (d.tabId === selectedTabId) aiChatStale = false;   // the AI page is already on a new chat
             resetChat('new chat detected');
             if (d.tabId === selectedTabId) loadPrometheusMd();   // disk -> store, before the next prompt
         } else {
@@ -3209,7 +3414,8 @@ window.addEventListener('message', (event) => {
         } else {
             setTransport('Transport: provider connected', '#4ade80');
             pingTransport();
-            if (d.agentId != null) scheduleAutoDock(d.agentId);
+            if (d.reused) applyWantedModel().catch(() => { });   // already connected: just switch the model, keep the conversation
+            else if (d.agentId != null) scheduleAutoDock(d.agentId);
         }
     }
 

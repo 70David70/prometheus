@@ -54,6 +54,8 @@ module.exports = function createChromeDriver({ providers, pushToForge, sendToExt
     if (entry.kind === 'SEND') pushToForge({ action: 'SEND_RESULT', ok: false, error: err, tabId: entry.agentId, requestId: rid });
     else if (entry.kind === 'NEWCHAT') pushToForge({ action: 'NEW_CHAT_RESULT', ok: false, error: err, tabId: entry.agentId });
     else if (entry.kind === 'CANCEL') pushToForge({ action: 'CANCEL_RESULT', ok: false, error: err });
+    else if (entry.kind === 'SELECTCHAT') pushToForge({ action: 'SELECT_CHAT_RESULT', ok: false, error: err, tabId: entry.agentId });
+    else if (entry.kind === 'MODEL') pushToForge({ action: 'SELECT_MODEL_RESULT', ok: false, error: err, tabId: entry.agentId });
     else if (entry.kind === 'DOCK') { if (a) setDock(a, { stage: 'failed', detail: err }); }
     else if (entry.kind === 'PROBE') {
       if (a) pushToForge({ action: 'SESSION_INFO', tabId: a.id, newSession: false, supported: false, detail: err });
@@ -99,6 +101,7 @@ module.exports = function createChromeDriver({ providers, pushToForge, sendToExt
         urls: [...agents.values()].map(a => a.url), docks: docks(),
         providers: providers.map(p => ({
           id: p.id, label: p.label, note: p.note || '', capabilities: p.capabilities || {},
+          models: Array.isArray(p.models) ? p.models : [],
           connected: [...agents.values()].some(a => a.providerId === p.id && a.tabId != null)
         }))
       }];
@@ -153,6 +156,32 @@ module.exports = function createChromeDriver({ providers, pushToForge, sendToExt
         return [];
       }
 
+      case 'SELECT_MODEL': {
+        const a = agents.get(d.tabId != null ? Number(d.tabId) : selected);
+        const fail = (error) => [{ action: 'SELECT_MODEL_RESULT', ok: false, error, tabId: a ? a.id : null }];
+        if (!a || a.tabId == null) return fail('No AI tab open');
+        const p = prov(a.providerId);
+        const model = String(d.model || '').slice(0, 100);   // only ever compared with the page's option names, never used as a selector
+        if (!model) return fail('No model was named.');
+        if (!p || !p.modelSelect) return fail('This provider cannot switch models.');
+        const rid = trackCmd('MODEL', a.id, null, 30000);
+        sendToExt({ action: 'SELECT_MODEL', tabId: a.tabId, model, select: p.modelSelect, requestId: rid });
+        return [];
+      }
+
+      case 'SELECT_CHAT': {
+        const a = agents.get(d.tabId != null ? Number(d.tabId) : selected);
+        const fail = (error) => [{ action: 'SELECT_CHAT_RESULT', ok: false, error, tabId: a ? a.id : null }];
+        if (!a || a.tabId == null) return fail('No AI tab open');
+        const p = prov(a.providerId);
+        let allowed = false;
+        try { const u = new URL(String(d.url)); const o = new URL(p.url); allowed = u.protocol === 'https:' && u.origin === o.origin; } catch (e) { }
+        if (!allowed) return fail('That chat address does not belong to ' + a.label + '.');
+        const rid = trackCmd('SELECTCHAT', a.id, null, 40000);
+        sendToExt({ action: 'NAVIGATE_TAB', tabId: a.tabId, url: String(d.url), requestId: rid });
+        return [];
+      }
+
       case 'NEW_CHAT': {
         const a = agents.get(selected);
         if (!a || a.tabId == null) return [{ action: 'NEW_CHAT_RESULT', ok: false, error: 'No AI tab' }];
@@ -175,7 +204,7 @@ module.exports = function createChromeDriver({ providers, pushToForge, sendToExt
         a.dockWant = { project, retries: 0 };
         setDock(a, { stage: 'selecting', detail: 'Syncing project "' + project + '"', project: '', requestedProject: project });
         const rid = trackCmd('DOCK', a.id);
-        sendToExt({ action: 'DOCK_SETUP', tabId: a.tabId, project, requestId: rid });
+        sendToExt({ action: 'DOCK_SETUP', tabId: a.tabId, project, force: hard || d.force === true, requestId: rid });
         return [{ action: 'DOCK_RESULT', ok: true }];
       }
 
@@ -220,6 +249,8 @@ module.exports = function createChromeDriver({ providers, pushToForge, sendToExt
 
       if (entry.kind === 'NEWCHAT') { pushToForge({ action: 'NEW_CHAT_RESULT', ok: !!m.ok, error: m.error, tabId: entry.agentId }); return; }
       if (entry.kind === 'CANCEL') { pushToForge({ action: 'CANCEL_RESULT', ok: !!m.ok, error: m.error }); return; }
+      if (entry.kind === 'MODEL') { pushToForge({ action: 'SELECT_MODEL_RESULT', ok: !!m.ok, error: m.error, model: m.model || '', tabId: entry.agentId }); return; }
+      if (entry.kind === 'SELECTCHAT') { pushToForge({ action: 'SELECT_CHAT_RESULT', ok: !!m.ok, error: m.error, finalUrl: m.finalUrl || '', tabId: entry.agentId }); return; }
       if (entry.kind === 'DOCK') {
         if (a && !m.ok) {
           const w = a.dockWant;
@@ -262,6 +293,15 @@ module.exports = function createChromeDriver({ providers, pushToForge, sendToExt
       return;
     }
 
+    if (m.action === 'PAGE_INFO') {
+      pushToForge({
+        action: 'PAGE_INFO', tabId: a.id,
+        title: String(m.title || '').slice(0, 120), model: String(m.model || '').slice(0, 80),
+        url: typeof m.url === 'string' ? m.url.slice(0, 500) : ''
+      });
+      return;
+    }
+
     if (m.action === 'RESPONSE_PROGRESS') {
       pushToForge({ action: 'RESPONSE_PROGRESS', tabId: a.id, requestId: m.requestId || null, text: m.text || '' });
       return;
@@ -273,6 +313,7 @@ module.exports = function createChromeDriver({ providers, pushToForge, sendToExt
         action: 'RECEIVE_RESPONSE', text: m.text || '', source: m.source || '', captureStatus: st,
         captureReason: m.captureReason || '', captureHow: m.captureHow || '',
         partialAnswer: m.partialAnswer || '', thinkingTail: m.thinkingTail || '',
+        pageUrl: typeof m.pageUrl === 'string' ? m.pageUrl.slice(0, 500) : '',
         requestId: m.requestId || null, tabId: a.id, fromSelectedTab: a.id === selected
       });
       return;
