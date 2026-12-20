@@ -737,6 +737,72 @@ assert(s.data.killed === false, 'kill flag stuck after reset');
 });
 try { fs.rmSync(niRoot, { recursive: true, force: true }); } catch (e) { }
 
+  // ── OCM-02: OpenAI-compatible /v1 facade ───────────────────────
+  console.log('\n🔌 /v1 facade (OCM-02)');
+
+  await test('GET /v1/models without token returns 401', async () => {
+    const res = await fetch(`${BASE}/v1/models`);
+    assert(res.status === 401, `Expected 401, got ${res.status}`);
+  });
+
+  await test('GET /v1/models with token returns an OpenAI model list', async () => {
+    const res = await fetch(`${BASE}/v1/models`, { headers: AUTH });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    const data = await res.json();
+    assert(data.object === 'list', 'object must be list');
+    assert(Array.isArray(data.data) && data.data.length > 0, 'empty model list');
+    for (const m of data.data) {
+      assert(typeof m.id === 'string' && m.id.includes('/'), 'model id must be provider/model: ' + m.id);
+      assert(m.object === 'model', 'model object must be "model"');
+    }
+  });
+
+  await test('GET /v1/models exposes the enabled qwen provider', async () => {
+    const res = await fetch(`${BASE}/v1/models`, { headers: AUTH });
+    const data = await res.json();
+    assert(data.data.some(m => m.id.startsWith('qwen/')), 'no qwen model discovered');
+  });
+
+  await test('POST /v1/chat/completions without token returns 401', async () => {
+    const res = await fetch(`${BASE}/v1/chat/completions`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'qwen/default', messages: [{ role: 'user', content: 'hi' }] })
+    });
+    assert(res.status === 401, `Expected 401, got ${res.status}`);
+  });
+
+  await test('POST /v1/chat/completions rejects an empty messages array (400)', async () => {
+    const res = await fetch(`${BASE}/v1/chat/completions`, {
+      method: 'POST', headers: AUTH, body: JSON.stringify({ model: 'qwen/default', messages: [] })
+    });
+    assert(res.status === 400, `Expected 400, got ${res.status}`);
+  });
+
+  await test('POST /v1/chat/completions (non-stream) returns a completion', async () => {
+    const res = await fetch(`${BASE}/v1/chat/completions`, {
+      method: 'POST', headers: AUTH,
+      body: JSON.stringify({ model: 'qwen/default', messages: [{ role: 'user', content: 'hi' }] })
+    });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    const data = await res.json();
+    assert(data.object === 'chat.completion', 'object must be chat.completion');
+    assert(data.choices && data.choices[0] && typeof data.choices[0].message.content === 'string', 'missing content');
+    assert(data.choices[0].finish_reason === 'stop', 'finish_reason must be stop');
+  });
+
+  await test('POST /v1/chat/completions (stream) returns SSE ending in [DONE]', async () => {
+    const res = await fetch(`${BASE}/v1/chat/completions`, {
+      method: 'POST', headers: AUTH,
+      body: JSON.stringify({ model: 'qwen/default', stream: true, messages: [{ role: 'user', content: 'hi' }] })
+    });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    const ct = res.headers.get('content-type') || '';
+    assert(ct.includes('text/event-stream'), 'expected SSE content-type, got ' + ct);
+    const text = await res.text();
+    assert(text.includes('data:'), 'no SSE data lines');
+    assert(text.includes('[DONE]'), 'no [DONE] terminator');
+  });
+
   // ── Summary ────────────────────────────────────────────────────
   console.log(`\n${'═'.repeat(50)}`);
   console.log(`  Results: ${passed}/${total} passed, ${failed} failed`);

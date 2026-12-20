@@ -818,6 +818,9 @@ require('./native-input').register(app, {
   }
 });
 
+// ---------- OCM-02: OpenAI-compatible /v1 facade (additive; protected by the auth hook above) ----------
+require('./v1-facade').register(app, { providers: require('./providers') });
+
 // ---------- STATIC FILE SERVING (Forge UI) ----------
 const FORGE_DIR = path.join(__dirname, '..', 'forge');
 
