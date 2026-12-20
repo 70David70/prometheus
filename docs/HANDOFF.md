@@ -1,5 +1,5 @@
 # PROMETHEUS — AGENT HANDOFF
-**Format:** v2 (agent-first) · **Revision:** 72 · **Date:** 2026-12-20 · **Status:** Active development · **Repository:** `qwen-manual-Harness`
+**Format:** v2 (agent-first) · **Revision:** 76 · **Date:** 2026-12-20 · **Status:** Active development · **Repository:** `qwen-manual-Harness`
 
 This document is the single source of orientation for any AI agent or human working on Prometheus. It replaces `docs/HANDOFF.md` Rev48 (all Rev48 facts are preserved in Part A, condensed). Source files and observed test output are always authoritative over this document. Where this document and the code disagree, the code wins and this document must be corrected in the same change.
 
@@ -21,6 +21,8 @@ This document is the single source of orientation for any AI agent or human work
 | 10 | Beyond opencode: differentiators |
 | 11 | Quality, release and operations |
 | 12 | Roadmap, dependency graph, milestones |
+| 13 | **OS-Agent Supremacy (OSA)**: general-purpose computer control; begins after HTR |
+| 14 | **opencode migration (OCM)**: the plan that replaces the post-HTR roadmap; Prometheus on stock opencode |
 | Appendices | Templates, schemas, borrowing register, glossary, history |
 
 ---
@@ -31,7 +33,7 @@ This document is the single source of orientation for any AI agent or human work
 
 1. Part 0 (this part) — always.
 2. Part A sections relevant to your task (use the index in 0.7).
-3. The Part (1–12) that owns your work order.
+3. The Part (1–13) that owns your work order.
 4. The files named in your work order (see Appendix A). Do not ask for files the work order already lists.
 
 ## 0.2 Evidence tags
@@ -51,7 +53,7 @@ After the Foundation work (Part 1, FND series), a generated `docs/STATUS.md` rep
 
 ## 0.3 Identifier scheme
 
-`INV-nn` invariant · `ADR-nnn` decision record · `WO-nnn` work order · `GATE-Gn` verification gate · `FZ` frozen zone · `SZ` sensitive zone · `UV-nn` open verification item · `OC-nn` opencode borrowing entry · `FND-nn`, `LAB-nn`, `ARC-nn`, `TPL-nn`, `REV-nn`, `CTX-nn`, `EXT-nn`, `SES-nn`, `PRV-nn`, `UXD-nn`, `DIF-nn`, `OPS-nn`, `HTR-nn` work-package series.
+`INV-nn` invariant · `ADR-nnn` decision record · `WO-nnn` work order · `GATE-Gn` verification gate · `FZ` frozen zone · `SZ` sensitive zone · `UV-nn` open verification item · `OC-nn` opencode borrowing entry · `FND-nn`, `LAB-nn`, `ARC-nn`, `TPL-nn`, `REV-nn`, `CTX-nn`, `EXT-nn`, `SES-nn`, `PRV-nn`, `UXD-nn`, `DIF-nn`, `OPS-nn`, `HTR-nn`, `OSA-nn`, `OCM-nn` work-package series.
 
 ## 0.4 Rules every agent follows
 
@@ -85,7 +87,7 @@ These apply to every agent and human who edits this handoff.
 | Zone | Paths | Rule |
 | --- | --- | --- |
 | **FZ — Frozen** | `installer/launcher.cs`, `installer/setup.iss`, `scripts/launch-chrome.js` (step-0 apply hook), `scripts/apply-update.js`, hash verification and `safeRel()` in `server/update-check.js`, bridge authentication and token handling in `server/server.js`, `tests/judge/**` (once created) | Cannot be changed by the Lab or by agents. A bug here can brick the update path, open the bridge, or corrupt the judge. Changes are manual releases only. |
-| **SZ — Sensitive** | `forge/js/core/permissions.js`, `safety.js`, `paths.js`, `filesystem.js`; `forge/js/ui/consent.js`; `server/processes.js`, `platform.js`, `plugin-loader.js`, `browser-control.js`; `plugins/mcp-filesystem/**`; `extension/background.js`, `extension/manifest.json`; `scripts/make-release.js`, `scripts/install-deps.js` | Allowed, but the work order must include adversarial tests, a reviewer sign-off, and the change is listed first in the run report. |
+| **SZ — Sensitive** | `forge/js/core/permissions.js`, `safety.js`, `paths.js`, `filesystem.js`; `forge/js/ui/consent.js`; `server/processes.js`, `native-input.js`, `platform.js`, `plugin-loader.js`, `browser-control.js`; `plugins/mcp-filesystem/**`; `extension/background.js`, `extension/manifest.json`; `scripts/make-release.js`, `scripts/install-deps.js` | Allowed, but the work order must include adversarial tests, a reviewer sign-off, and the change is listed first in the run report. |
 | **NZ — Normal** | everything else | Standard gates. |
 
 Zone membership is declared in `sensitive-paths.json` (Appendix D) once the Foundation exists, and enforced by GATE-G10.
@@ -461,7 +463,7 @@ From `HARNESS_RETROSPECTIVE.md` `[R:transcript 2026-12-16]`, triaged against the
 | F-095 | `web_serve` rejected `dir:"."`, cascading "No page is open" to every web tool | web-dev lib | **Fixed 2026-12-20** (HTR-07a): one shared `validateDir(raw, cwd)` resolves relative paths against the project cwd in `web_serve`, `web_project_info`, `web_process` and `web_open`. Suite green 96/96; the AI-driven live flow is still owed (UV-50) |
 | F-096 | Report lines do not say whether the harness or the program produced them | `loop.js` report builder | **Fixed 2026-12-19** (HTR-05): report blocks tagged `[harness]`/`[program]` via `reportLabels`; Forge 152/152 `[R:user-confirmed]` |
 | F-097 | The 120 s kill is not configurable and bounded-demo guidance is easy to miss | command policy, prompt | **Fixed 2026-12-20**: HTR-04 adds a per-project timeout (Settings → Automation, 1–600 s, default 120 s) honoured by both `/run` modes; HTR-05 already put the bounded-demo rule in OPERATING RULES, now naming the configurable timeout |
-| F-098 | The model wrote "files over 200 lines may be silently truncated" into project memory; it now steers it to write tiny files | test project `PROMETHEUS.md` | Open. HTR-09, after HTR-01 names the cause |
+| F-098 | The model wrote "files over 200 lines may be silently truncated" into project memory; it now steers it to write tiny files | test project `PROMETHEUS.md` | `[X]` **Closed 2026-12-20 by user decision**: the test project is being deleted, so the false rule goes with it. The underlying harness defect was fixed in HTR-01 (F-099/F-100). HTR-09 retired |
 | F-099 | `forceComplete` trusted a virtualised capture before recovery finished; 35 of ~250 lines were reported as a complete reply and written to disk with a success receipt | `agent-page/content-chat.js`, `forge/js/agent/loop.js` | **Fixed 2026-12-19** `[R:user-confirmed]` (HTR-01): `countVirtualized` / `recoveredCount`; `forceComplete` now requires `recoveryComplete`; an unrecovered virtualised capture reports `partial` with the count. `writeFileVerified` + `receiptLine` add bytes, lines and verification to every write receipt. New `forge/js/core/write-stats.js` (pure). 4 Forge tests added |
 | F-100 | Write receipts said `✓ path` with no byte/line count and no read-back verification, so a truncated write looked identical to a good one | `forge/js/agent/loop.js`, `forge/js/core/filesystem.js` | **Fixed 2026-12-19** `[R:user-confirmed]` (HTR-01): `writeFileVerified` reads back and compares; receipt shows `(N lines, M bytes, verified)` or `WRITE INTEGRITY FAILURE`. The false-success class is eliminated |
 | F-101 | The NEW CHAT notice sent at runtime still says "continue from the log" (pre-F-084 wording that steers the model to resume old work) | `forge/js/core/prompts.js` `newChatNotice` | **Fixed 2026-12-20** `[R:user-confirmed]`: the served file did carry the old wording (the earlier paste was a different copy); the one-line reword is applied and a fetch-lock test in `tests.html` asserts the served bytes (green in 168/168) |
@@ -471,6 +473,15 @@ From `HARNESS_RETROSPECTIVE.md` `[R:transcript 2026-12-16]`, triaged against the
 | F-105 | The first HTR-03 implementation matched `c:/users` as a Windows system folder by prefix, so every path under `C:\Users` — every Windows project and every temp fixture — was refused | `shared/command-policy.mjs` | **Fixed 2026-12-20**: `C:\Users` is refused only as the container itself; `C:\Users\<name>` is still refused as a home directory. Regression tests on both sides |
 | F-106 | `validateArgv` stat'ed the binary before the protected-path policy, so a missing `.git` path answered "Binary not found — build it first" instead of a refusal | `server/server.js` | **Fixed 2026-12-20**: the policy runs first and existence is checked only after the path is allowed. Protected locations are never probed |
 | F-107 | Platform fact, not a defect: Windows refuses to delete a shell's own working directory (`EBUSY`), and GNU `rm -rf .` refuses `.` itself | HTR-03 root-consent test | Recorded 2026-12-20. The test asserts the gate lifts (403 without consent, executed with it) and asserts the folder is gone only on POSIX. The policy owns the gate, not the OS's answer |
+| F-108 | A `run` action whose binary opens a GUI dialog or hangs produces an empty result; the loop cannot distinguish "silent success" from "hung and was killed" | `loop.js` `loopRunBinaries`, `server.js` argv mode | Open: detect the hang-and-kill signature (code null + empty output + timeout elapsed) and report it explicitly as `[harness] BINARY HUNG` |
+| F-109 | `autoTurns` increments unconditionally at the top of `executeLoopActions`, even when every action was refused or produced no report — the loop "counts" phantom turns | `loop.js` `executeLoopActions` | Open: gate the increment on `reportParts.length > 0` |
+| F-110 | No URL/hash verification tool exists; the AI hallucinates download URLs and SHA-256 hashes with complete confidence | prompt, tool surface | Open: OSA-04 (`fetch_asset` with hash verification) closes this; until then the AI's URLs are unverified |
+| F-111 | The command whitelist is trivially bypassed: `node` is whitelisted, and a Node script can do anything (network, spawn, fs). INV-10 acknowledges this but the prompt does not warn the AI | prompt RULES, INV-10 | Open: add a prompt line naming the bypass so the AI does not treat the whitelist as a security boundary |
+| F-112 | `run` is documented for "binaries the PROJECT built" but `binaryPolicy` accepts any executable inside the project or an allowed folder — including downloaded installers | `shared/command-policy.mjs`, prompt item 10 | Open: tighten the prompt distinction or add a heuristic (e.g. refuse `.exe` in Downloads-like paths); the AI used `run` for a third-party SFX installer in the Death Star test |
+| F-113 | The `run` array is buried at the end of MACHINE BLOCK item 10 in the prompt; the AI defaults to COMMANDS until nudged | `sections.js` OUTPUT | Open: move `run` documentation up next to `tool_calls` or add a one-line reminder at the top of the format section |
+| F-114 | The memory `state` field grows unboundedly across turns; `clampMemory` caps inline memory but not the stored PROMETHEUS.md | `prometheus-md.js`, `main.js` | Open: prune the stored `state` field on save, not just on inline emit |
+| F-115 | When the user dismisses or times out a consent card (outside-project binary, rm ask), the harness produces no report line — the AI's next turn sees silence and either re-proposes or stalls | `loop.js`, `consent.js` | Open: emit a `[harness] CONSENT REFUSED: <reason>` report line on dismissal |
+| F-116 | Probe-only commands (`node tools/build.js --check`) are journaled as notable because `isNotableCommand` matches on the `node` prefix without inspecting arguments | `turn.js` `isNotableCommand` | Open: exclude `--check` / `--version` / `--help` suffixed node calls from the notable set |
 ## A16 Unverified ledger
 
 | ID | Item |
@@ -523,7 +534,7 @@ From `HARNESS_RETROSPECTIVE.md` `[R:transcript 2026-12-16]`, triaged against the
 | UV-44 | HTR-02 spike: `require()` of an ESM `shared/` module. **Windows passed 2026-12-20** (`require(esm): OK true`, Node v26). The module uses `.mjs`, so the package type is irrelevant. Owed: the same one-liner on Linux. Fallback stays dynamic `import()`, never a second copy |
 | UV-45 | Parity of the hard-block corpus across `core/safety.js`, `server/server.js` and web-dev `process.js` after unification (F-048). **Windows green 2026-12-20**: the 25-command corpus is refused by the bridge and by the Forge classifier; web-dev refuses the same bodies while ordinary `su`/`dd` words pass. Owed: the same suites on Linux |
 | UV-46 | Project-binary execution. **Windows green 2026-12-20** (9 bridge tests: in-project run, literal arguments, spaces in the path, non-executable, missing, `.git`, outside refused/allowed, timeout honoured). Owed: the same on Linux, and one AI-driven live run where the model builds a binary and drives it through `run` |
-| UV-47 | Native input mechanism per platform and the window-scoping rule; Wayland and X11 outcome recorded, Windows first. Whether the path joins 0.5 is a human decision |
+| UV-47 | Native input mechanism per platform and the window-scoping rule. **Windows settled 2026-12-20** (HTR-D3, SZ): spike 1 refused `PostMessage`/`WM_CHAR` (did not land) and accepted foreground-verified `SendKeys` (text only); spike 2 (`scripts/spike-native-input-sendinput.js`) PASS — foreground-verified **SendInput** key tap, 665 ms key hold, and mouse click, all PID-scoped with no cross-window leak, and a wrong-PID send refused before any input. Owed: the Linux capability report (`node scripts/spike-native-input.js` on Arch; Wayland expected to defer), then the HTR-08 implementation |
 | UV-48 | Environment probe: Windows live check passed 2026-12-20 `[R:user-confirmed]` (both python stubs named, absent compilers listed, block cached on the second prompt). Owed: the Linux live run on Arch (a real `python3` reports its version; a missing `which` omits the block honestly) and the G8 prompt-cost check |
 | UV-49 | Live check passed 2026-12-19 `[R:user-confirmed]`: the report tagged `[harness]`/`[program]` correctly, and a new typed message carried no LAST ERROR and no DIAGNOSIS REQUIRED (prompts pasted). Remaining: source-text locks until FND-14 G8 snapshots exist; the manual Run-button report in `agent/bridge.js` is still untagged (small follow-up). |
 | UV-50 | HTR-07a + rebrand sweep. **Suites green 2026-12-20** after a launcher restart and Ctrl+R: web-dev 96/96 (including the live- and legacy-name config guards), bridge 62/62, Forge 184/184. Still owed: the Settings token hint shows the prometheus path, the next `web_screenshot` lands in the live config folder, and one AI-driven batched `web_serve {dir:"."}` + `web_open {dir:"."}` flow |
@@ -537,6 +548,7 @@ From `HARNESS_RETROSPECTIVE.md` `[R:transcript 2026-12-16]`, triaged against the
 - Updater workflow: finish edits, bump `package.json`, `make-release`, tag and attach, update. For a dev checkout `git pull` is usually better. The Linux dev checkout reported `package.json` 1.0.0; a test self-update applied 1.0.1 over it (git override). The GitHub v1.0.1 release is a test artifact that predates `refreshCached`. Confirm the tree version, then bump above 1.0.1 (e.g. 1.0.2) for the next real release.
 - A private repo needs a fine-grained PAT; GitHub returns 404 for unauthenticated private resources.
 - The environment probe (HTR-06) needs `which`; on a minimal Linux without it the probe returns nothing and the ENVIRONMENT block is honestly omitted rather than reporting everything absent.
+- Linux parity audit 2026-12-20: every HTR-01..08 artifact is platform-neutral by construction — the command, rm and binary policies are pure lexical path math whose Windows drive/UNC handling is inert on POSIX; the argv, timeout and kill paths branch on platform; the Windows-only spike scripts carry POSIX deferral branches. One Linux-only fix shipped: the argv test probe echoes its arguments. Remaining Linux debt is evidence runs only (UV-44, UV-45, UV-46, UV-47, UV-48, UV-50).
 - The PowerShell terminal (drawer shell selection) was the Rev48 next item; it is now UXD-03 and may ship before the Lab as a small independent win (files: `forge/js/ui/drawer.js`, `server/platform.js`, terminal parts of `server/processes.js`).
 
 ## A18 Compatibility identifiers (do not mass-rename)
@@ -568,7 +580,7 @@ Debugging rules: identify the runtime first (Forge page, extension service worke
 
 # PART 1 — RECURSIVE SELF-IMPROVEMENT (THE LAB)
 
-**Goal `[P]`:** let a team of AI agents develop Prometheus itself, on a duplicate of the project, at full speed, with the human reviewing a generated report instead of every line. Everything in Parts 2–12 is implemented through this mechanism. Part 1 therefore comes first and is built with extra care: a flaw here multiplies through everything after it.
+**Goal `[P]`:** let a team of AI agents develop Prometheus itself, on a duplicate of the project, at full speed, with the human reviewing a generated report instead of every line. The Lab is a keeper: opencode has no equivalent. It is rebased onto opencode by OCM-10 (Part 14) and now builds the OCM migration and the differentiators (Parts 10, 13), not the superseded kernel plans. Part 1 therefore comes first and is built with extra care: a flaw here multiplies through everything after it.
 
 ## 1.0 Success definition
 
@@ -878,7 +890,15 @@ Layer defenses (CC-20, Appendix I): per-agent sandbox with no network; a gateway
 
 # PART 2 — KERNEL AND ARCHITECTURE (ARC)
 
-**Goal `[P]`:** a small, stable kernel with everything else as capabilities, so features can be added, swapped or removed by agents without touching core, and every boundary is a testable contract.
+**Status `[X]` — superseded by OCM (Part 14).** opencode provides the kernel, server, SDK, event stream, sessions, config and storage. The bridge stays as-is (MIG-D2); no kernel rebuild. Every ARC package below is `[X]` retired except the KEEP row. Do not implement them.
+
+| ID | Disposition |
+| --- | --- |
+| ARC-01..05, ARC-07..11, ARC-13 | `[X]` opencode kernel/server/SDK/events replace these; headless/embedded = opencode server + SDK (OCM-10) |
+| ARC-06 | **KEEP** (NZ): remove DeepSeek dead code from `main.js`, provider hook, INV-02 fitness. Still our code |
+| ARC-12 | `[X]` folded into OCM-08 (Forge rebuilt as opencode client removes the legacy DOM) |
+
+**Original goal `[X]`:** a small, stable kernel with everything else as capabilities, so features can be added, swapped or removed by agents without touching core, and every boundary is a testable contract.
 
 ## 2.1 Target architecture
 
@@ -970,7 +990,16 @@ New modules: `*-service.js`; contracts: `*.contract.json`; env: `PROMETHEUS_*`. 
 
 # PART 3 — TOOL PLANE, PERMISSIONS AND ROLES (TPL)
 
-**Goal `[P]`:** replace the wall-of-tools prompt with progressive disclosure where it pays off, and make capability a property enforced in code (INV-09).
+**Status `[X]` — superseded by OCM (Part 14).** opencode provides tool execution, schema validation, ordered permission rules/policies, bash/edit/read tools, per-agent permissions and the question tool. Every TPL package below is `[X]` retired except the KEEP rows. Do not implement them.
+
+| ID | Disposition |
+| --- | --- |
+| TPL-01..08, TPL-10, TPL-11, TPL-13, TPL-14 | `[X]` opencode permission engine + tools replace these |
+| TPL-09 taint-aware consent | **KEEP** → opencode `permission.evaluate` plugin (OCM-06/11): write/exec from a tainted turn always asks |
+| TPL-12 Code Mode over chat | **KEEP** → DIF-14 round-trip economy (our text protocol batches actions) |
+| TPL-08 hash-chained audit | folded into DIF-11 (kept) |
+
+**Original goal `[X]`:** replace the wall-of-tools prompt with progressive disclosure where it pays off, and make capability a property enforced in code (INV-09).
 
 ## 3.1 Problems today
 
@@ -1051,7 +1080,9 @@ Append-only JSONL of every proposed, approved, refused and executed action with 
 
 # PART 4 — REVERSIBILITY: CHECKPOINTS AND UNDO (REV)
 
-**Goal `[P]`:** every agent change can be inspected and undone at turn granularity, so autonomy is safe by construction.
+**Status `[X]` — superseded by OCM (Part 14).** opencode provides snapshot undo (`/undo` `/redo`), session fork and compaction. REV-01..08 are `[X]` retired; conversation rewind = opencode fork/compact. Do not implement them.
+
+**Original goal `[X]`:** every agent change can be inspected and undone at turn granularity, so autonomy is safe by construction.
 
 ## 4.1 Model
 
@@ -1088,6 +1119,13 @@ REV-01 backend spike and ADR · REV-02 checkpoint service with the chosen backen
 Checkpoints store conversation references alongside file manifests so a restore can target **code, conversation, or both** (CC-08). Add "summarize from here" / "summarize up to here" (guided compaction that frees context without changing files) and session fork/branch. Honest limits, surfaced in the restore preview: bash-only changes to files never edited by tools are not tracked; subagent edits are usually not restored; symlinked/hard-linked paths are skipped with a warning; restoring code can discard external changes made after the checkpoint; mid-turn messages have no checkpoint of their own. Retention keeps the N most recent snapshots with a configurable cleanup period. Checkpoints never rewrite user git history.
 
 # PART 5 — CONTEXT AND INTELLIGENCE (CTX)
+**Status `[X]` — mostly superseded by OCM (Part 14).** opencode provides skills, commands, `AGENTS.md`, LSP, compaction, retrieval, project detection and `/init`. Every CTX package below is `[X]` retired except the KEEP rows. Do not implement the retired ones.
+
+| ID | Disposition |
+| --- | --- |
+| CTX-01, 03, 04, 05, 06, 07, 08, 09, 11, 12 | `[X]` opencode provides; compaction fresh-chat handling = OCM-03 |
+| CTX-02 memory (`PROMETHEUS.md` + evidence journal) | **KEEP** → opencode memory plugin (OCM-10); `AGENTS.md` stays opencode-native |
+| CTX-10 model cards | **KEEP** → free-chat model cards feed facade prompt variants (OCM-05, PRV-06) |
 
 ## 5.1 Prompt pipeline v2
 
@@ -1129,6 +1167,7 @@ Separate from user instructions: the agent writes its own learnings into a per-r
 ---
 
 # PART 6 — EXTENSIBILITY (EXT)
+**Status `[X]` — superseded by OCM (Part 14).** opencode provides the plugin system, hooks and MCP host. Our bridge plugins stay as-is until parity (MIG-D2), then retire (OCM-12). EXT-01..11 are `[X]` retired; MCP injection hardening is opencode's untrusted wrapping plus the TPL-09 taint plugin. Do not implement them.
 
 ## 6.1 Plugin API v3
 
@@ -1177,7 +1216,15 @@ Local-folder install with version and hash pinning; no remote marketplace until 
 
 # PART 7 — SESSIONS AND MULTI-AGENT ORCHESTRATION (SES)
 
-**Goal `[P]`:** many agents working in parallel without cross-talk, on free chat sites, with isolation, quotas and clean handoffs. This part also gives runtime users the same machinery the Lab uses.
+**Status `[X]` — mostly superseded by OCM (Part 14).** opencode provides sessions, worktrees, subagents and `session.move`. Every SES package below is `[X]` retired except the KEEP rows. Do not implement the retired ones.
+
+| ID | Disposition |
+| --- | --- |
+| SES-01..07, SES-09, SES-10, SES-11 | `[X]` opencode sessions/worktrees/subagents + Lab coordination (LAB-16) replace these |
+| SES-08 account pooling | **KEEP** → free-site account pooling for the browser transport (OCM-13) |
+| SES-05 quotas/pacing | folded into DIF-05 (kept) + OCM-03 single-flight |
+
+**Original goal `[X]`:** many agents working in parallel without cross-talk, on free chat sites, with isolation, quotas and clean handoffs. This part also gives runtime users the same machinery the Lab uses.
 
 ## 7.1 Session model
 
@@ -1236,7 +1283,7 @@ Runtime agents reuse the Lab's coordination primitives. A mailbox is a validated
 
 # PART 8 — PROVIDERS AND REACH (PRV)
 
-**Goal `[P]`:** adding or repairing a site is a small, tested, mostly automatic job; reach extends to more chat sites and, optionally, API and local models (INV-08).
+**Goal `[P]`:** adding or repairing a site is a small, tested, mostly automatic job; reach extends to more chat sites (INV-08). **This part is kept — the browser transport is the moat.** Under OCM, PRV-01 becomes the facade + driver (OCM-02/03); PRV-02..09 keep. `[X]` PRV-10 (OpenAI-compatible/Ollama transports) and PRV-11 (retry/routing/effort): opencode provides API/local transports, variants and retry natively.
 
 ## 8.1 Transport contract
 
@@ -1274,7 +1321,7 @@ PRV-01 transport contract and refactor of existing adapters · PRV-02 adapter co
 
 # PART 9 — UI AND UX (UXD)
 
-**Goal `[P]`:** a Forge that is simple on first use, powerful on demand, accessible, fast, and easy for agents to change safely.
+**Goal `[P]`:** a Forge that is simple on first use, powerful on demand, accessible, fast, and easy for agents to change safely. **Under OCM (MIG-D9), Forge's features and themes are ported into the opencode desktop (OCM-08); Forge itself retires after parity (OCM-12).** UXD items that duplicate the desktop's built-in UI are `[X]` retired; the memory panel, Lab tab, provider health, updater cards and decision inbox survive as desktop ports.
 
 ## 9.1 Principles
 
@@ -1467,6 +1514,7 @@ The session lost a full turn to a write that reported success but persisted 35 o
 | --- | --- |
 | HTR-D1 `[D:2026-12-19, user decision]` | `rm` and `rm -f` run **inside the chosen project** without a prompt. Outside it they **ask**, and "don't ask again" saves a folder-scoped rule (the existing B3 write-consent store). Catastrophic targets are **hard-blocked in every mode**; no consent, mode or saved rule can unlock them. |
 | HTR-D2 `[D:2026-12-19, user decision]` | The harness runs **binaries the project built** and can drive them to test them: keyboard, mouse, code and scripts. Native input is consent-gated and window-scoped (12.0.5). |
+| HTR-D3 `[D:2026-12-20, user decision]` | `server/native-input.js` and its route are **SZ**. Windows mechanism: foreground-verified **SendInput** for key/mouse, including holds. `PostMessage`/`WM_CHAR` is rejected (spike: did not land). `SendKeys` is a text-only fallback, not the game-input path. Input only to a window owned by a harness-started process; consent per session unless saved; never auto-approved; kill switch always available. |
 
 Design basis, already verified: CC-06 and CC-23 (fixed decision order, never-auto list, deny in every mode), OC-17 (ordered rules, saved approvals never override a deny), OC-18 (shell scanner, explicit `workdir`, fail closed on unanalysable commands), OC-30 (protected-path defaults), CC-07 (sandbox is not a security boundary). No new research is claimed.
 
@@ -1495,12 +1543,12 @@ The project root **itself** is not hard-blocked but always asks once with an exp
 | HTR-05 | **Report truth.** `[R:applied 2026-12-19]` `newTaskFields` clears `errorLog` on a typed task (session log kept); the prompt names the exact forbidden set, the inside-quotes rule, the single-pipe exception, the tool_calls exemption and the script-file workaround; report blocks tagged `[harness]`/`[program]` via `reportLabels`. Live-verified 2026-12-19. 9 Forge tests. Suite 152/152 | NZ | **Done** |
 | HTR-06 | **Environment section.** `[R:applied 2026-12-20]` `forge/js/context/environment.js` probes once per project via `which` (compilers, make/cmake/ninja/ffmpeg, python, python3, node, git), classifies the Store stub by exit 9009, names every stub (python and python3), guards a missing `which` (no false "all absent"), caches per project path + probe version and never runs on offline previews. `agent_start` carries the block (cadence change, maxTokens 220). F-090 reported. 16 Forge tests. Suite 168/168. Windows live check passed | NZ | **Done** (Linux live run owed, UV-48) |
 | HTR-07 | **Tool consistency.** `[R:applied 2026-12-20]` **07a** relative dir: one shared `validateDir(raw, cwd)`, the F-102 config guard and the F-103 rebrand sweep. **07b** map agreement: the plugin busts its walk cache on every successful `/write` and `/run`; the header map is a pass-through to the same `repo_map` tool (no independent 60 s cache). F-094, F-095, F-102, F-103 closed | NZ | **Green 2026-12-20**: 5 bridge agreement tests on a fixture repo, the `dir "."` tests and both config-name guards in web-dev 96/96, 2 Forge wiring locks. Live token-hint, screenshot-folder and AI-driven `dir:"."` checks still owed (UV-50) |
-| HTR-08 | **Native input** (HTR-D2), spike then implement. Mechanism decision per platform; input only to a window owned by a process the harness started; consent per session unless the user saves a rule; never auto-approved; kill switch always available | risk tier 2, reviewed as SZ-equivalent | Windows: keyboard and mouse drive a project binary through a bounded test. Linux: works, or an explicit deferral with a `UV-` item. Adding the path to 0.5 is a human decision |
-| HTR-09 | **Memory and docs.** Correct the false "files over 200 lines may be silently truncated" gotcha in the test project's `PROMETHEUS.md` once HTR-01 names the real cause. Record findings, UV evidence and `module.json` | NZ | The false rule is gone; every HTR row carries evidence or an explicit deferral |
+| HTR-08 | **Native input** (HTR-D2), spike then implement. `[D:SZ chosen 2026-12-20]` Windows spike: PID ownership verified, no cross-window leak; `PostMessage` did not land, foreground-verified `SendKeys` landed but cannot hold keys or drive mouse. Mechanism: foreground-verified **SendInput** for key/mouse/hold; `SendKeys` only text fallback. Input only to a window owned by a harness-started process; consent per session unless saved; never auto-approved; kill switch always available | SZ (HTR-D3) | Windows: keyboard hold and mouse drive a harness-started window through a bounded test. Linux: works, or an explicit deferral with a `UV-` item. Adversarial tests + reviewer sign-off |
+| HTR-09 | `[X]` **Retired 2026-12-20 by user decision.** The test project holding the false "files over 200 lines may be silently truncated" gotcha is being deleted, so there is nothing left to correct. The harness-side cause was already found and fixed (HTR-01, F-099/F-100); the docs half is carried by the handoff revisions. Identifier retired, never reused | NZ | `[X]` No exit criteria; superseded by the project's deletion |
 
 ### 12.0.5 Order, limits and non-goals
 HTR-01 (first: trust) HTR-05, HTR-06, HTR-07 may run in parallel (disjoint write-sets)
-HTR-02 -> HTR-03 -> HTR-04 -> HTR-08 -> HTR-09
+HTR-02 -> HTR-03 -> HTR-04 -> HTR-08 (HTR-09 retired 2026-12-20 by user decision)
 
 Every package is test-first (0.4 rule 2) and lands in the existing suites (`tests/bridge.test.js`, `forge/tests.html`, `plugins/web-dev/test/run.js`) until FND-03 exists. Tests are appended, never weakened. Size caps of 1.10 apply; split a package rather than exceed them.
 
@@ -1508,11 +1556,12 @@ Every package is test-first (0.4 rule 2) and lands in the existing suites (`test
 
 **Non-goals.** No OS sandbox (FND-19, LAB-12), no permission-mode UI (TPL-13, UXD-14), no server-side roles (TPL-05), no Code Mode (TPL-12), no new dependency or network host without explicit approval, no change to FZ auth, updater or launcher, and no edit to the milestone table.
 
-**Exit.** All nine packages green on Windows and Linux or with a recorded deferral; the retrospective's A1 and A2 closed with evidence; the false memory rule corrected; FZ untouched. Then 12.8a's remaining items and 12.8 resume exactly as written.
+**Exit.** Eight packages (HTR-01..08) green on Windows and Linux or with a recorded deferral; HTR-09 is retired `[X]`. The retrospective's A1 and A2 closed with evidence; FZ untouched. Then **Part 14 (OCM) runs**; the pre-OCM roadmap (12.1–12.9) is superseded `[X]`.
 
-## 12.1 Rules
+## 12.1 Rules `[X]` — superseded by OCM (Part 14)
+**Sections 12.1–12.9 (the pre-OCM roadmap, milestone table M0–M10, dependency graph, lanes and next actions) are `[X]` superseded by Part 14.** Do not schedule work from them. Retained: the Foundation (FND-01..21) and the Lab (Part 1), which OCM-10 rebases onto opencode; and the done 12.8a items 1–3 (capture hang, loop finish, model picker — see A15d–g). The risk register (12.5) and success criteria (12.6) still apply; Part 14 adds the OCM milestones and risks. New work is scheduled only from Part 14.
 
-Dependency-ordered; parallel lanes where write-sets are disjoint; every milestone ships through the updater and leaves the app usable; the **park rule** applies: if a milestone exceeds twice its planned WO count, ship the coherent subset and move the rest to the backlog with a recorded reason.
+**Original rule `[X]`:** dependency-ordered; parallel lanes where write-sets are disjoint; every milestone ships through the updater and leaves the app usable; the **park rule** applies.
 
 ## 12.2 Milestones
 
@@ -1617,6 +1666,190 @@ The table below is the specification the applied steps were built from.
 **Decision `[D:2026-12-14, user decision]`:** templates are **model-invocable**. Selection is automatic: the prompt advertises id, name and description; the model loads a body on request (`load_skill`, size-capped). `disable-model-invocation` defaults to false and exists for manual-only workflows; `user-invocable: false` hides a template from the slash menu. Advertise-then-load and the shell-injection rule are enforced in code, not prose (INV-09).
 **Do NOT copy** (Appendix I): a server-side classifier as the default; project settings enabling Auto/bypass; untrusted arguments inside shell blocks; mandatory intermediate review.
 ---
+# PART 13 — OS-AGENT SUPREMACY (OSA)
+**Goal `[P]`:** generalise Prometheus from a code-centric development harness into a **general-purpose OS agent**: perceive the screen, drive any application's GUI, install and use any software, manage files and folders across the system, and change its own configuration — always under explicit consent and safeguards. Begins **after HTR exits** and interleaves with Parts 1–12 (policy engine before the Lab, desktop control after).
+## 13.0 Origin and decision
+`[D:2026-12-20, user decision]` The harness should be able to do anything on the user's PC — download, open, use and delete files, move folders, open binaries, drive any application, and modify the harness's own settings — **with consent**. Fixes must be general capabilities, not per-project niche patches. Mechanisms are borrowed from Claude Code (permission engine), Codex (isolation) and Anthropic Computer Use / OmniParser (perception); proprietary designs are re-implemented from scratch, never copied (11.4).
+**Why sequenced after HTR:** HTR-01..08 prove the harness can be trusted with writes, commands, binaries and native input *inside a project*. OSA widens the blast radius from the project folder to the whole computer, so it runs only after that trust is established, and every new reach stays gated by consent.
+## 13.1 Principles
+| # | Principle | Consequence |
+| --- | --- | --- |
+| O1 | **Perception before action** | The agent never guesses UI state; it reads the accessibility tree or a screenshot before acting. |
+| O2 | **Policy over allowlist** | An ordered allow/ask/deny rule file replaces the command allowlist; a saved approval never overrides a deny. |
+| O3 | **Show-your-work overlay** | GUI input highlights the target and leaves a short abort window before it acts. |
+| O4 | **Consent is the gate** | Per-session consent by default; durable rules are explicit; the kill switch is always reachable and never agent-disableable. |
+| O5 | **Blast-radius containment** | Destructive actions dry-run first and need typed confirmation; large tasks snapshot OS state beforehand. |
+## 13.2 Modules and work packages
+| ID | Package | Exit criteria |
+| --- | --- | --- |
+| OSA-01 | **Universal policy engine.** Ordered allow/ask/deny rules in a durable policy file; "always" consent writes a scoped rule; per-action consent cards. Absorbs the TPL-04 policy object and TPL-13 modes, and replaces the command allowlist. | Rule-precedence truth table; a saved rule never overrides a deny; allowlist removed with no behaviour regression |
+| OSA-02 | **Desktop perception.** `screen_capture`, `get_ui_tree` (native accessibility: UIAutomation on Windows, AT-SPI on Linux), `os_state`. | Tree + screenshot of a live non-browser app; no selector guessing |
+| OSA-03 | **Desktop control.** `ui_action` (semantic target → resolved element), `global_type`, `global_hotkey`, key hold with duration, mouse drag, clipboard bridge; show-your-work overlay + abort. Extends HTR-08's SendInput mechanism beyond harness-started processes (escalated consent replaces the PID-ownership gate). | Click, type, hold (≥500 ms verified), shortcut and drag land in a non-browser app; the overlay abort stops the action |
+| OSA-04 | **Assets and installers.** `fetch_asset` (hash-verified download to staging), `install_package` (package manager → silent flags → GUI fallback via OSA-02/03). | A small tool installs end-to-end with consent; a hash mismatch is refused |
+| OSA-05 | **Harness introspection.** `propose_harness_config` (diff of settings/prompt/policy), explicit review gate, git-backed rollback. | A config change applies only after approval; rollback restores the prior state |
+## 13.3 Safeguards
+- **Blast-radius check:** a destructive operation enumerates what will change and requires typed confirmation above a threshold; the 12.0.3 hard-block corpus still governs deletes.
+- **Dead man's switch:** a global hotkey severs input control instantly while GUI automation runs.
+- **Time machine:** an OS-level restore point or snapshot before large tasks; non-file side effects are reported honestly (extends 4.4).
+- **Reach honesty:** Wayland may refuse synthetic input from another client, and raw-input/anti-cheat apps may ignore it; these are platform facts recorded, not bugs to code around (as in 12.0.5).
+## 13.5 Wide test capabilities (games, engines, any project type)
+`[D:2026-12-20, user decision]` The agent must be able to test almost any project idea, including games that need held keys, mouse movement, and real-time interaction. The design:
+- **Browser games / web apps:** existing web-dev CDP tools (`web_act`, `web_scenario`, `web_eval`). Hold support will be added to `web_act` as a `duration` field on `press`.
+- **Native windowed games / engine players:** OSA-03 native input (SendInput key-down/key-up with duration, mouse move/click/drag). HTR-08 proved the mechanism; OSA-03 removes the "harness-started process only" restriction with escalated consent.
+- **Headless engines / servers / CLI tools:** argv run (HTR-04) + process management (`web_process`) + engine-specific test APIs.
+- **Mechanisms stay separate; the test/report layer unifies.** A single `test_scenario` schema (steps with action, target, duration, expect, verify) dispatches to the correct adapter. The AI does not choose the mechanism — the harness routes by target type.
+- **Honest limits:** raw-input/DirectX games and anti-cheat may ignore synthetic input. Wayland refuses it by design. These are platform facts, not bugs.
+## 13.4 Ordering and interaction with Parts 1–12
+- Begins after HTR exits and the Linux/sign-off evidence debt is cleared.
+- **OSA-01 lands before the Lab.** LAB-INV-4, FND-16 and TPL-14 assume the command allowlist; building the Lab first would force a rework when the allowlist is replaced. OSA-01 is the policy engine those rows should be written against.
+- **OSA-02..05 land after the Lab.** Desktop perception/control is orthogonal to agents-writing-code and can itself be built through the Lab once it exists.
+- **Foundation (FND-01..21) proceeds as scheduled;** it is orthogonal to both.
+- Conflict notes: Part 4 checkpoints cover files, not OS state (Time machine / OSA-05); the Phase-18 permission model is folder-scoped, OSA adds action-scoped consent; OSA-01 absorbs (does not duplicate) the TPL-04/TPL-13 policy design.
+---
+# PART 14 — OPENCODE MIGRATION (OCM)
+**Goal `[P]`:** rebuild Prometheus on **stock, pinned opencode** so we inherit its kernel, tools, permissions, checkpoints, MCP, LSP, skills, sessions and plugin ecosystem, while keeping our browser transport, capture, parser, bridge and themes. Replaces the post-HTR roadmap (12.1–12.9). `[D:2026-12-20, user decision]`
+
+## 14.0 Decisions
+| ID | Decision |
+| --- | --- |
+| MIG-D1 `[D]` | Build on stock pinned opencode via a custom OpenAI-compatible provider + a small local plugin. Fork only the specific package that blocks us, if ever (config → provider package/plugin → fork). |
+| MIG-D2 `[D]` | The bridge stays as-is. No route removal, no slimming. The `/v1` facade is additive. Existing Forge/extension/plugins keep working until parity. |
+| MIG-D3 `[D]` | Persistent conversation, delta prompts — exactly as today. Never a new site chat per request. A fresh chat only on session create, compaction or explicit reset. |
+| MIG-D4 `[D]` | Gemini gets a FreeGem-design reimplementation (our own code, MIT attribution) as a second transport behind the same facade. Gating amended by MIG-D10: burner account now, terms review deferred. |
+| MIG-D5 `[X]` | Superseded by MIG-D9 (2026-12-20): Forge is not kept as a separate client. The old Forge path stays behind a flag until desktop parity, then retires (OCM-12). |
+| MIG-D6 `[D]` | The facade never executes actions. It translates parsed actions into `tool_calls`; opencode's permission engine executes them. The parser is reused as a pure translator. |
+| MIG-D7 `[D]` | Evaluated DSH + dsh-opencode-bridge; rejected as foundation (developer-preview churn, model-only impersonation bridge, IP-quota evasion). opencode confirmed; its free Zen models are added as an optional sanctioned provider. Revisit DSH at a stable v1. |
+| MIG-D8 `[D:2026-12-20, user decision]` | One product: the pinned opencode engine binary and desktop app ship inside the Prometheus installer; the launcher supervises them. No fork now; a thin distribution fork is reconsidered only if a concrete need appears after OCM-06, recorded as an ADR. |
+| MIG-D9 `[D:2026-12-20, user decision]` | The opencode desktop is the single UI. Forge features and the seven themes are ported into it (OCM-08) so third-party opencode themes and plugins work unchanged. Supersedes MIG-D5. Forge stays behind a flag until parity, then retires (OCM-12). |
+| MIG-D10 `[D:2026-12-20, user decision]` | The proposed deferrals of OCM-09 and OCM-13 and the pooling restriction are rejected; both keep their Rev75 positions. All browser automation runs on burner accounts for now; per-provider terms/risk reviews (PRV-08) are deferred by user decision, not cancelled. DeepSeek stays disabled (A10). |
+
+## 14.1 Target architecture
+openCode (stock binary, pinned) Prometheus bridge (Node/Fastify :4321, UNCHANGED + additive)
+custom provider "prometheus" NEW /v1/models, /v1/chat/completions (token-protected)
+package: openai-compatible NEW session-mapper (messages → delta prompt)
+baseURL: http://127.0.0.1:4321/v1 NEW parser→tool_calls translator (pure, shared ESM)
+headers: X-Bridge-Token {env:…} existing chrome-driver, /agent-ws, all current routes
+tiny local plugin: session header │
+│ ▼
+│ Chrome MV3 extension (unchanged transport)
+│ ▼
+│ AI chat tab — Qwen (persistent conversation)
+└─ model "gemini-web/*" ──► NEW gemini-web transport (FreeGem design, our code),
+fetch executed by our extension in real browser context
+
+Two transports, one facade, one session/delta layer. opencode owns history, tools, permissions, checkpoints, MCP, LSP, plugins. We own the browser transport, capture, protocol, themes. The opencode desktop is the single UI (MIG-D9); the pinned engine and desktop ship inside the Prometheus installer (MIG-D8). Forge runs behind a flag only until desktop parity.
+
+## 14.2 Session mapping and deltas (MIG-D3)
+opencode re-sends the full message array every request; our tab is stateful. The facade bridges them:
+1. Identify the session: the plugin's `X-Prometheus-Session: <sessionID>` header is authoritative. The binding key is (session, provider, account, tab, conversation). Fallback (no header): longest-common-prefix hash match, accepted only on a unique match; an ambiguous match is refused with an explicit error, never guessed.
+2. Compute the delta after the already-sent prefix: `role:user` → task text; `role:tool` → ACTION REPORT; `role:assistant` → skipped (already in the tab); `role:system` → only on a fresh chat.
+3. Prefix mismatch (new or compacted session) → `NEW_CHAT` + full context re-injection. The binding switches only after the fresh chat is confirmed, so a failed compaction never destroys a valid session. A provider switch mid-session creates a new binding and re-injects openCode's full history into the new chat.
+4. Send/capture/parse through the existing driver and state machine; emit complete `tool_calls` after capture, or plain content. Stream text progress as SSE; buffer tool calls until complete.
+5. One in-flight capture per tab; queue per session. Best-of-N later = separate sessions/tabs.
+
+| Our protocol | opencode tool |
+| --- | --- |
+| `FILES` | `write` |
+| `FIND/REPLACE` | `edit` |
+| `COMMANDS` | `bash` |
+| `run` argv | `bash` argv (or our `run` as a custom tool plugin later) |
+| `read_files` | `read` |
+| `tool_calls` | passthrough custom tools |
+| `STATUS`/`SUMMARY`/`memory` | content text (memory plugin later) |
+
+Timeouts: provider `settings.headerTimeout: 900000`, `chunkTimeout: false` (config, no fork).
+
+**Ordered execution (batch cursor).** The facade parses one MACHINE BLOCK into an ordered batch and emits one tool call per response. openCode executes it with its own permissions, checkpoints and hooks and returns the result; the facade serves the next cached action with no browser round-trip. Order matches A12: files, patches, syntax checks, tool calls, commands, `run`. A failed action stops the batch; the rest are reported NOT RUN; the action report goes to the tab and the loop continues as today. `expect failure` counts as success. A `read_files` reply emits reads only. One tool call per response means openCode's parallel-execution behaviour cannot reorder actions. No `prometheus_action_batch` mega-tool: it would hide inner actions from per-tool hooks, permission rules and checkpoints.
+
+**Request identity and retry dedup.** openCode retries a timed-out provider request up to three times `[V:web, provider docs]`. The facade keys every request by (session, payload hash) with states queued → submitted → capturing → completed/failed. A retry for a submitted request re-attaches to the same capture; after a failed capture it returns an explicit error and never re-submits. SSE headers and keepalive comments are sent immediately so the header timeout never fires; the plugin caps retries for this provider `[U: verify hook]`. Test: kill a capture mid-flight, force a retry, assert exactly one browser submission.
+
+**Auxiliary requests.** Compaction and title generation are separate model requests. The plugin tags them and routes them away from the coding tab — preferably to openCode's small/summary model config pointed at a free Zen model (MIG-D7), otherwise a separate ephemeral chat. A failed compaction never destroys the current binding.
+
+## 14.3 Gemini-web transport (MIG-D4)
+Borrowed FreeGem design (MIT, attribution in `THIRD_PARTY_NOTICES.md`): `StreamGenerate` positional-array protocol, `[79]` model selector, `[17]` thinking depth, `SAPISIDHASH` auth, `SNlM0e` xsrf, `bl` build-tag refresh, `wrb.fr` snapshots → deltas, `temporary_chats`. Our deviation: the fetch runs inside our extension in the real browser context (cookies ambient, no export, no vault); bridge-side exported-cookie replay is the fallback only if a spike shows the extension context is blocked. Lives in `providers/gemini-web/`, SZ. Honest limit: the endpoint has no server-side conversation memory, so each request re-sends the transcript our bridge owns (one continuous logical session, kept out of account history by `temporary_chats: true`). Google's ToS forbids automated web-frontend access (recorded fact). Per MIG-D10 all runs use a burner Google account; the terms/risk review is deferred by user decision, not cancelled.
+
+## 14.4 Keep / retire
+| Ours | Fate |
+| --- | --- |
+| Bridge, all current routes/plugins | Keep as-is (MIG-D2); retire plugins only at OCM-12 after parity |
+| Extension + agent-page capture + `providers/qwen` | Keep (F-051 multi-segment, F-099 virtualization, F-082 footer, trusted input) |
+| Parser | Keep, reused as pure translator (shared ESM) |
+| Forge + themes | Features and the seven themes ported to the opencode desktop (OCM-08, MIG-D9); Forge behind a flag until parity, then retired (OCM-12) |
+| Lab, Bench, HTR-08 native input, OSA | Keep, rebased on opencode (OCM-10/11) |
+| code-intel, web-dev, git-auto-commit, mcp-filesystem | Retire at OCM-12 → opencode LSP/grep, browser tools, snapshots/git, MCP |
+| Parts 2–7, most ARC/TPL/REV/CTX/EXT/SES | `[X]` superseded; opencode kernel replaces them |
+
+## 14.5 Work packages
+| ID | Package | Zone | Exit criteria |
+| --- | --- | --- | --- |
+| OCM-00 | ADR-001 + Rev75: decisions, OCM registration, superseded `[X]` tags, borrowing rows (opencode MIT, FreeGem MIT) | NZ | Handoff updated per 0.4a; Appendix H line |
+| OCM-01 | Spike A: install pinned opencode; custom provider config; mock `/v1` returning a scripted `write` tool_call | NZ | opencode writes a file in a fixture project, permission prompt fires, result round-trips. No AI |
+| OCM-02 | `/v1/models` + `/v1/chat/completions` skeleton under the existing default-deny hook; auth via configured header | NZ | G3: token required, loopback only; opencode discovers models |
+| OCM-03 | Session-mapper: authoritative session header + composite binding; unique-match-or-refuse fallback; request identity; delta computation; fresh-chat on mismatch; auxiliary routing | NZ | 3-turn Qwen task persists with no new chat per turn; compaction → confirmed fresh chat + full re-inject; provider switch → new binding; tab close/reconnect recovers; ambiguous prefix refused |
+| OCM-04 | Parser→tool_calls translator (shared ESM) with the batch cursor (14.2); SSE streaming; retry dedup; timeout config | NZ | One real Qwen write+edit+bash round-trip in order; failure stops with NOT RUN; kill-capture + forced retry produces exactly one browser submission |
+| OCM-05 | Prompt override: trimmed system prompt + tool-schema serialization; free-chat model cards/limits | NZ | Multi-file task completes; Bench seed pass@1 recorded |
+| OCM-06 | opencode plugin: session header, auxiliary-request tags, retry cap, prompt transform, permission-response wiring; no duplication of built-in provider features | NZ | Plugin loads pinned; hooks tested |
+| OCM-07 | Embed the pinned opencode engine binary and desktop in the installer; launcher supervises bridge + Chrome + engine; the desktop is the window (MIG-D8) | **FZ** (`launch-chrome.js`, `installer/*`) | `frozen-approved`, manual release; clean quit closes the tree; engine version bumps ship as installer releases (A8 bundle caps cannot carry the binary) |
+| OCM-08 | Port Forge features and the seven themes into the opencode desktop (MIG-D9). Spike first: theme format + UI extension points on the pinned desktop `[U]`. Port only what the desktop lacks (memory panel, Lab tab, provider/dock health, updater cards, decision inbox); drop duplicates | NZ | Forge features present in the desktop; our themes and one third-party opencode theme load; Forge behind a flag until parity |
+| OCM-09 | Gemini-web spike + transport (FreeGem design, extension-context fetch); burner Google account (MIG-D10); keeps its Rev75 position (may start after OCM-04) | SZ | One Gemini round-trip through the facade; temporary chats on; adversarial tests + sign-off; terms review deferred, recorded |
+| OCM-10 | Lab/Bench rebase: FakeTransport via facade; headless opencode server + client; memory plugin; judge unchanged | NZ | S-scenarios re-mapped; hermetic verify green twice |
+| OCM-11 | HTR-08 native input + OSA as opencode tool plugins; taint-consent plugin (TPL-09) | SZ | Consent-gated, window-scoped, kill switch; adversarial tests |
+| OCM-12 | Cleanup: retire superseded packages `[X]`; remove the old agent loop and, after desktop parity, Forge itself; drop our plugins after parity; README sync (no money, PolyForm unchanged) | NZ | Old loop and old UI removed only after parity evidence |
+| OCM-13 | Free-site account pooling (SES-08) for the browser transport; burner accounts (MIG-D10); keeps its Rev75 position | SZ | Manual-login flow; separation tests; sign-off |
+
+Order: 00 → 01 → 02 → 03 → 04 → 05/06 (parallel) → 07 (manual release) → 08 → 09 (independent, may start after 04) → 10 → 11 → 12 → 13. Size caps of 1.10 apply; split rather than exceed. Test-first; gates G0/G2/G3/G5/G6 as relevant. Every phase leaves the current app usable (MIG-D2).
+
+## 14.6 Milestones (replace 12.2)
+| M | Scope | Exit |
+| --- | --- | --- |
+| MO-0 | HTR-08 + Linux/sign-off debt cleared | HTR exit |
+| MO-1 | OCM-01..04 | Mock + real Qwen round-trip through opencode; persistent conversation proven |
+| MO-2 | OCM-05..07 | Multi-file task; launcher manual release |
+| MO-3 | OCM-08 | Desktop parity: Forge features + seven themes ported; a third-party opencode theme loads; Forge retires at OCM-12 |
+| MO-4 | OCM-09..11 | Gemini live on a burner account; Lab/Bench rebased; native input + OSA plugins |
+| MO-5 | OCM-12..13 | Cleanup after parity; account pooling |
+
+## 14.7 Risks
+| Risk | Mitigation |
+| --- | --- |
+| Tool-emulation reliability on free models | Parser proven with Qwen; Bench seed gates promotion; model cards |
+| Session collision (identical prefixes) | Plugin session header primary; single-flight per tab initially |
+| Compaction prefix-reset loops | Detect rewrite → one fresh chat + full re-inject; cap resets |
+| Slow captures vs opencode timeouts | Generous `headerTimeout`/`chunkTimeout` config |
+| Gemini ToS / ban | Burner account (MIG-D10), temporary chats, extension-context fingerprint; terms review deferred by user decision, recorded |
+| Duplicate browser submission on retry | Request identity + dedup; immediate SSE headers; plugin retry cap; deliberate kill-and-retry test |
+| Out-of-order or continued-after-failure execution | Batch cursor: one tool call per response; A12 order; NOT RUN on failure |
+| Compaction/title contaminates the coding chat | Plugin tags auxiliary requests; routed to a Zen small model or an ephemeral chat |
+| Update bundle cannot carry the engine binary (A8 caps: 25 MB bundle, 2 MB per file) | Engine ships in installer releases; a separate hash-verified engine channel is FZ work, manual release |
+| Desktop theme/UI extension surface unverified `[U]` | OCM-08 spikes the pinned desktop before porting; findings recorded in Appendix F |
+| Burner-account risk acceptance | Recorded `[D]` MIG-D10; terms reviews deferred, not cancelled; DeepSeek stays disabled |
+| opencode drift | Pin version; plugin/provider isolate us; fork only if blocked |
+| Launcher FZ change | One manual release (OCM-07) |
+| License | opencode MIT + FreeGem MIT notices in `THIRD_PARTY_NOTICES.md`; our code stays PolyForm dual; no license change, no money in README |
+
+## 14.8 Invariant check
+INV-01 (real Chrome + MV3), INV-02 (provider isolation), INV-04 (loopback), INV-05 (untrusted output), INV-06 (PolyForm dual), INV-08 (browser-chat core), INV-09 (code-enforced permissions — now opencode `policies`), INV-10 all hold. No invariant weakened. The facade is kernel-agnostic (opencode and DSH both accept OpenAI-compatible endpoints), so choosing opencode now forecloses nothing.
+
+## 14.9 First steps
+1. Install stock opencode (Arch `sudo pacman -S opencode`), pin the version, run once in a throwaway folder.
+2. OCM-01 Spike A: point opencode at a mock `/v1` returning a scripted `write` tool_call; prove the loop with zero AI.
+3. OCM-02/03/04: the mock becomes a real route on the existing bridge, reusing the driver that talks to the extension. One Qwen round-trip, then a 3-turn task to prove the conversation persists.
+
+## 14.10 Final migration acceptance gate
+The migration is done only when all of these pass on Windows and Linux (G11):
+1. A clean install starts one product: bridge + engine + desktop + Chrome.
+2. A browser-authenticated Qwen account (burner) connects.
+3. A multi-step coding task runs on openCode's agent runtime.
+4. The agent reads, creates, edits and executes project files.
+5. Sensitive actions ask permission.
+6. Browser conversation continuity holds across many tool calls; no new site chat per request.
+7. Expired session, timeout and interrupted response recover correctly; exactly one browser submission per request.
+8. Multiple agents run with no session or execution collisions.
+9. Project memory survives compaction; auxiliary requests never enter the coding chat.
+10. The old Prometheus agent loop is removed; Forge is removed after desktop parity (MIG-D9); the bridge transport is retained.
+Plus: the ordered-batch test (write → edit → bash in order; a failure stops the rest with NOT RUN) and a third-party opencode theme loads unchanged.
+
+---
 # APPENDICES
 
 ## Appendix A — Work order template
@@ -1713,7 +1946,7 @@ All rows were verified by OC-00 live web research on 2026-12-09 `[V:docs/OC-00-o
 ## Appendix G — Glossary
 
 **Judge:** pinned gate runner plus judge-owned tests, outside the clone. **Lab:** the clone-based self-improvement system. **WO:** work order. **Ratchet:** baseline of measurable quality that can only improve. **FZ / SZ / NZ:** frozen, sensitive, normal zones. **Run report:** generated review document. **FakeTransport:** scripted transport used for AI-free tests. **Golden transcript:** recorded session used as a test fixture. **Context pack:** generated file bundle for one WO and role. **Taint:** marker on a turn that contains untrusted tool output. **Prometheus-Bench:** harness evaluation suite. **DECISION:** a first-class question artifact the Lab parks on (LAB-14). **Holdout:** bench tasks never shown to agents, rotated (FND-20). **Code Mode:** one program instead of many tool calls (TPL-12). **Outer loop:** daily outcomes→evals→classifier update (OPS-09). **Verification stamp:** how a commit/WO was verified, including "none" (OPS-10). **Mailbox:** validated per-agent message store (SES-11). **Manual-check debt:** count of behaviour changes without automated coverage (ratcheted).
-
+* **Rev73 — 2026-12-20:** HTR-08 zone decision recorded (0.5 gains `server/native-input.js` as SZ, HTR-D3 added, HTR-08 row names the mechanism). Windows native-input spikes green: `PostMessage` rejected, `SendKeys` text-only, **SendInput** verified for key tap, key hold (665 ms) and mouse click — PID-scoped, foreground-verified, no cross-window leak, wrong-PID refused before any input. Linux parity audit: all HTR-01..08 work is platform-neutral by construction; one test fixture fixed for Linux (the argv probe echoes its arguments). Remaining Linux debt is evidence runs only: the UV-44 spike line, the three suites (expected 62/96/184), UV-47 capability report, UV-48 environment probe, UV-50 live bits. No invariant or Part-1 safety rule weakened; FZ untouched.
 * **Rev72 — 2026-12-20:** HTR-03 and HTR-04 applied and green on Windows; HTR-02 and HTR-07 evidence recorded. Suite totals: bridge 62/62, web-dev 96/96, Forge 184/184 `[R:user-confirmed]`. HTR-03: one `rm` policy in `shared/command-policy.mjs` (in-project free, outside consent with a durable B3 rule, 12.0.3 hard-blocked, symlinks refused, `git rm` routed through the same policy). HTR-04: `/run` gains an `argv` + `workdir` mode spawned without a shell, `binaryPolicy` for scope and protected paths, a per-project timeout (`prometheus-run-timeout`, 1–600 s, default 120 s), the `run` array in the MACHINE BLOCK, `CockpitAPI.runBinary` and consent for out-of-project binaries; no parser change. New findings F-104 (stale `style.css` test), F-105 (`C:\Users` matched by prefix), F-106 (existence checked before protected-path policy) — all fixed — and F-107 (Windows cannot delete a shell's own cwd; platform fact). F-050 corrected against the code: `.config/prometheus` is already scoped, the bare `qwen-cockpit` over-match remains open. F-087/F-089/F-091/F-094/F-095/F-097/F-102/F-103 closed or narrowed. UV-43 narrowed, UV-44/45/46/50 record the Windows evidence, UV-51 added for the SZ sign-off. A3/A4 gain `shared/`; A7, A12, A13, A18, A19 updated. No invariant, zone or Part-1 safety rule weakened; FZ untouched.
 * **Rev71 — 2026-12-20:** HTR-07b applied: one index, one freshness rule (code-intel busts its walk cache on `/write` and `/run`; retrieval's header map is a pass-through to `repo_map`, F-094 closed). HTR-07a confirmed present in the tree. HTR-02 applied: `shared/command-policy.mjs` is the single danger corpus for Forge, the bridge and web-dev (F-048 closed; the plugin's broad `su`/`dd` patterns narrowed per F-068). 5 bridge agreement tests + 1 bridge corpus test + 4 Forge tests + 2 web-dev tests added. Green runs owed on Windows and Linux. No invariant, zone or Part-1 safety rule weakened.
 * **Rev70 — 2026-12-20:** F-101 fixed: the served `prompts.js` did carry the pre-F-084 notice; the reword is applied and locked by a fetch test (Forge 168/168 `[R:user-confirmed]`). HTR-06 applied: `environment.js` probe (which-based, python/python3 stub detection, missing-which guard, per-project cache) plus the ENVIRONMENT section in `agent_start`; F-090 reported; Windows live check passed, Linux owed (UV-48). HTR-05 row in 12.0.4 marked Done (missed in Rev68). HTR-07a handed over, not yet applied: relative dir through one shared `validateDir`, `configRoots` follows the rebrand (F-102, security), rebrand drift sweep (F-103); Checkpoint A 87/91 with the three `dir "."` tests red as designed; green run owed (UV-50). A18 gains `prometheus-env-probe`. No invariant, zone or Part-1 safety rule weakened.
@@ -1750,6 +1983,12 @@ All rows were verified by OC-00 live web research on 2026-12-09 `[V:docs/OC-00-o
 * **Rev41 — 2026-11-28:** Chrome-only architecture, web-dev reliability, permissions recorded.
 
 ---
+
+## Appendix H — Revision history
+* **Rev76 — 2026-12-20:** User decisions MIG-D8/D9/D10 recorded: embed the pinned opencode engine + desktop in the Prometheus installer (one product, no fork now); the opencode desktop becomes the single UI with Forge features and the seven themes ported into it (MIG-D5 retired `[X]`); the proposed OCM-09/OCM-13 deferrals and pooling restriction are rejected — both keep their Rev75 positions, all browser automation runs on burner accounts, terms reviews deferred not cancelled, DeepSeek stays disabled. Review fixes folded in: batch-cursor ordered execution, request-identity retry dedup, composite session binding with unique-match-or-refuse fallback, auxiliary-request routing (compaction + titles), and the 14.10 final acceptance gate. OCM-03/04/06/07/08/09/12/13, MO-3/MO-4, 14.1–14.4 and the risk table updated; installer bundle caps noted as an FZ constraint. No invariant, zone or Part-1 safety rule weakened.
+* **Rev75 — 2026-12-20:** opencode migration recorded as Part 14 (OCM); replaces the post-HTR roadmap. Decisions MIG-D1..D7 `[D:user decision]`: stock pinned opencode + our bridge as an OpenAI facade, persistent conversation with delta prompts, parser as tool-call translator, Forge as opencode client with our themes, Gemini via a FreeGem-design reimplementation (opt-in), DSH rejected as foundation. Parts 2–7 and 12.1–12.9 retired `[X]` (opencode provides them); KEEP rows preserve model cards, taint-aware consent, evidence-based memory, account pooling, Code-Mode-over-chat and the Lab/Bench/OSA differentiators. OCM series registered (0.3); structure table gains Part 14; HTR exit and Part 1 goal point to OCM. No invariant, zone or Part-1 safety rule weakened; FZ untouched.
+* **Rev74 — 2026-12-20:** OS-Agent direction recorded as Part 13 (OSA). The harness generalises from a code-centric workbench to a consent-gated general-purpose OS agent (perceive the screen, drive any app, install software, manage files system-wide, self-configure). Decision `[D:2026-12-20, user decision]`. Sequencing fixed: begins after HTR; the policy engine (OSA-01) lands before the Lab, desktop control (OSA-02..05) after. Wide test capabilities recorded (13.5): hold keys, browser/native/headless adapters, unified scenario schema. F-108..F-116 recorded from the Death Star C++ live test. Structure table, read order and identifier scheme updated; no Part renumbered, nothing removed.
+* **Rev73 — 2026-12-20:** HTR-09 retired `[X]` by user decision (the test project is being deleted); F-098 closed with it, the 12.0.5 order and exit lines corrected to eight packages. HTR-08 started with its spike: `scripts/spike-native-input.js` measures window-targeted `PostMessage` against foreground-verified `SendKeys` on two harness-started windows, checks PID ownership and cross-window leakage, and reports the POSIX session/tool situation. No capability shipped yet; the mechanism decision and the 0.5 zone question stay with the human (UV-47). No invariant, zone or Part-1 safety rule weakened.
 
 ## Appendix I — External research register (2026-12-13)
 Live web research `[V:web 2026-12-13]`. License gate: opencode is MIT (code may be ported with attribution, 11.4); **Claude Code is proprietary — designs/contracts only, reimplement from scratch**; Anthropic engineering posts are ideas. Sources: opencode.ai/docs (permissions, tools, build/sdk, build/plugins/server, compaction, changelog); code.claude.com/docs (hooks, permission-modes, sandbox-setup, tools-reference, memory, checkpointing, agent-teams, scheduled-tasks, code-mode, advisor, headless); claude.dev/blog (unhobbling-agent-harnesses, how-the-claude-code-team-thinks-about-verification, our-prs-doubled-every-45-days, safely-scaling-multi-agent-teams-with-fable-5-2); anthropic.com/engineering (effective-harnesses-for-long-running-agents, building-agents-with-the-claude-agent-sdk). Follow-up `[V:web 2026-12-14]`: Claude Code memory layers and Codex memory/compaction researched for F-059; recorded as CC-25..27 (Appendix J) and Appendix K (CX-01..04). Verdict: the dedicated end-of-task memory turn was worse than both tools and was removed (A15e).

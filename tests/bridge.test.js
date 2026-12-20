@@ -483,10 +483,11 @@ const binExtra = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'prom-bin
 const WIN = process.platform === 'win32';
 const SYS32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
 function makeBin(dir, name) {
-if (WIN) { fs.copyFileSync(path.join(SYS32, 'hostname.exe'), path.join(dir, name + '.exe')); return name + '.exe'; }
-fs.writeFileSync(path.join(dir, name + '.sh'), '#!/bin/sh\necho argv-ok\n');
+if (WIN) { fs.copyFileSync(path.join(SYS32, 'hostname.exe'), path.join(dir, name + '.exe')); return './' + name + '.exe'; }
+// POSIX probe echoes its arguments so the literal-argument assertion can verify them (Linux parity).
+fs.writeFileSync(path.join(dir, name + '.sh'), '#!/bin/sh\necho argv-ok\necho "$@"\n');
 fs.chmodSync(path.join(dir, name + '.sh'), 0o755);
-return name + '.sh';
+return './' + name + '.sh';
 }
 async function runArgv(argv, extra) {
 const body = Object.assign({ argv, cwd: binRoot }, extra || {});
