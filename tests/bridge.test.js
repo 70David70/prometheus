@@ -604,6 +604,139 @@ try { fs.rmSync(binExtra, { recursive: true, force: true }); } catch (e) { }
     } catch (e) { }
   }
 
+  // ── Native input (HTR-08, HTR-D3) ────────────────────────────
+console.log('\n🎮 Native input (HTR-08)');
+const NI_SESSION = 'ni-test-' + Date.now();
+const NI_SESSION2 = 'ni-test2-' + Date.now();
+const niRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'prom-ni-')));
+async function niPost(route, body, useToken = true) {
+const res = await fetch(`${BASE}/native-input/${route}`, {
+method: 'POST',
+headers: useToken ? AUTH : { 'Content-Type': 'application/json' },
+body: JSON.stringify(body || {})
+});
+return { status: res.status, data: await res.json().catch(() => ({})) };
+}
+async function niStatus() {
+const res = await fetch(`${BASE}/native-input/status`, { headers: AUTH });
+return { status: res.status, data: await res.json().catch(() => ({})) };
+}
+const NI_SEND = { session: NI_SESSION, cwd: niRoot, pid: 999999999, hwnd: '1', action: { type: 'key', key: 'a' } };
+
+await test('native-input status without token returns 401', async () => {
+const res = await fetch(`${BASE}/native-input/status`);
+assert(res.status === 401, `Expected 401, got ${res.status}`);
+});
+
+await test('native-input status reports capability honestly', async () => {
+const r = await niStatus();
+assert(r.status === 200, `Expected 200, got ${r.status}`);
+assert(r.data.platform === process.platform, 'wrong platform');
+assert(typeof r.data.available === 'boolean', 'available must be boolean');
+assert(Array.isArray(r.data.ownedPids), 'ownedPids must be an array');
+assert(typeof r.data.killed === 'boolean', 'killed must be boolean');
+if (process.platform !== 'win32') {
+assert(r.data.available === false, 'Linux must defer native input (UV-47)');
+assert(/wayland|x11|defer|not available/i.test(r.data.reason || ''), 'no honest reason: ' + r.data.reason);
+}
+});
+
+await test('native-input send without token returns 401', async () => {
+const r = await niPost('send', NI_SEND, false);
+assert(r.status === 401, `Expected 401, got ${r.status}`);
+});
+
+await test('native-input send refuses a malformed action', async () => {
+const r = await niPost('send', Object.assign({}, NI_SEND, { action: { type: 'wiggle' } }));
+assert(r.status === 400, `Expected 400, got ${r.status}`);
+});
+
+await test('native-input send without consent is refused', async () => {
+const r = await niPost('send', NI_SEND);
+assert(r.status === 403 && /consent/i.test(r.data.error || ''), JSON.stringify(r.data));
+});
+
+await test('native-input consent is per session; unowned pid refused before input', async () => {
+const g = await niPost('consent', { action: 'grant', session: NI_SESSION, cwd: niRoot });
+assert(g.status === 200 && g.data.ok === true, JSON.stringify(g.data));
+const r = await niPost('send', NI_SEND);
+assert(r.status === 403 && /harness|owned|started/i.test(r.data.error || ''), JSON.stringify(r.data));
+const other = await niPost('send', Object.assign({}, NI_SEND, { session: NI_SESSION2 }));
+assert(other.status === 403 && /consent/i.test(other.data.error || ''), 'grant leaked to another session');
+});
+
+await test('kill switch severs input and refuses new consent until reset', async () => {
+const k = await niPost('kill', {});
+assert(k.status === 200 && k.data.killed === true, JSON.stringify(k.data));
+const s = await niStatus();
+assert(s.data.killed === true, 'status does not show killed');
+const r = await niPost('send', NI_SEND);
+assert(r.status === 403 && /kill/i.test(r.data.error || ''), 'send not refused while killed');
+const g = await niPost('consent', { action: 'grant', session: NI_SESSION2, cwd: niRoot });
+assert(g.status === 403, 'consent granted while killed');
+const reset = await niPost('kill', { reset: true });
+assert(reset.status === 200 && reset.data.killed === false, 'reset failed');
+});
+
+await test('saved consent covers new sessions for that project only', async () => {
+const g = await niPost('consent', { action: 'grant', session: NI_SESSION, cwd: niRoot, save: true });
+assert(g.status === 200 && g.data.ok === true, JSON.stringify(g.data));
+const r = await niPost('send', Object.assign({}, NI_SEND, { session: NI_SESSION2 }));
+assert(r.status === 403 && !/consent/i.test(r.data.error || ''), 'saved rule did not satisfy consent: ' + JSON.stringify(r.data));
+const elsewhere = await niPost('send', Object.assign({}, NI_SEND, { session: NI_SESSION2, cwd: projectCwd }));
+assert(elsewhere.status === 403 && /consent/i.test(elsewhere.data.error || ''), 'saved rule leaked to another project');
+});
+
+await test('revoking saved consent restores the ask', async () => {
+const rev = await niPost('consent', { action: 'revoke', cwd: niRoot, save: true });
+assert(rev.status === 200 && rev.data.ok === true, JSON.stringify(rev.data));
+const r = await niPost('send', Object.assign({}, NI_SEND, { session: NI_SESSION2 }));
+assert(r.status === 403 && /consent/i.test(r.data.error || ''), 'revoke did not restore the consent gate');
+});
+
+await test('consent grant validates session and save path', async () => {
+const noSession = await niPost('consent', { action: 'grant', cwd: niRoot });
+assert(noSession.status === 400, 'missing session accepted');
+const rel = await niPost('consent', { action: 'grant', session: NI_SESSION, cwd: 'relative/path', save: true });
+assert(rel.status === 400, 'relative save path accepted');
+});
+
+await test('an owned pid reaches the platform gate (honest refusal on Linux)', async () => {
+let slow;
+if (WIN) { fs.copyFileSync(path.join(SYS32, 'PING.EXE'), path.join(niRoot, 'nislow.exe')); slow = ['./nislow.exe', '-n', '4', '127.0.0.1']; }
+else { fs.writeFileSync(path.join(niRoot, 'nislow.sh'), '#!/bin/sh\nsleep 4\n'); fs.chmodSync(path.join(niRoot, 'nislow.sh'), 0o755); slow = ['./nislow.sh']; }
+const before = new Set((await niStatus()).data.ownedPids || []);
+const runP = fetch(`${BASE}/run`, { method: 'POST', headers: AUTH, body: JSON.stringify({ argv: slow, cwd: niRoot, timeoutMs: 6000 }) });
+let owned = null;
+const deadline = Date.now() + 5000;
+while (Date.now() < deadline && owned == null) {
+await new Promise((r) => setTimeout(r, 200));
+const now = (await niStatus()).data.ownedPids || [];
+owned = now.find((p) => !before.has(p)) ?? null;
+}
+assert(owned != null, 'harness-started pid never appeared in ownedPids');
+const r = await niPost('send', { session: NI_SESSION, cwd: niRoot, pid: owned, hwnd: '1', action: { type: 'key', key: 'a' } });
+if (process.platform !== 'win32') {
+assert(r.status === 403 && /wayland|x11|not available|defer/i.test(r.data.error || ''), 'Linux did not refuse honestly: ' + JSON.stringify(r.data));
+} else {
+assert(r.status === 403 || r.status === 409, 'Windows accepted a bogus hwnd: ' + JSON.stringify(r.data));
+}
+const runRes = await runP;
+await runRes.json().catch(() => ({}));
+});
+
+await test('native-input cleanup: revoke grants and reset kill', async () => {
+const rev = await niPost('consent', { action: 'revoke', session: NI_SESSION });
+assert(rev.status === 200, JSON.stringify(rev.data));
+const rev2 = await niPost('consent', { action: 'revoke', session: NI_SESSION2 });
+assert(rev2.status === 200, JSON.stringify(rev2.data));
+const reset = await niPost('kill', { reset: true });
+assert(reset.status === 200 && reset.data.killed === false, JSON.stringify(reset.data));
+const s = await niStatus();
+assert(s.data.killed === false, 'kill flag stuck after reset');
+});
+try { fs.rmSync(niRoot, { recursive: true, force: true }); } catch (e) { }
+
   // ── Summary ────────────────────────────────────────────────────
   console.log(`\n${'═'.repeat(50)}`);
   console.log(`  Results: ${passed}/${total} passed, ${failed} failed`);

@@ -799,6 +799,25 @@ app.post('/run/:jobId/signal', async (request, reply) => {
   }
 });
 
+// ---------- HTR-08: native input (SZ; consent-gated, PID-scoped, killable) ----------
+// The module owns policy and state; this block only wires it in.
+// Auth is the existing default-deny hook above — no auth line is touched.
+require('./native-input').register(app, {
+  validateCwd,
+  getOwnedPids: () => {
+    const pids = new Set();
+    for (const job of runningJobs.values()) {
+      if (job && job.child && job.child.pid) pids.add(job.child.pid);
+    }
+    try {
+      for (const p of require('./processes').list()) {
+        if (p && p.alive && p.pid) pids.add(p.pid);
+      }
+    } catch (e) { /* processes service not up yet */ }
+    return pids;
+  }
+});
+
 // ---------- STATIC FILE SERVING (Forge UI) ----------
 const FORGE_DIR = path.join(__dirname, '..', 'forge');
 
