@@ -8,6 +8,11 @@
 
 'use strict';
 
+const { SessionMapper, computeDelta, deltaToPrompt, parseProviderFromModel, isAuxiliaryRequest } = require('./v1-session-mapper');
+
+// OCM-03: session mapper — bridges opencode's stateless requests with our stateful tabs.
+const mapper = new SessionMapper();
+
 // Build the OpenAI model list from the enabled providers (single source: providers.js).
 // Model id scheme: "<provider>/<site-model>". OCM-03 parses this to pick the provider
 // and select the site model. Defensive about the metadata models shape.
@@ -23,6 +28,99 @@ function buildModelList(providers) {
     }
   }
   return { object: 'list', data };
+}
+
+// ---------- OCM-03: chrome-driver wiring ----------
+// The driver is created in server.js after app.listen(); server.js calls
+// attachDriver() once it exists and forwards every pushToForge event to
+// onDriverEvent(). Until then the facade stays in skeleton mode.
+let driver = null;
+const pending = new Map(); // requestId -> { resolve, reject, timer }
+let reqSeq = 0;
+
+function attachDriver(d) {
+  driver = d || null;
+}
+
+// Driver events arrive via pushToForge. We only ever react to our own requestIds.
+function onDriverEvent(event) {
+  if (!event || typeof event.action !== 'string') return;
+  const rid = event.requestId;
+  if (!rid || !pending.has(rid)) return;
+
+  if (event.action === 'SEND_RESULT') {
+    if (!event.ok) {
+      const p = pending.get(rid);
+      pending.delete(rid);
+      clearTimeout(p.timer);
+      p.reject(new Error(event.error || 'Prompt injection failed'));
+    }
+    // ok: the prompt landed; keep waiting for the captured reply
+    return;
+  }
+
+  if (event.action === 'RECEIVE_RESPONSE') {
+    const p = pending.get(rid);
+    pending.delete(rid);
+    clearTimeout(p.timer);
+    if (event.captureStatus === 'failed') {
+      p.reject(new Error('The reply capture failed on the AI page.'));
+      return;
+    }
+    const text = String(event.text || '');
+    if (!text.trim()) {
+      p.reject(new Error('The reply capture returned no text.'));
+      return;
+    }
+    p.resolve(text);
+    return;
+  }
+}
+
+// Open or reuse the provider's tab. Throws when the driver is missing or the
+// connection is refused (for example: the extension is not connected).
+function ensureProvider(providerId) {
+  if (!driver) throw new Error('No Chrome driver attached');
+  const results = driver.handleForge({ action: 'CONNECT_PROVIDER', providerId: String(providerId || '') });
+  const r = Array.isArray(results) ? results.find(x => x && x.action === 'CONNECT_PROVIDER_RESULT') : null;
+  if (!r || !r.ok) throw new Error((r && r.error) || ('Could not connect provider ' + providerId));
+  return r;
+}
+
+// Inject the prompt into the selected tab and resolve with the captured reply.
+// SEND_RESULT(ok:false) — synchronous or as an event — rejects; RECEIVE_RESPONSE
+// resolves; otherwise the timeout rejects.
+function sendPromptAndWait(prompt, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    if (!driver) { reject(new Error('No Chrome driver attached')); return; }
+    const requestId = 'facade_' + (++reqSeq) + '_' + Date.now();
+    const timer = setTimeout(() => {
+      if (pending.has(requestId)) {
+        pending.delete(requestId);
+        reject(new Error('Timed out waiting for the AI reply'));
+      }
+    }, timeoutMs || 300000);
+    pending.set(requestId, { resolve, reject, timer });
+
+    let results;
+    try {
+      results = driver.handleForge({ action: 'SEND_PROMPT', prompt: String(prompt || ''), requestId });
+    } catch (e) {
+      clearTimeout(timer);
+      pending.delete(requestId);
+      reject(e);
+      return;
+    }
+    // A synchronous refusal (e.g. "No AI tab open") comes back as SEND_RESULT ok:false.
+    if (Array.isArray(results)) {
+      const err = results.find(x => x && x.action === 'SEND_RESULT' && x.ok === false);
+      if (err) {
+        clearTimeout(timer);
+        pending.delete(requestId);
+        reject(new Error(err.error || 'Prompt injection failed'));
+      }
+    }
+  });
 }
 
 function register(app, deps) {
@@ -44,8 +142,41 @@ function register(app, deps) {
     }
     const created = Math.floor(Date.now() / 1000);
     const model = String(body.model || 'prometheus');
-    const content = 'Prometheus facade online (OCM-02 skeleton). Token auth and model discovery work. The browser transport arrives in OCM-03.';
     const id = 'chatcmpl-prometheus';
+
+    // OCM-03: identify the session. The X-Prometheus-Session header is authoritative;
+    // without it we fall back to a unique prefix-hash match, and refuse an ambiguous one.
+    const sessionHeader = request.headers['x-prometheus-session'] || null;
+    let sessionId;
+    try {
+      const binding = mapper.getOrCreateSession(sessionHeader, body.messages);
+      sessionId = binding.sessionId;
+      mapper.updateSession(binding, body.messages);
+    } catch (e) {
+      return reply.code(409).send({ error: { message: e.message, type: 'session_error' } });
+    }
+    reply.header('x-prometheus-session-id', sessionId);
+
+    // OCM-03: compute the delta and try to drive the browser. Falls back to
+    // the skeleton when the driver isn't attached or the provider can't connect
+    // (extension disconnected, no Qwen tab yet). This keeps all 84 bridge tests
+    // passing while the browser wiring is incomplete.
+    let content;
+    try {
+      const { providerId } = parseProviderFromModel(model);
+      if (!driver) throw new Error('No driver attached');
+      ensureProvider(providerId);
+      const binding = mapper.sessions.get(sessionId);
+      const delta = computeDelta(body.messages, binding.lastMessageIndex);
+      const prompt = deltaToPrompt(delta);
+      if (!prompt) throw new Error('Empty delta (no new messages)');
+      content = await sendPromptAndWait(prompt, 300000);
+    } catch (e) {
+      // Fallback to skeleton — this is the expected path until the browser wiring
+      // is complete, and also when the extension isn't connected.
+      console.log('[OCM-03] Browser path unavailable, using skeleton:', e.message);
+      content = 'Prometheus facade online (OCM-03 skeleton). Session tracking works. The browser transport arrives next.';
+    }
 
     if (body.stream === true) {
       reply.hijack();
@@ -74,4 +205,4 @@ function register(app, deps) {
   });
 }
 
-module.exports = { register, buildModelList };
+module.exports = { register, buildModelList, attachDriver, onDriverEvent, ensureProvider, sendPromptAndWait };

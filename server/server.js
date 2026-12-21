@@ -819,7 +819,12 @@ require('./native-input').register(app, {
 });
 
 // ---------- OCM-02: OpenAI-compatible /v1 facade (additive; protected by the auth hook above) ----------
-require('./v1-facade').register(app, { providers: require('./providers') });
+const facade = require('./v1-facade');
+facade.register(app, { providers: require('./providers') });
+
+// OCM-03: attach the chrome-driver once it's created, and forward every driver
+// event to the facade so pending completions can resolve with the captured reply.
+// This wiring happens after app.listen() in the startup IIFE below.
 
 // ---------- STATIC FILE SERVING (Forge UI) ----------
 const FORGE_DIR = path.join(__dirname, '..', 'forge');
@@ -921,12 +926,17 @@ async function initializePlugins() {
         const createChromeDriver = require('./chrome-driver');
         const extSockets = new Set();
         const forgeSockets = new Set();
+                const pushToForge = (p) => {
+          facade.onDriverEvent(p);
+          for (const f of forgeSockets) { try { f.send(JSON.stringify(p)); } catch (e) { } }
+        };
         const driver = createChromeDriver({
           providers: require('./providers'),
           hasExt: () => extSockets.size > 0,
-          pushToForge: (p) => { for (const f of forgeSockets) { try { f.send(JSON.stringify(p)); } catch (e) { } } },
+          pushToForge,
           sendToExt: (m) => { for (const e of extSockets) { try { e.send(JSON.stringify(m)); } catch (e) { } } }
         });
+        facade.attachDriver(driver);
         const control = require('./browser-control')({
           hasExt: () => extSockets.size > 0,
           sendToExt: (m) => { for (const x of extSockets) { try { x.send(JSON.stringify(m)); } catch (e) { } } },

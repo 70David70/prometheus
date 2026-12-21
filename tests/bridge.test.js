@@ -803,6 +803,43 @@ try { fs.rmSync(niRoot, { recursive: true, force: true }); } catch (e) { }
     assert(text.includes('[DONE]'), 'no [DONE] terminator');
   });
 
+  // ── OCM-03: Session mapping ────────────────────────────────────
+  console.log('\n🔗 /v1 session mapping (OCM-03)');
+
+  await test('POST /v1/chat/completions echoes the authoritative session header', async () => {
+    const res = await fetch(`${BASE}/v1/chat/completions`, {
+      method: 'POST', headers: { ...AUTH, 'X-Prometheus-Session': 'ocm03-test-1' },
+      body: JSON.stringify({ model: 'qwen/Qwen4-Max', messages: [{ role: 'user', content: 'hi' }] })
+    });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    const sid = res.headers.get('x-prometheus-session-id');
+    assert(sid === 'ocm03-test-1', `Expected ocm03-test-1, got ${sid}`);
+  });
+
+  await test('POST /v1/chat/completions reuses the same session for the same header', async () => {
+    const sessionHeader = 'ocm03-reuse-' + Date.now();
+    const body = JSON.stringify({ model: 'qwen/Qwen4-Max', messages: [{ role: 'user', content: 'hello' }] });
+    const res1 = await fetch(`${BASE}/v1/chat/completions`, {
+      method: 'POST', headers: { ...AUTH, 'X-Prometheus-Session': sessionHeader }, body
+    });
+    const sid1 = res1.headers.get('x-prometheus-session-id');
+    const res2 = await fetch(`${BASE}/v1/chat/completions`, {
+      method: 'POST', headers: { ...AUTH, 'X-Prometheus-Session': sessionHeader }, body
+    });
+    const sid2 = res2.headers.get('x-prometheus-session-id');
+    assert(sid1 && sid1 === sid2, `Session not reused: ${sid1} !== ${sid2}`);
+  });
+
+  await test('POST /v1/chat/completions without a header still gets a session id', async () => {
+    const res = await fetch(`${BASE}/v1/chat/completions`, {
+      method: 'POST', headers: AUTH,
+      body: JSON.stringify({ model: 'qwen/Qwen4-Max', messages: [{ role: 'user', content: 'unique-' + Date.now() }] })
+    });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    const sid = res.headers.get('x-prometheus-session-id');
+    assert(sid && sid.length > 0, 'Missing generated session id');
+  });
+
   // ── Summary ────────────────────────────────────────────────────
   console.log(`\n${'═'.repeat(50)}`);
   console.log(`  Results: ${passed}/${total} passed, ${failed} failed`);
