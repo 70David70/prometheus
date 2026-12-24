@@ -8,7 +8,7 @@
 
 'use strict';
 
-const { SessionMapper, computeDelta, deltaToPrompt, parseProviderFromModel, isAuxiliaryRequest } = require('./v1-session-mapper');
+const { SessionMapper, computeDelta, deltaToPrompt, parseProviderFromModel, isAuxiliaryRequest, hashMessages } = require('./v1-session-mapper');
 
 // OCM-03: session mapper — bridges opencode's stateless requests with our stateful tabs.
 const mapper = new SessionMapper();
@@ -45,6 +45,19 @@ function attachDriver(d) {
 // Driver events arrive via pushToForge. We only ever react to our own requestIds.
 function onDriverEvent(event) {
   if (!event || typeof event.action !== 'string') return;
+
+  // NEW_CHAT_RESULT has no requestId; match it on the agent id we are waiting for.
+  if (event.action === 'NEW_CHAT_RESULT') {
+    const w = pendingNewChat;
+    if (!w) return;
+    if (event.tabId != null && Number(event.tabId) !== w.agentId) return;
+    pendingNewChat = null;
+    clearTimeout(w.timer);
+    if (event.ok) w.resolve(true);
+    else w.reject(new Error(event.error || 'New chat failed'));
+    return;
+  }
+
   const rid = event.requestId;
   if (!rid || !pending.has(rid)) return;
 
@@ -127,6 +140,41 @@ function sendPromptAndWait(prompt, timeoutMs) {
 // CONNECT_PROVIDER returns before the Chrome tab exists, so wait for the driver
 // to report the selected tab ready. Bounded poll over the existing PING contract:
 // no change to chrome-driver.js, which Forge shares.
+// NEW_CHAT_RESULT carries no requestId (chrome-driver.js), only tabId — which holds
+// the agent id, the same space as PING's tabs[].tabId. So the wait matches on tab id
+// and refuses to start while one is already in flight (14.2 rule 5, single-flight).
+let pendingNewChat = null; // { agentId, resolve, reject, timer }
+
+function newChatAndWait(agentId, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    if (!driver) { reject(new Error('No Chrome driver attached')); return; }
+    if (pendingNewChat) { reject(new Error('A new chat is already in progress.')); return; }
+    const timer = setTimeout(() => {
+      if (!pendingNewChat) return;
+      pendingNewChat = null;
+      reject(new Error('Timed out waiting for the new chat to be confirmed.'));
+    }, timeoutMs || 60000);
+    pendingNewChat = { agentId: Number(agentId), resolve, reject, timer };
+    let results;
+    try {
+      results = driver.handleForge({ action: 'NEW_CHAT' });
+    } catch (e) {
+      clearTimeout(timer);
+      pendingNewChat = null;
+      reject(e);
+      return;
+    }
+    if (Array.isArray(results)) {
+      const err = results.find(x => x && x.action === 'NEW_CHAT_RESULT' && x.ok === false);
+      if (err) {
+        clearTimeout(timer);
+        pendingNewChat = null;
+        reject(new Error(err.error || 'New chat refused'));
+      }
+    }
+  });
+}
+
 async function waitTabReady(timeoutMs) {
   if (!driver) throw new Error('No Chrome driver attached');
   const deadline = Date.now() + (timeoutMs || 30000);
@@ -150,13 +198,53 @@ async function waitTabReady(timeoutMs) {
 async function runBrowserTurn(messages, binding, providerId, opts) {
   const o = opts || {};
   ensureProvider(providerId);
-  await waitTabReady(o.readyTimeoutMs);
-  if (mapper.isPrefixReset(binding, messages)) binding.lastMessageIndex = 0;
+  const tab = await waitTabReady(o.readyTimeoutMs);
+  if (mapper.isPrefixReset(binding, messages)) {
+    // MIG-D3 / 14.2 rule 3: a rewritten prefix (compaction or reset) needs a fresh
+    // site chat, CONFIRMED before anything is injected. A failed new chat leaves the
+    // binding untouched, so a failed compaction never destroys a valid session.
+    await newChatAndWait(tab.tabId, o.newChatTimeoutMs);
+    await waitTabReady(o.readyTimeoutMs);
+    binding.lastMessageIndex = 0;
+  }
   const prompt = deltaToPrompt(computeDelta(messages, binding.lastMessageIndex));
   if (!prompt) return { content: null, reason: 'empty-delta' };
   const text = await sendPromptAndWait(prompt, o.captureTimeoutMs || 300000);
   mapper.updateSession(binding, messages);
   return { content: text, reason: 'captured' };
+}
+
+// ---------- OCM-03/04: request identity and retry dedup (F-122) ----------
+// opencode retries a failed provider request. Without identity, a failed capture
+// leaves the delta un-advanced and the retry re-submits the same text to the tab
+// (observed live 2026-12-21). Key every request by (session, payload hash):
+// a retry re-attaches to an in-flight capture, a completed request is served from
+// the record, a failed one returns the recorded error. None of them submits again.
+const requests = new Map(); // key -> { state, promise, result, error }
+
+function runBrowserTurnDeduped(messages, binding, providerId, opts) {
+  const key = String(binding.sessionId) + ':' + hashMessages(messages);
+  const existing = requests.get(key);
+  if (existing) {
+    if (existing.state === 'completed') return Promise.resolve(existing.result);
+    if (existing.state === 'failed') return Promise.reject(new Error(existing.error));
+    return existing.promise; // submitted or capturing: re-attach, never re-submit
+  }
+  const entry = { state: 'submitted', promise: null, result: null, error: null };
+  requests.set(key, entry);
+  entry.promise = (async () => {
+    try {
+      const r = await runBrowserTurn(messages, binding, providerId, opts);
+      entry.state = 'completed';
+      entry.result = r;
+      return r;
+    } catch (e) {
+      entry.state = 'failed';
+      entry.error = String((e && e.message) || e);
+      throw e;
+    }
+  })();
+  return entry.promise;
 }
 
 function register(app, deps) {
@@ -221,7 +309,7 @@ function register(app, deps) {
         if (known) providerId = known;
       }
       try {
-        const turn = await runBrowserTurn(body.messages, binding, providerId, { readyTimeoutMs: 30000, captureTimeoutMs: 870000 });
+        const turn = await runBrowserTurnDeduped(body.messages, binding, providerId, { readyTimeoutMs: 30000, captureTimeoutMs: 870000 });
         content = turn.content === null
           ? '(Nothing new to send: this request repeats the conversation already in the AI tab.)'
           : turn.content;
@@ -263,4 +351,4 @@ function register(app, deps) {
 });
 }
 
-module.exports = { register, buildModelList, attachDriver, onDriverEvent, ensureProvider, sendPromptAndWait, runBrowserTurn };
+module.exports = { register, buildModelList, attachDriver, onDriverEvent, ensureProvider, sendPromptAndWait, runBrowserTurn, runBrowserTurnDeduped };
