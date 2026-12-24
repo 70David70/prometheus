@@ -123,6 +123,42 @@ function sendPromptAndWait(prompt, timeoutMs) {
   });
 }
 
+// ---------- OCM-03: browser turn orchestration ----------
+// CONNECT_PROVIDER returns before the Chrome tab exists, so wait for the driver
+// to report the selected tab ready. Bounded poll over the existing PING contract:
+// no change to chrome-driver.js, which Forge shares.
+async function waitTabReady(timeoutMs) {
+  if (!driver) throw new Error('No Chrome driver attached');
+  const deadline = Date.now() + (timeoutMs || 30000);
+  let last = 'no tab';
+  for (;;) {
+    const replies = driver.handleForge({ action: 'PING' });
+    const ping = Array.isArray(replies) ? replies.find(r => r && r.action === 'PING_RESULT') : null;
+    const tab = ping && Array.isArray(ping.tabs) ? ping.tabs.find(t => t && t.selected) : null;
+    if (tab && tab.state === 'ready') return tab;
+    last = tab ? (tab.state + (tab.reason ? ': ' + tab.reason : '')) : 'no tab';
+    if (Date.now() >= deadline) {
+      throw new Error('The AI tab did not become ready in time (last state: ' + last + ').');
+    }
+    await new Promise(r => setTimeout(r, 250));
+  }
+}
+
+// One browser turn: connect, wait for ready, send ONLY the delta, capture.
+// The session advances only after a successful capture, so a failed turn can be
+// retried with the same delta instead of silently losing the user's message.
+async function runBrowserTurn(messages, binding, providerId, opts) {
+  const o = opts || {};
+  ensureProvider(providerId);
+  await waitTabReady(o.readyTimeoutMs);
+  if (mapper.isPrefixReset(binding, messages)) binding.lastMessageIndex = 0;
+  const prompt = deltaToPrompt(computeDelta(messages, binding.lastMessageIndex));
+  if (!prompt) return { content: null, reason: 'empty-delta' };
+  const text = await sendPromptAndWait(prompt, o.captureTimeoutMs || 300000);
+  mapper.updateSession(binding, messages);
+  return { content: text, reason: 'captured' };
+}
+
 function register(app, deps) {
   const providers = (deps && deps.providers) || [];
 
@@ -147,35 +183,57 @@ function register(app, deps) {
     // OCM-03: identify the session. The X-Prometheus-Session header is authoritative;
     // without it we fall back to a unique prefix-hash match, and refuse an ambiguous one.
     const sessionHeader = request.headers['x-prometheus-session'] || null;
-    let sessionId;
+    let binding;
     try {
-      const binding = mapper.getOrCreateSession(sessionHeader, body.messages);
-      sessionId = binding.sessionId;
-      mapper.updateSession(binding, body.messages);
+      binding = mapper.getOrCreateSession(sessionHeader, body.messages);
     } catch (e) {
       return reply.code(409).send({ error: { message: e.message, type: 'session_error' } });
     }
-    reply.header('x-prometheus-session-id', sessionId);
+    reply.header('x-prometheus-session-id', binding.sessionId);
 
-    // OCM-03: compute the delta and try to drive the browser. Falls back to
-    // the skeleton when the driver isn't attached or the provider can't connect
-    // (extension disconnected, no Qwen tab yet). This keeps all 84 bridge tests
-    // passing while the browser wiring is incomplete.
+    // OCM-03: the browser transport is OPT-IN. Only a request carrying
+    // X-Prometheus-Transport: browser may drive a real AI tab. Every other request
+    // gets a labelled skeleton reply, so the regression suite can never spend a
+    // message on a live account. When opted in there is NO silent fallback: any
+    // failure is a 502 carrying the real reason.
+    const wantsBrowser = String(request.headers['x-prometheus-transport'] || '').toLowerCase() === 'browser';
     let content;
-    try {
-      const { providerId } = parseProviderFromModel(model);
-      if (!driver) throw new Error('No driver attached');
-      ensureProvider(providerId);
-      const binding = mapper.sessions.get(sessionId);
-      const delta = computeDelta(body.messages, binding.lastMessageIndex);
-      const prompt = deltaToPrompt(delta);
-      if (!prompt) throw new Error('Empty delta (no new messages)');
-      content = await sendPromptAndWait(prompt, 300000);
-    } catch (e) {
-      // Fallback to skeleton — this is the expected path until the browser wiring
-      // is complete, and also when the extension isn't connected.
-      console.log('[OCM-03] Browser path unavailable, using skeleton:', e.message);
-      content = 'Prometheus facade online (OCM-03 skeleton). Session tracking works. The browser transport arrives next.';
+    if (wantsBrowser) {
+      // Auxiliary requests (title, compaction) must never reach the coding tab (14.2).
+      // Only an EXPLICIT empty tools array counts as auxiliary. An absent tools field
+      // means "unspecified", not "no tools": treating it as auxiliary silently answered
+      // a real opted-in request with a canned string (F-120). OCM-06's plugin will tag
+      // auxiliary requests explicitly; until then the shape is logged so the live run
+      // shows what opencode actually sends.
+      // Authoritative kind from the plugin (OCM-06): primary | compaction | title | generate.
+      // Verified against the opencode plugin server docs. The tools-array shape is only
+      // the fallback for callers that do not send the header.
+      const kind = String(request.headers['x-prometheus-kind'] || '').toLowerCase();
+      const isAux = kind ? kind !== 'primary' : (Array.isArray(body.tools) && body.tools.length === 0);
+      console.log('[v1-facade] browser request: kind=' + (kind || 'absent') + ' tools=' + (Array.isArray(body.tools) ? body.tools.length : 'absent') + ' messages=' + body.messages.length + ' model=' + model);
+      console.log('[v1-facade] header names: ' + Object.keys(request.headers).join(','));
+      if (isAux) {
+        content = 'Auxiliary request (title/summary) — not sent to the coding tab.';
+      } else {
+      let providerId = parseProviderFromModel(model).providerId;
+      if (!providers.some(p => p.id === providerId)) {
+        const known = String(model).split('/').find(seg => providers.some(p => p.id === seg));
+        if (known) providerId = known;
+      }
+      try {
+        const turn = await runBrowserTurn(body.messages, binding, providerId, { readyTimeoutMs: 30000, captureTimeoutMs: 870000 });
+        content = turn.content === null
+          ? '(Nothing new to send: this request repeats the conversation already in the AI tab.)'
+          : turn.content;
+      } catch (e) {
+        const msg = String((e && e.message) || e);
+        console.log('[v1-facade] browser turn failed: ' + msg);
+        return reply.code(502).send({ error: { message: msg, type: 'transport_error' } });
+      }
+      }
+    } else {
+      // Nothing was sent to any tab, so the session prefix must not advance.
+      content = 'Prometheus facade skeleton reply (browser transport not requested). Send the header X-Prometheus-Transport: browser to drive a real AI tab.';
     }
 
     if (body.stream === true) {
@@ -202,7 +260,7 @@ function register(app, deps) {
       choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
       usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
     };
-  });
+});
 }
 
-module.exports = { register, buildModelList, attachDriver, onDriverEvent, ensureProvider, sendPromptAndWait };
+module.exports = { register, buildModelList, attachDriver, onDriverEvent, ensureProvider, sendPromptAndWait, runBrowserTurn };

@@ -100,6 +100,98 @@ function makeFakeDriver(opts) {
     await assert.rejects(p, /no text/);
   });
 
+  // ── OCM-03: browser turn orchestration ───────────────────────────
+  function readyFakeDriver(initialState) {
+    const sent = [];
+    let state = initialState || 'ready';
+    return {
+      sent,
+      setState(s) { state = s; },
+      handleForge(msg) {
+        if (msg.action === 'CONNECT_PROVIDER') return [{ action: 'CONNECT_PROVIDER_RESULT', ok: true, agentId: 1 }];
+        if (msg.action === 'PING') return [{ action: 'PING_RESULT', ok: true, tabs: [{ tabId: 1, provider: 'qwen', state, reason: '', selected: true }] }];
+        if (msg.action === 'SEND_PROMPT') { sent.push(msg); return []; }
+        return [];
+      }
+    };
+  }
+  async function capture(fake, index, text) {
+    const deadline = Date.now() + 3000;
+    while (fake.sent.length <= index && Date.now() < deadline) await new Promise(r => setTimeout(r, 10));
+    if (fake.sent.length <= index) throw new Error('no SEND_PROMPT was issued');
+    const rid = fake.sent[index].requestId;
+    facade.onDriverEvent({ action: 'SEND_RESULT', ok: true, requestId: rid });
+    facade.onDriverEvent({ action: 'RECEIVE_RESPONSE', text, requestId: rid });
+  }
+  const freshBinding = (id) => ({ sessionId: id, lastMessageIndex: 0, lastHash: null });
+
+  await test('runBrowserTurn sends the new user message to the tab', async () => {
+    const fake = readyFakeDriver();
+    facade.attachDriver(fake);
+    const b = freshBinding('turn-1');
+    const msgs = [{ role: 'user', content: 'hello' }];
+    const p = facade.runBrowserTurn(msgs, b, 'qwen', { readyTimeoutMs: 2000, captureTimeoutMs: 5000 });
+    await capture(fake, 0, 'world');
+    const r = await p;
+    assert.strictEqual(fake.sent[0].prompt, 'hello');
+    assert.strictEqual(r.content, 'world');
+  });
+
+  await test('runBrowserTurn advances the session only after a successful capture', async () => {
+    const fake = readyFakeDriver();
+    facade.attachDriver(fake);
+    const b = freshBinding('turn-2');
+    const msgs = [{ role: 'user', content: 'hello' }];
+    const p = facade.runBrowserTurn(msgs, b, 'qwen', { readyTimeoutMs: 2000, captureTimeoutMs: 5000 });
+    await capture(fake, 0, 'world');
+    await p;
+    assert.strictEqual(b.lastMessageIndex, 1, 'session did not advance after success');
+    const again = await facade.runBrowserTurn(msgs, b, 'qwen', { readyTimeoutMs: 2000, captureTimeoutMs: 5000 });
+    assert.strictEqual(again.content, null, 'a repeat should produce no new prompt');
+    assert.strictEqual(fake.sent.length, 1, 'a repeat re-submitted to the browser');
+  });
+
+  await test('runBrowserTurn sends only the delta on the second turn', async () => {
+    const fake = readyFakeDriver();
+    facade.attachDriver(fake);
+    const b = freshBinding('turn-3');
+    const first = [{ role: 'user', content: 'first task' }];
+    const p1 = facade.runBrowserTurn(first, b, 'qwen', { readyTimeoutMs: 2000, captureTimeoutMs: 5000 });
+    await capture(fake, 0, 'first reply');
+    await p1;
+    const second = [
+      { role: 'user', content: 'first task' },
+      { role: 'assistant', content: 'first reply' },
+      { role: 'user', content: 'second task' }
+    ];
+    const p2 = facade.runBrowserTurn(second, b, 'qwen', { readyTimeoutMs: 2000, captureTimeoutMs: 5000 });
+    await capture(fake, 1, 'second reply');
+    await p2;
+    assert.strictEqual(fake.sent[1].prompt, 'second task', 'delta carried old content: ' + fake.sent[1].prompt);
+  });
+
+  await test('runBrowserTurn waits for the tab to report ready', async () => {
+    const fake = readyFakeDriver('loading');
+    facade.attachDriver(fake);
+    setTimeout(() => fake.setState('ready'), 60);
+    const b = freshBinding('turn-4');
+    const p = facade.runBrowserTurn([{ role: 'user', content: 'hi' }], b, 'qwen', { readyTimeoutMs: 3000, captureTimeoutMs: 5000 });
+    await capture(fake, 0, 'ok');
+    await p;
+    assert.strictEqual(fake.sent.length, 1, 'prompt was sent before the tab was ready');
+  });
+
+  await test('runBrowserTurn refuses honestly when the tab never becomes ready', async () => {
+    const fake = readyFakeDriver('loading');
+    facade.attachDriver(fake);
+    const b = freshBinding('turn-5');
+    await assert.rejects(
+      facade.runBrowserTurn([{ role: 'user', content: 'hi' }], b, 'qwen', { readyTimeoutMs: 300, captureTimeoutMs: 5000 }),
+      /did not become ready/
+    );
+    assert.strictEqual(fake.sent.length, 0, 'a prompt was sent into an unready tab');
+  });
+
   console.log(`\n${'='.repeat(50)}`);
   console.log(`  Results: ${passed}/${passed + failed} passed, ${failed} failed`);
   console.log(`${'='.repeat(50)}\n`);

@@ -781,7 +781,7 @@ try { fs.rmSync(niRoot, { recursive: true, force: true }); } catch (e) { }
   await test('POST /v1/chat/completions (non-stream) returns a completion', async () => {
     const res = await fetch(`${BASE}/v1/chat/completions`, {
       method: 'POST', headers: AUTH,
-      body: JSON.stringify({ model: 'qwen/default', messages: [{ role: 'user', content: 'hi' }] })
+      body: JSON.stringify({ model: 'qwen/default', messages: [{ role: 'user', content: 'hi-' + Date.now() }] })
     });
     assert(res.status === 200, `Expected 200, got ${res.status}`);
     const data = await res.json();
@@ -793,7 +793,7 @@ try { fs.rmSync(niRoot, { recursive: true, force: true }); } catch (e) { }
   await test('POST /v1/chat/completions (stream) returns SSE ending in [DONE]', async () => {
     const res = await fetch(`${BASE}/v1/chat/completions`, {
       method: 'POST', headers: AUTH,
-      body: JSON.stringify({ model: 'qwen/default', stream: true, messages: [{ role: 'user', content: 'hi' }] })
+      body: JSON.stringify({ model: 'qwen/default', stream: true, messages: [{ role: 'user', content: 'hi-' + Date.now() }] })
     });
     assert(res.status === 200, `Expected 200, got ${res.status}`);
     const ct = res.headers.get('content-type') || '';
@@ -838,6 +838,75 @@ try { fs.rmSync(niRoot, { recursive: true, force: true }); } catch (e) { }
     assert(res.status === 200, `Expected 200, got ${res.status}`);
     const sid = res.headers.get('x-prometheus-session-id');
     assert(sid && sid.length > 0, 'Missing generated session id');
+  });
+
+  // ── OCM-03: browser transport is opt-in ────────────────────────
+  console.log('\n🔒 /v1 browser opt-in (OCM-03)');
+
+  await test('POST /v1/chat/completions without the opt-in header never drives the browser', async () => {
+    const res = await fetch(`${BASE}/v1/chat/completions`, {
+      method: 'POST', headers: AUTH,
+      body: JSON.stringify({ model: 'qwen/default', messages: [{ role: 'user', content: 'hermetic-' + Date.now() }] })
+    });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    const data = await res.json();
+    const text = String(data.choices[0].message.content || '');
+    assert(/skeleton/i.test(text), 'default reply is not labelled skeleton: ' + text);
+  });
+
+  await test('POST /v1/chat/completions opted in refuses an unknown provider (502, no silent skeleton)', async () => {
+    const res = await fetch(`${BASE}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { ...AUTH, 'X-Prometheus-Transport': 'browser' },
+      body: JSON.stringify({ model: 'no-such-provider/x', messages: [{ role: 'user', content: 'opt-in probe' }] })
+    });
+    assert(res.status === 502, `Expected 502, got ${res.status}`);
+    const data = await res.json();
+    assert(data.error && data.error.type === 'transport_error', 'missing transport_error: ' + JSON.stringify(data));
+  });
+
+  await test('POST /v1/chat/completions treats a tools-less request as auxiliary', async () => {
+    const res = await fetch(`${BASE}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { ...AUTH, 'X-Prometheus-Transport': 'browser', 'X-Prometheus-Session': 'aux-' + Date.now() },
+      body: JSON.stringify({
+        model: 'qwen/default', tools: [],
+        messages: [
+          { role: 'system', content: 'You generate titles.' },
+          { role: 'user', content: 'Generate a short title for this conversation' }
+        ]
+      })
+    });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    const data = await res.json();
+    const text = String(data.choices[0].message.content || '');
+    assert(/auxiliary/i.test(text), 'auxiliary reply not labelled: ' + text);
+  });
+
+  // ── OCM-03/06: authoritative request kind ──────────────────────
+  console.log('\n🏷️  /v1 request kind (OCM-03/06)');
+
+  await test('a title-kind request never drives the browser', async () => {
+    const res = await fetch(`${BASE}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { ...AUTH, 'X-Prometheus-Transport': 'browser', 'X-Prometheus-Kind': 'title', 'X-Prometheus-Session': 'kind-title-' + Date.now() },
+      body: JSON.stringify({ model: 'qwen/default', messages: [{ role: 'user', content: 'generate a title' }] })
+    });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    const data = await res.json();
+    const text = String(data.choices[0].message.content || '');
+    assert(/auxiliary/i.test(text), 'title kind was not treated as auxiliary: ' + text);
+  });
+
+  await test('a primary-kind request still takes the browser path', async () => {
+    const res = await fetch(`${BASE}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { ...AUTH, 'X-Prometheus-Transport': 'browser', 'X-Prometheus-Kind': 'primary', 'X-Prometheus-Session': 'kind-primary-' + Date.now() },
+      body: JSON.stringify({ model: 'no-such-provider/x', messages: [{ role: 'user', content: 'probe' }] })
+    });
+    assert(res.status === 502, `Expected 502 (browser path reached), got ${res.status}`);
+    const data = await res.json();
+    assert(data.error && data.error.type === 'transport_error', 'missing transport_error: ' + JSON.stringify(data));
   });
 
   // ── Summary ────────────────────────────────────────────────────
