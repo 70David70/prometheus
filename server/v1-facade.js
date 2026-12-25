@@ -1,21 +1,20 @@
 // server/v1-facade.js
-// OCM-02: OpenAI-compatible /v1 facade — an additive skeleton on the existing bridge.
+// OpenAI-compatible /v1 facade over the browser transport (OCM-02/03/04).
 // Auth is the existing default-deny preHandler hook in server.js (X-Bridge-Token).
-// This module only adds routes; it never touches auth, token handling or the driver.
-// OCM-03 wires the session mapper + chrome-driver; OCM-04 the parser->tool_calls
-// translator and batch cursor. Until then /v1/chat/completions returns a plain
-// scripted content response so opencode can prove the round-trip with zero AI.
+// It never executes actions: it returns tool_calls and opencode runs them (MIG-D6).
 
 'use strict';
 
-const { SessionMapper, computeDelta, deltaToPrompt, parseProviderFromModel, isAuxiliaryRequest, hashMessages } = require('./v1-session-mapper');
+const { SessionMapper, computeDelta, deltaToPrompt, parseProviderFromModel, hashMessages, contentText } = require('./v1-session-mapper');
+const { planTurn, createCursor } = require('./v1-actions');
+const { buildFreshPrompt } = require('./v1-prompt');
 
-// OCM-03: session mapper — bridges opencode's stateless requests with our stateful tabs.
 const mapper = new SessionMapper();
+const cursor = createCursor();
 
-// Build the OpenAI model list from the enabled providers (single source: providers.js).
-// Model id scheme: "<provider>/<site-model>". OCM-03 parses this to pick the provider
-// and select the site model. Defensive about the metadata models shape.
+const FAILED_TTL_MS = 120000;
+const MAX_REQUESTS = 200;
+
 function buildModelList(providers) {
   const created = Math.floor(Date.now() / 1000);
   const data = [];
@@ -30,68 +29,67 @@ function buildModelList(providers) {
   return { object: 'list', data };
 }
 
-// ---------- OCM-03: chrome-driver wiring ----------
-// The driver is created in server.js after app.listen(); server.js calls
-// attachDriver() once it exists and forwards every pushToForge event to
-// onDriverEvent(). Until then the facade stays in skeleton mode.
+// ---------- chrome-driver wiring ----------
 let driver = null;
 const pending = new Map(); // requestId -> { resolve, reject, timer }
+let pendingNewChat = null; // { action, agentId, resolve, reject, timer }
 let reqSeq = 0;
+// The one AI tab holds exactly one conversation. Remember whose.
+let tabOwner = null;       // { sessionId, agentId, model }
+let tabQueue = Promise.resolve();
 
 function attachDriver(d) {
   driver = d || null;
+  tabOwner = null;
+  tabQueue = Promise.resolve();
+  pendingNewChat = null;
 }
 
-// Driver events arrive via pushToForge. We only ever react to our own requestIds.
-function onDriverEvent(event) {
-  if (!event || typeof event.action !== 'string') return;
+// One browser turn at a time: there is one tab.
+function withTabLock(fn) {
+  const run = tabQueue.then(fn);
+  tabQueue = run.catch(() => { });
+  return run;
+}
 
-  // NEW_CHAT_RESULT has no requestId; match it on the agent id we are waiting for.
-  if (event.action === 'NEW_CHAT_RESULT') {
-    const w = pendingNewChat;
-    if (!w) return;
-    if (event.tabId != null && Number(event.tabId) !== w.agentId) return;
+// Returns true when the event belongs to the facade, so server.js does not also
+// hand it to Forge (which would show it, and save "memory" from it).
+function onDriverEvent(event) {
+  if (!event || typeof event.action !== 'string') return false;
+
+  // NEW_CHAT_RESULT and SELECT_MODEL_RESULT have no requestId; match the agent id.
+  const w = pendingNewChat;
+  if (w && event.action === w.action) {
+    if (event.tabId != null && Number(event.tabId) !== w.agentId) return false;
     pendingNewChat = null;
     clearTimeout(w.timer);
     if (event.ok) w.resolve(true);
-    else w.reject(new Error(event.error || 'New chat failed'));
-    return;
+    else w.reject(new Error(event.error || w.action + ' failed'));
+    return false;
   }
 
   const rid = event.requestId;
-  if (!rid || !pending.has(rid)) return;
+  if (!rid || !String(rid).startsWith('facade_')) return false;
+  const p = pending.get(rid);
+  if (!p) return true;
+  const done = () => { pending.delete(rid); clearTimeout(p.timer); };
 
-  if (event.action === 'SEND_RESULT') {
-    if (!event.ok) {
-      const p = pending.get(rid);
-      pending.delete(rid);
-      clearTimeout(p.timer);
-      p.reject(new Error(event.error || 'Prompt injection failed'));
-    }
-    // ok: the prompt landed; keep waiting for the captured reply
-    return;
-  }
-
-  if (event.action === 'RECEIVE_RESPONSE') {
-    const p = pending.get(rid);
-    pending.delete(rid);
-    clearTimeout(p.timer);
-    if (event.captureStatus === 'failed') {
-      p.reject(new Error('The reply capture failed on the AI page.'));
-      return;
-    }
+  if (event.action === 'SEND_RESULT' && !event.ok) {
+    done();
+    p.reject(new Error(event.error || 'Prompt injection failed'));
+  } else if (event.action === 'RECEIVE_RESPONSE') {
+    done();
+    const status = event.captureStatus;
     const text = String(event.text || '');
-    if (!text.trim()) {
-      p.reject(new Error('The reply capture returned no text.'));
-      return;
-    }
-    p.resolve(text);
-    return;
+    // A truncated reply must never become file writes.
+    if (status === 'failed') p.reject(new Error('The reply capture failed on the AI page.'));
+    else if (status && status !== 'complete') p.reject(new Error('The reply capture is incomplete (' + status + ').'));
+    else if (!text.trim()) p.reject(new Error('The reply capture returned no text.'));
+    else p.resolve(text);
   }
+  return true;
 }
 
-// Open or reuse the provider's tab. Throws when the driver is missing or the
-// connection is refused (for example: the extension is not connected).
 function ensureProvider(providerId) {
   if (!driver) throw new Error('No Chrome driver attached');
   const results = driver.handleForge({ action: 'CONNECT_PROVIDER', providerId: String(providerId || '') });
@@ -100,78 +98,52 @@ function ensureProvider(providerId) {
   return r;
 }
 
-// Inject the prompt into the selected tab and resolve with the captured reply.
-// SEND_RESULT(ok:false) — synchronous or as an event — rejects; RECEIVE_RESPONSE
-// resolves; otherwise the timeout rejects.
-function sendPromptAndWait(prompt, timeoutMs) {
+function sendPromptAndWait(prompt, timeoutMs, signal) {
   return new Promise((resolve, reject) => {
     if (!driver) { reject(new Error('No Chrome driver attached')); return; }
+    if (signal && signal.aborted) { reject(new Error('Cancelled by the client.')); return; }
     const requestId = 'facade_' + (++reqSeq) + '_' + Date.now();
-    const timer = setTimeout(() => {
-      if (pending.has(requestId)) {
-        pending.delete(requestId);
-        reject(new Error('Timed out waiting for the AI reply'));
-      }
-    }, timeoutMs || 300000);
-    pending.set(requestId, { resolve, reject, timer });
-
-    let results;
-    try {
-      results = driver.handleForge({ action: 'SEND_PROMPT', prompt: String(prompt || ''), requestId });
-    } catch (e) {
-      clearTimeout(timer);
+    const fail = (e) => {
+      const p = pending.get(requestId);
+      if (!p) return;
       pending.delete(requestId);
+      clearTimeout(p.timer);
       reject(e);
-      return;
+    };
+    const timer = setTimeout(() => fail(new Error('Timed out waiting for the AI reply')), timeoutMs || 300000);
+    pending.set(requestId, { resolve, reject, timer });
+    if (signal) {
+      signal.addEventListener('abort', () => {
+        if (!pending.has(requestId)) return;
+        try { driver.handleForge({ action: 'CANCEL_CAPTURE' }); } catch (e) { }
+        fail(new Error('Cancelled by the client.'));
+      }, { once: true });
     }
-    // A synchronous refusal (e.g. "No AI tab open") comes back as SEND_RESULT ok:false.
-    if (Array.isArray(results)) {
-      const err = results.find(x => x && x.action === 'SEND_RESULT' && x.ok === false);
-      if (err) {
-        clearTimeout(timer);
-        pending.delete(requestId);
-        reject(new Error(err.error || 'Prompt injection failed'));
-      }
-    }
+    try {
+      const results = driver.handleForge({ action: 'SEND_PROMPT', prompt: String(prompt || ''), requestId });
+      const err = Array.isArray(results) && results.find(x => x && x.action === 'SEND_RESULT' && x.ok === false);
+      if (err) fail(new Error(err.error || 'Prompt injection failed'));
+    } catch (e) { fail(e); }
   });
 }
 
-// ---------- OCM-03: browser turn orchestration ----------
-// CONNECT_PROVIDER returns before the Chrome tab exists, so wait for the driver
-// to report the selected tab ready. Bounded poll over the existing PING contract:
-// no change to chrome-driver.js, which Forge shares.
-// NEW_CHAT_RESULT carries no requestId (chrome-driver.js), only tabId — which holds
-// the agent id, the same space as PING's tabs[].tabId. So the wait matches on tab id
-// and refuses to start while one is already in flight (14.2 rule 5, single-flight).
-let pendingNewChat = null; // { agentId, resolve, reject, timer }
-
-function newChatAndWait(agentId, timeoutMs) {
+// Send a driver command whose result arrives later without a requestId.
+function commandAndWait(message, resultAction, agentId, timeoutMs) {
   return new Promise((resolve, reject) => {
     if (!driver) { reject(new Error('No Chrome driver attached')); return; }
-    if (pendingNewChat) { reject(new Error('A new chat is already in progress.')); return; }
+    if (pendingNewChat) { reject(new Error('Another tab command is already in progress.')); return; }
     const timer = setTimeout(() => {
       if (!pendingNewChat) return;
       pendingNewChat = null;
-      reject(new Error('Timed out waiting for the new chat to be confirmed.'));
+      reject(new Error('Timed out waiting for ' + resultAction + '.'));
     }, timeoutMs || 60000);
-    pendingNewChat = { agentId: Number(agentId), resolve, reject, timer };
-    let results;
+    pendingNewChat = { action: resultAction, agentId: Number(agentId), resolve, reject, timer };
+    const fail = (e) => { clearTimeout(timer); pendingNewChat = null; reject(e); };
     try {
-      results = driver.handleForge({ action: 'NEW_CHAT' });
-    } catch (e) {
-      clearTimeout(timer);
-      pendingNewChat = null;
-      reject(e);
-      return;
-    }
-    if (Array.isArray(results)) {
-      const err = results.find(x => x && x.action === 'NEW_CHAT_RESULT' && x.ok === false);
-      if (err) {
-        clearTimeout(timer);
-        pendingNewChat = null;
-        reject(new Error(err.error || 'New chat refused'));
-      }
-    }
+      const results = driver.handleForge(message);
+      const err = Array.isArray(results) && results.find(x => x && x.action === resultAction && x.ok === false);
+      if (err) fail(new Error(err.error || resultAction + ' refused'));
+    } catch (e) { fail(e); }
   });
 }
 
@@ -192,163 +164,186 @@ async function waitTabReady(timeoutMs) {
   }
 }
 
-// One browser turn: connect, wait for ready, send ONLY the delta, capture.
-// The session advances only after a successful capture, so a failed turn can be
-// retried with the same delta instead of silently losing the user's message.
+// One browser turn. opts.freshPrompt builds the first message of a new chat,
+// opts.notes is appended to it, opts.ephemeral marks a compaction request.
 async function runBrowserTurn(messages, binding, providerId, opts) {
   const o = opts || {};
-  ensureProvider(providerId);
-  const tab = await waitTabReady(o.readyTimeoutMs);
-  if (mapper.isPrefixReset(binding, messages)) {
-    // MIG-D3 / 14.2 rule 3: a rewritten prefix (compaction or reset) needs a fresh
-    // site chat, CONFIRMED before anything is injected. A failed new chat leaves the
-    // binding untouched, so a failed compaction never destroys a valid session.
-    await newChatAndWait(tab.tabId, o.newChatTimeoutMs);
-    await waitTabReady(o.readyTimeoutMs);
+  const conn = ensureProvider(providerId);
+  let tab = await waitTabReady(o.readyTimeoutMs);
+  const foreign = tabOwner
+    ? (tabOwner.sessionId !== binding.sessionId || tabOwner.agentId !== tab.tabId)
+    : conn.reused === true;
+  if (!tabOwner && !foreign) binding.lastMessageIndex = 0; // a newly opened tab has no history
+  if (foreign || binding.needsFresh || mapper.isPrefixReset(binding, messages)) {
+    // Confirmed before anything is injected; a failure leaves the binding untouched.
+    await commandAndWait({ action: 'NEW_CHAT' }, 'NEW_CHAT_RESULT', tab.tabId, o.newChatTimeoutMs);
+    tab = await waitTabReady(o.readyTimeoutMs);
     binding.lastMessageIndex = 0;
+    binding.needsFresh = false;
   }
-  const prompt = deltaToPrompt(computeDelta(messages, binding.lastMessageIndex));
+  const owned = tabOwner && tabOwner.sessionId === binding.sessionId && tabOwner.agentId === tab.tabId;
+  let model = owned ? tabOwner.model : '';
+  tabOwner = { sessionId: binding.sessionId, agentId: tab.tabId, model };
+
+  if (o.siteModel && o.siteModel !== 'default' && o.siteModel !== model) {
+    await commandAndWait({ action: 'SELECT_MODEL', tabId: tab.tabId, model: o.siteModel }, 'SELECT_MODEL_RESULT', tab.tabId, 35000);
+    tabOwner.model = o.siteModel;
+    await waitTabReady(o.readyTimeoutMs);
+  }
+
+  const fresh = binding.lastMessageIndex === 0 && o.freshPrompt;
+  const body = fresh ? o.freshPrompt(messages) : deltaToPrompt(computeDelta(messages, binding.lastMessageIndex));
+  const prompt = [body].concat(o.notes || []).filter(Boolean).join('\n\n');
   if (!prompt) return { content: null, reason: 'empty-delta' };
-  const text = await sendPromptAndWait(prompt, o.captureTimeoutMs || 300000);
-  mapper.updateSession(binding, messages);
+  const text = await sendPromptAndWait(prompt, o.captureTimeoutMs || 300000, o.signal);
+  // After compaction opencode rewrites the history, so this chat is finished with.
+  if (o.ephemeral) binding.needsFresh = true;
+  else mapper.updateSession(binding, messages);
   return { content: text, reason: 'captured' };
 }
 
-// ---------- OCM-03/04: request identity and retry dedup (F-122) ----------
-// opencode retries a failed provider request. Without identity, a failed capture
-// leaves the delta un-advanced and the retry re-submits the same text to the tab
-// (observed live 2026-12-21). Key every request by (session, payload hash):
-// a retry re-attaches to an in-flight capture, a completed request is served from
-// the record, a failed one returns the recorded error. None of them submits again.
-const requests = new Map(); // key -> { state, promise, result, error }
+// ---------- request identity and retry dedup (F-122) ----------
+const requests = new Map(); // key -> { state, promise, result, error, at }
 
 function runBrowserTurnDeduped(messages, binding, providerId, opts) {
   const key = String(binding.sessionId) + ':' + hashMessages(messages);
   const existing = requests.get(key);
   if (existing) {
     if (existing.state === 'completed') return Promise.resolve(existing.result);
-    if (existing.state === 'failed') return Promise.reject(new Error(existing.error));
-    return existing.promise; // submitted or capturing: re-attach, never re-submit
+    if (existing.state !== 'failed') return existing.promise; // re-attach, never re-submit
+    if (Date.now() - existing.at < FAILED_TTL_MS) return Promise.reject(new Error(existing.error));
   }
-  const entry = { state: 'submitted', promise: null, result: null, error: null };
+  const entry = { state: 'submitted', promise: null, result: null, error: null, at: 0 };
   requests.set(key, entry);
-  entry.promise = (async () => {
-    try {
-      const r = await runBrowserTurn(messages, binding, providerId, opts);
-      entry.state = 'completed';
-      entry.result = r;
-      return r;
-    } catch (e) {
-      entry.state = 'failed';
-      entry.error = String((e && e.message) || e);
-      throw e;
-    }
-  })();
+  if (requests.size > MAX_REQUESTS) requests.delete(requests.keys().next().value);
+  entry.promise = withTabLock(() => runBrowserTurn(messages, binding, providerId, opts)).then(
+    (r) => { entry.state = 'completed'; entry.result = r; return r; },
+    (e) => { entry.state = 'failed'; entry.error = String((e && e.message) || e); entry.at = Date.now(); throw e; }
+  );
   return entry.promise;
 }
+
+// ---------- HTTP ----------
+const estimateTokens = (value) => Math.ceil(String(value || '').length / 3.8);
 
 function register(app, deps) {
   const providers = (deps && deps.providers) || [];
 
-  app.get('/v1/models', async (request) => {
-    const hasToken = Boolean(request.headers['x-bridge-token']);
-    const hasAuth = Boolean(request.headers['authorization']);
-    console.log('[OCM-02-PROBE] GET /v1/models  x-bridge-token:' + hasToken + '  authorization:' + hasAuth + '  ua:' + (request.headers['user-agent'] || 'none'));
-    return buildModelList(providers);
-  });
+  app.get('/v1/models', async () => buildModelList(providers));
 
-  app.post('/v1/chat/completions', async (request, reply) => {
+  // opencode re-sends the whole history every step: the default 1 MB is too small.
+  app.post('/v1/chat/completions', { bodyLimit: 20 * 1024 * 1024 }, async (request, reply) => {
     const body = request.body || {};
-    if (!Array.isArray(body.messages) || body.messages.length === 0) {
-      return reply.code(400).send({
-        error: { message: 'messages must be a non-empty array.', type: 'invalid_request_error' }
-      });
+    const messages = body.messages;
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return reply.code(400).send({ error: { message: 'messages must be a non-empty array.', type: 'invalid_request_error' } });
     }
     const created = Math.floor(Date.now() / 1000);
     const model = String(body.model || 'prometheus');
-    const id = 'chatcmpl-prometheus';
+    const id = 'chatcmpl-prometheus-' + created + '-' + (++reqSeq);
 
-    // OCM-03: identify the session. The X-Prometheus-Session header is authoritative;
-    // without it we fall back to a unique prefix-hash match, and refuse an ambiguous one.
-    const sessionHeader = request.headers['x-prometheus-session'] || null;
     let binding;
     try {
-      binding = mapper.getOrCreateSession(sessionHeader, body.messages);
+      const header = request.headers['x-prometheus-session'] || request.headers['x-opencode-session'] || null;
+      binding = mapper.getOrCreateSession(header, messages);
     } catch (e) {
       return reply.code(409).send({ error: { message: e.message, type: 'session_error' } });
     }
-    reply.header('x-prometheus-session-id', binding.sessionId);
+    const sid = binding.sessionId;
+    reply.header('x-prometheus-session-id', sid);
 
-    // OCM-03: the browser transport is OPT-IN. Only a request carrying
-    // X-Prometheus-Transport: browser may drive a real AI tab. Every other request
-    // gets a labelled skeleton reply, so the regression suite can never spend a
-    // message on a live account. When opted in there is NO silent fallback: any
-    // failure is a 502 carrying the real reason.
-    const wantsBrowser = String(request.headers['x-prometheus-transport'] || '').toLowerCase() === 'browser';
-    let content;
-    if (wantsBrowser) {
-      // Auxiliary requests (title, compaction) must never reach the coding tab (14.2).
-      // Only an EXPLICIT empty tools array counts as auxiliary. An absent tools field
-      // means "unspecified", not "no tools": treating it as auxiliary silently answered
-      // a real opted-in request with a canned string (F-120). OCM-06's plugin will tag
-      // auxiliary requests explicitly; until then the shape is logged so the live run
-      // shows what opencode actually sends.
-      // Authoritative kind from the plugin (OCM-06): primary | compaction | title | generate.
-      // Verified against the opencode plugin server docs. The tools-array shape is only
-      // the fallback for callers that do not send the header.
-      const kind = String(request.headers['x-prometheus-kind'] || '').toLowerCase();
-      const isAux = kind ? kind !== 'primary' : (Array.isArray(body.tools) && body.tools.length === 0);
-      console.log('[v1-facade] browser request: kind=' + (kind || 'absent') + ' tools=' + (Array.isArray(body.tools) ? body.tools.length : 'absent') + ' messages=' + body.messages.length + ' model=' + model);
-      console.log('[v1-facade] header names: ' + Object.keys(request.headers).join(','));
-      if (isAux) {
-        content = 'Auxiliary request (title/summary) — not sent to the coding tab.';
-      } else {
-      let providerId = parseProviderFromModel(model).providerId;
-      if (!providers.some(p => p.id === providerId)) {
-        const known = String(model).split('/').find(seg => providers.some(p => p.id === seg));
-        if (known) providerId = known;
-      }
-      try {
-        const turn = await runBrowserTurnDeduped(body.messages, binding, providerId, { readyTimeoutMs: 30000, captureTimeoutMs: 870000 });
-        content = turn.content === null
-          ? '(Nothing new to send: this request repeats the conversation already in the AI tab.)'
-          : turn.content;
-      } catch (e) {
-        const msg = String((e && e.message) || e);
-        console.log('[v1-facade] browser turn failed: ' + msg);
-        return reply.code(502).send({ error: { message: msg, type: 'transport_error' } });
-      }
-      }
-    } else {
-      // Nothing was sent to any tab, so the session prefix must not advance.
-      content = 'Prometheus facade skeleton reply (browser transport not requested). Send the header X-Prometheus-Transport: browser to drive a real AI tab.';
-    }
-
-    if (body.stream === true) {
-      reply.hijack();
-      const res = reply.raw;
-      res.writeHead(200, {
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
-        'Connection': 'keep-alive',
-      });
-      const chunk = (delta, finish) => 'data: ' + JSON.stringify({
-        id, object: 'chat.completion.chunk', created, model,
-        choices: [{ index: 0, delta, finish_reason: finish }]
-      }) + '\n\n';
-      res.write(chunk({ role: 'assistant', content }, null));
-      res.write(chunk({}, 'stop'));
-      res.write('data: [DONE]\n\n');
-      res.end();
-      return;
-    }
-
-    return {
-      id, object: 'chat.completion', created, model,
-      choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
-      usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
+    // Usage drives opencode's automatic compaction, so report an estimate.
+    const usage = (out) => {
+      const prompt = estimateTokens(JSON.stringify(messages));
+      const completion = estimateTokens(out);
+      return { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion };
     };
-});
+    const streaming = body.stream === true;
+    let keepalive = null;
+    const abort = new AbortController();
+    const openStream = () => {
+      reply.hijack();
+      reply.raw.writeHead(200, {
+        'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive',
+        'x-prometheus-session-id': sid
+      });
+    };
+    const chunk = (delta, finish, extra) => 'data: ' + JSON.stringify(Object.assign({
+      id, object: 'chat.completion.chunk', created, model,
+      choices: [{ index: 0, delta, finish_reason: finish }]
+    }, extra || {})) + '\n\n';
+
+    const respond = (content, call) => {
+      const finish = call ? 'tool_calls' : 'stop';
+      const toolCalls = call ? [{ id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }] : null;
+      if (!streaming) {
+        const message = { role: 'assistant', content };
+        if (toolCalls) message.tool_calls = toolCalls;
+        return { id, object: 'chat.completion', created, model, choices: [{ index: 0, message, finish_reason: finish }], usage: usage(content) };
+      }
+      if (!keepalive) openStream();
+      else clearInterval(keepalive);
+      const delta = { role: 'assistant', content };
+      if (toolCalls) delta.tool_calls = toolCalls.map((t) => Object.assign({ index: 0 }, t));
+      reply.raw.write(chunk(delta, null));
+      reply.raw.write(chunk({}, finish, { usage: usage(content) }));
+      reply.raw.write('data: [DONE]\n\n');
+      reply.raw.end();
+    };
+
+    // Browser transport is opt-in (MIG-D12).
+    if (String(request.headers['x-prometheus-transport'] || '').toLowerCase() !== 'browser') {
+      return respond('Prometheus facade skeleton reply (browser transport not requested). Send the header X-Prometheus-Transport: browser to drive a real AI tab.');
+    }
+
+    const kind = String(request.headers['x-prometheus-kind'] || '').toLowerCase();
+    const compaction = kind === 'compaction';
+    const aux = !compaction && (kind ? kind !== 'primary' : (Array.isArray(body.tools) && body.tools.length === 0));
+    console.log('[v1-facade] kind=' + (kind || 'absent') + ' messages=' + messages.length + ' model=' + model);
+    if (aux) return respond('Auxiliary request (title/summary) — not sent to the coding tab.');
+
+    const step = compaction ? null : cursor.step(sid, messages);
+    if (step && step.type === 'call') return respond(null, step.call);
+    if (compaction) cursor.clear(sid);
+
+    let { providerId, siteModel } = parseProviderFromModel(model);
+    if (!providers.some(p => p.id === providerId)) {
+      const parts = String(model).split('/');
+      const at = parts.findIndex(seg => providers.some(p => p.id === seg));
+      if (at !== -1) { providerId = parts[at]; siteModel = parts.slice(at + 1).join('/'); }
+    }
+
+    if (streaming) {
+      // Headers now, so a long capture or a queued turn cannot hit a header timeout.
+      openStream();
+      reply.raw.write(': accepted\n\n');
+      keepalive = setInterval(() => reply.raw.write(': keepalive\n\n'), 15000);
+    }
+    reply.raw.on('close', () => { if (!reply.raw.writableEnded) abort.abort(); });
+
+    try {
+      const notes = [].concat(binding.pendingNotes || [], step ? step.notes : []);
+      binding.pendingNotes = [];
+      const turn = await runBrowserTurnDeduped(messages, binding, providerId, {
+        readyTimeoutMs: 30000, captureTimeoutMs: 870000, signal: abort.signal,
+        siteModel, notes, ephemeral: compaction, freshPrompt: (m) => buildFreshPrompt(m)
+      });
+      if (turn.content === null) return respond('(Nothing new to send: this request repeats the conversation already in the AI tab.)');
+      if (compaction) return respond(turn.content);
+      const names = (body.tools || []).map((t) => t && t.function && t.function.name).filter(Boolean);
+      const plan = planTurn(turn.content, names);
+      const first = cursor.start(sid, plan, messages);
+      if (!first) binding.pendingNotes = plan.notes;
+      return respond(plan.content, first && first.call);
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      console.log('[v1-facade] browser turn failed: ' + msg);
+      const error = { message: msg, type: 'transport_error' };
+      if (!streaming) return reply.code(502).send({ error });
+      clearInterval(keepalive);
+      if (!reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.end('data: ' + JSON.stringify({ error }) + '\n\n');
+    }
+  });
 }
 
 module.exports = { register, buildModelList, attachDriver, onDriverEvent, ensureProvider, sendPromptAndWait, runBrowserTurn, runBrowserTurnDeduped };

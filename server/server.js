@@ -927,7 +927,7 @@ async function initializePlugins() {
         const extSockets = new Set();
         const forgeSockets = new Set();
                 const pushToForge = (p) => {
-          facade.onDriverEvent(p);
+          if (facade.onDriverEvent(p)) return;
           for (const f of forgeSockets) { try { f.send(JSON.stringify(p)); } catch (e) { } }
         };
         const driver = createChromeDriver({

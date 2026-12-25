@@ -14,7 +14,8 @@ const crypto = require('crypto');
 function hashMessages(messages) {
   const hash = crypto.createHash('sha256');
   for (const msg of messages) {
-    hash.update(msg.role + ':' + (msg.content || '') + '\n');
+    if (msg.role === 'system') continue; // dates and instructions change between requests
+    hash.update(JSON.stringify([msg.role, contentText(msg.content), msg.tool_calls || null, msg.tool_call_id || null]) + '\n');
   }
   return hash.digest('hex');
 }
@@ -30,9 +31,11 @@ function computeDelta(messages, lastIndex) {
 function deltaToPrompt(delta) {
   const parts = [];
   for (const msg of delta || []) {
-    if (!msg || typeof msg.content !== 'string' || !msg.content.trim()) continue;
-    if (msg.role === 'user') parts.push(msg.content);
-    else if (msg.role === 'tool') parts.push('ACTION REPORT:\n' + msg.content);
+    if (!msg) continue;
+    const text = contentText(msg.content);
+    if (!text.trim()) continue;
+    if (msg.role === 'user') parts.push(text);
+    else if (msg.role === 'tool') parts.push('ACTION REPORT:\n' + text);
   }
   return parts.join('\n\n').trim();
 }
@@ -134,4 +137,10 @@ class SessionMapper {
   }
 }
 
-module.exports = { SessionMapper, computeDelta, hashMessages, isAuxiliaryRequest, deltaToPrompt, parseProviderFromModel };
+function contentText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.map(p => (p && p.type === 'text' && typeof p.text === 'string') ? p.text : '').filter(Boolean).join('\n');
+}
+
+module.exports = { SessionMapper, computeDelta, hashMessages, isAuxiliaryRequest, deltaToPrompt, parseProviderFromModel, contentText };
