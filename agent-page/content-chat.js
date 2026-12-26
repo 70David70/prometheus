@@ -50,6 +50,7 @@
   // and attached to the adapter object (adapter.LL_SEP, adapter.LL_PARTIAL_MAX, etc.)
   const SETTLE_MS = 3000;       // stability needed when relying on signals alone
   const MIN_TURN_MS = 1500;     // never complete faster than this after send
+  const FOOTER_SETTLE_MS = 1200; // the page's own "finished" footer is showing and the text has stopped changing
   const AWAIT_FIRST_MS = 180000; // give up waiting for the first token (queues and slow starts exist)
   // How long to wait before giving up and reporting 'partial'. Raised from
   // 5 min to 15 min after a real case where the AI's long code-interpreter
@@ -511,7 +512,7 @@ if (md) textForCheck = md;
     // settled: trust it, even when the structure check is unhappy (a plain answer with no MACHINE BLOCK, an
     // unclosed fence). Waiting for the 15-minute cap helps nobody.
     const footerDone = !!(S.finalFooter && S.finalFooter.length && root && D.firstVisible(S.finalFooter, root));
-    if (footerDone && !sig.stop && haveNewContent && pastMinimum && !pending.recovering && !truncatedRisk && stableFor >= SETTLE_MS * 2) {
+    if (footerDone && !sig.stop && !sig.marker && haveNewContent && pastMinimum && !pending.recovering && !truncatedRisk && stableFor >= FOOTER_SETTLE_MS) {
       return finish('complete', '', text, 'page-footer:' + stableFor + 'ms');
     }
     if (elapsed > 30000 && Date.now() - (pending.lastDiagAt || 0) > 30000) {

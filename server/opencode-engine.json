@@ -1,0 +1,18 @@
+{
+  "contractVersion": 1,
+  "defaultMode": "installed",
+  "minimumVersion": "2.6.6",
+  "knownGoodVersion": "2.6.6",
+  "binEnvOverride": "PROMETHEUS_OPENCODE_BIN",
+  "executableNames": {
+    "win32": ["opencode.cmd", "opencode.exe", "opencode.bat"],
+    "default": ["opencode"]
+  },
+  "versionArgs": ["--version"],
+  "versionTimeoutMs": 15000,
+  "modes": {
+    "installed": { "implemented": true, "description": "Use the opencode already installed on this machine." },
+    "latest": { "implemented": false, "description": "Fetch the newest opencode release. Needs the acquisition slice (OCM-07, frozen zone)." },
+    "pinned": { "implemented": false, "description": "Use a bundled known-good engine. Needs the installer slice (OCM-07, frozen zone)." }
+  }
+}

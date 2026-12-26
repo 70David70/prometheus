@@ -363,6 +363,19 @@ async function clickTrusted(el) {
     return pasteViaClipboard(text); // no CDP backend: clipboard, then caller falls back
   }
 
+  // Move the real mouse over an element (trusted). Hover menus open on this and can ignore synthetic events.
+  async function hoverTrusted(el) {
+    if (!HAS_CDP || !el || !el.getBoundingClientRect) return false;
+    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { }
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return false;
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const a = await trusted({ op: 'move', x: cx - 3, y: cy }, 2500);
+    if (!(a && a.ok)) return false;
+    const b = await trusted({ op: 'move', x: cx, y: cy }, 2500);
+    return !!(b && b.ok);
+  }
+
   async function pressKeyTrusted(key) {
     if (!HAS_CDP) return false; // real extension: pressEnter falls back to synthetic
     const res = await trusted({ op: 'key', key: key });
@@ -463,7 +476,7 @@ async function clickTrusted(el) {
     SKIP_TAGS, NOISE_CLASS,
     isVisible, queryAll, firstVisible, anyVisible, collectVisible, outermost,
     stripGutterNumbers, findCodeBody, extractCodeBlock, toMarkdown,
-    setNativeValue, typeInto, typeTrusted, pasteTrusted, pressEnter, realClick, isDisabled, scoreSendButton,
+    setNativeValue, typeInto, typeTrusted, pasteTrusted, pressEnter, realClick, hoverTrusted, isDisabled, scoreSendButton,
     describeTree
   };
 })();

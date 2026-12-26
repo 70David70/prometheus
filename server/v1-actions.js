@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { parseAgentResponse } = require('../shared/parser-core.mjs');
 const { marked } = require('../forge/vendor/marked.js');
 const { contentText } = require('./v1-session-mapper');
+const { userFacingText } = require('./reply-text');
 
 const parse = (text) => parseAgentResponse(text, (t) => marked.lexer(t));
 // Arguments that mean the same thing in bash, cmd and PowerShell without quoting.
@@ -68,7 +69,7 @@ function planTurn(text, toolNames) {
   }
 
   const prose = String(text).replace(/```(?:json|agent-state)\s*\{[\s\S]*?"status"[\s\S]*?```/g, '').trim();
-  let content = calls.length ? (p.summary || 'Running ' + calls.length + ' action(s).') : (prose || p.summary || text);
+  let content = userFacingText(prose) || p.summary || (calls.length ? 'Running ' + calls.length + ' action(s).' : prose);
   if (!calls.length && notes.length) content += '\n\n' + notes.join('\n');
   return { content, calls, notes };
 }

@@ -1,3 +1,4 @@
+// server/config-home.js
 'use strict';
 const fs = require('fs'), path = require('path'), os = require('os');
 const brand = require('./brand.js');

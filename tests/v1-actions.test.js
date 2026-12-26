@@ -68,7 +68,13 @@ const result = (call, content) => [
     assert(p.includes('RULES-X') && p.includes('did it') && p.endsWith('LAST'));
   });
 
-  // ── Route level: real chrome-driver, scripted extension ──
+  await test('a no-action reply shows only the summary, never the protocol headers', () => {
+  const p = planTurn('STATUS: READY\nSUMMARY: Hello there.\nVERIFICATION: none', TOOLS);
+  assert.strictEqual(p.calls.length, 0);
+  assert.strictEqual(p.content, 'Hello there.');
+});
+
+// ── Route level: real chrome-driver, scripted extension ──
   const sent = []; let newChats = 0; let replyText = REPLY; let status = 'complete'; let forwarded = 0;
   let driver;
   const later = (m) => setImmediate(() => driver.handleExt(m));

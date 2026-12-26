@@ -1,0 +1,36 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["./plugins/prometheus"],
+  "compaction": { "background": false },
+  "permissions": [
+    { "action": "edit", "resource": "*", "effect": "ask" },
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    { "action": "external_directory", "resource": "*", "effect": "ask" },
+    { "action": "subagent", "resource": "*", "effect": "deny" }
+  ],
+  "providers": {
+    "prometheus": {
+      "name": "Prometheus",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "env": ["PROMETHEUS_BRIDGE_TOKEN"],
+      "settings": {
+        "baseURL": "http://127.0.0.1:4321/v1",
+        "apiKey": "{env:PROMETHEUS_BRIDGE_TOKEN}",
+        "headerTimeout": 900000,
+        "chunkTimeout": false
+      },
+      "headers": {
+        "X-Bridge-Token": "{env:PROMETHEUS_BRIDGE_TOKEN}",
+        "X-Prometheus-Transport": "browser"
+      },
+      "models": {
+        "qwen/Qwen4-Max": { "name": "Qwen4-Max", "limit": { "context": 64000, "output": 16000 } },
+        "qwen/Qwen3.8-Max": { "name": "Qwen3.8-Max", "limit": { "context": 64000, "output": 16000 } },
+        "qwen/Qwen3.7-Max": { "name": "Qwen3.7-Max", "limit": { "context": 64000, "output": 16000 } },
+        "qwen/Qwen3.7-Plus": { "name": "Qwen3.7-Plus", "limit": { "context": 64000, "output": 16000 } },
+        "qwen/Qwen3.8-Omni-Flash": { "name": "Qwen3.8-Omni-Flash", "limit": { "context": 64000, "output": 16000 } },
+        "qwen/Qwen3.5-Omni-Plus": { "name": "Qwen3.5-Omni-Plus", "limit": { "context": 64000, "output": 16000 } }
+      }
+    }
+  }
+}

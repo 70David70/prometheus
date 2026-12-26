@@ -197,6 +197,12 @@ async function trustedInput(tabId, op) {
             await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x: op.x, y: op.y, button: 'left', clickCount: 1 });
             return { ok: true };
         }
+        if (op.op === 'move') {
+            const x = Number(op.x), y = Number(op.y);
+            if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > 10000 || y > 10000) return { ok: false, error: 'bad coordinates' };
+            await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+            return { ok: true };
+        }
         if (op.op === 'type') { await cdp(tabId, 'Input.insertText', { text: op.text }); return { ok: true }; }
         if (op.op === 'key') {
             const k = op.key === 'Enter' ? { key: 'Enter', code: 'Enter', vk: 13 } : { key: op.key, code: op.key, vk: 0 };

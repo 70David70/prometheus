@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Neon Snake</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="ambient">
+      <div class="aurora aurora-a"></div>
+      <div class="aurora aurora-b"></div>
+      <div class="aurora aurora-c"></div>
+      <div class="grain"></div>
+    </div>
+
+    <main class="wrap">
+      <header class="hud">
+        <h1 class="title">NEON SNAKE</h1>
+        <div class="stats">
+          <div class="stat">
+            <span class="label">Score</span>
+            <strong id="score">0</strong>
+          </div>
+          <div class="stat">
+            <span class="label">Best</span>
+            <strong id="best">0</strong>
+          </div>
+          <div class="stat">
+            <span class="label">Length</span>
+            <strong id="length">3</strong>
+          </div>
+        </div>
+      </header>
+
+      <section class="board-wrap">
+        <canvas id="board" width="600" height="600" aria-label="Snake game board"></canvas>
+
+        <div id="overlay" class="overlay">
+          <div class="panel">
+            <h2 id="overlay-title">Ready?</h2>
+            <p id="overlay-text">Use arrow keys or WASD. Press Space to pause.</p>
+            <button id="start-btn" type="button">Start game</button>
+          </div>
+        </div>
+      </section>
+
+      <footer class="help">
+        <p><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> or <kbd>WASD</kbd> move · <kbd>Space</kbd> pause · <kbd>R</kbd> restart</p>
+      </footer>
+    </main>
+
+    <script src="game.js"></script>
+  </body>
+</html>

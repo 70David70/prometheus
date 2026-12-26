@@ -147,6 +147,50 @@ function commandAndWait(message, resultAction, agentId, timeoutMs) {
   });
 }
 
+function driverPing() {
+  const replies = driver.handleForge({ action: 'PING' });
+  return Array.isArray(replies) ? replies.find(r => r && r.action === 'PING_RESULT') : null;
+}
+function providerHasProjects(providerId) {
+  const ping = driverPing();
+  const prov = ping && (ping.providers || []).find(p => p && p.id === providerId);
+  return !!(prov && prov.capabilities && prov.capabilities.projects);
+}
+// A fresh site chat. On a projects-capable site (Qwen) this is a forced re-dock:
+// docking the project again opens a new chat inside it, the same mechanism Forge
+// used (9.10, F-081). Other sites fall back to their NEW_CHAT hook.
+async function freshChat(tab, providerId, o) {
+  if (!providerHasProjects(providerId)) {
+    await commandAndWait({ action: 'NEW_CHAT' }, 'NEW_CHAT_RESULT', tab.tabId, o.newChatTimeoutMs);
+    return;
+  }
+  const project = o.project || 'Prometheus';
+  const results = driver.handleForge({ action: 'DOCK_ENSURE_AND_SYNC', tabId: tab.tabId, projectName: project, force: true });
+  const r = (results || []).find(x => x && x.action === 'DOCK_RESULT');
+  if (!r || !r.ok) throw new Error((r && r.error) || 'The provider could not open the project for a fresh chat.');
+  const deadline = Date.now() + (o.dockTimeoutMs || 45000);
+  for (;;) {
+    const p = driverPing();
+    const dock = p && (p.docks || []).find(d => d && d.tabId === tab.tabId);
+    if (dock && dock.stage === 'ready' && dock.project === project) return;
+    if (dock && dock.stage === 'failed') throw new Error('The project dock failed: ' + (dock.detail || 'unknown reason'));
+    if (Date.now() >= deadline) throw new Error('The project dock did not become ready in time (last stage: ' + (dock ? dock.stage : 'none') + ').');
+    await new Promise(r2 => setTimeout(r2, 300));
+  }
+}
+// The project name for docking: opencode's native project header (UV-54) or a
+// plugin stamp. A path is reduced to its folder name, like Forge's project name.
+function projectName(headers) {
+  const h = headers || {};
+  const usable = (v) => {
+    const s = String(v == null ? '' : v).trim();
+    return (s && !/^\[object/i.test(s)) ? s : '';
+  };
+  const raw = usable(h['x-prometheus-project']) || usable(h['x-opencode-project']);
+  if (!raw) return 'Prometheus';
+  const base = raw.split(/[\\/]/).filter(Boolean).pop() || raw;
+  return base.replace(/[\x00-\x1f]/g, '').trim().slice(0, 60) || 'Prometheus';
+}
 async function waitTabReady(timeoutMs) {
   if (!driver) throw new Error('No Chrome driver attached');
   const deadline = Date.now() + (timeoutMs || 30000);
@@ -174,9 +218,9 @@ async function runBrowserTurn(messages, binding, providerId, opts) {
     ? (tabOwner.sessionId !== binding.sessionId || tabOwner.agentId !== tab.tabId)
     : conn.reused === true;
   if (!tabOwner && !foreign) binding.lastMessageIndex = 0; // a newly opened tab has no history
-  if (foreign || binding.needsFresh || mapper.isPrefixReset(binding, messages)) {
+  if (foreign || binding.needsFresh || mapper.isPrefixReset(binding, messages) || (providerHasProjects(providerId) && binding.lastMessageIndex === 0)) {
     // Confirmed before anything is injected; a failure leaves the binding untouched.
-    await commandAndWait({ action: 'NEW_CHAT' }, 'NEW_CHAT_RESULT', tab.tabId, o.newChatTimeoutMs);
+    await freshChat(tab, providerId, o);
     tab = await waitTabReady(o.readyTimeoutMs);
     binding.lastMessageIndex = 0;
     binding.needsFresh = false;
@@ -299,7 +343,7 @@ function register(app, deps) {
     const kind = String(request.headers['x-prometheus-kind'] || '').toLowerCase();
     const compaction = kind === 'compaction';
     const aux = !compaction && (kind ? kind !== 'primary' : (Array.isArray(body.tools) && body.tools.length === 0));
-    console.log('[v1-facade] kind=' + (kind || 'absent') + ' messages=' + messages.length + ' model=' + model);
+    console.log('[v1-facade] kind=' + (kind || 'absent') + ' messages=' + messages.length + ' model=' + model + ' project=' + projectName(request.headers));
     if (aux) return respond('Auxiliary request (title/summary) — not sent to the coding tab.');
 
     const step = compaction ? null : cursor.step(sid, messages);
@@ -326,7 +370,7 @@ function register(app, deps) {
       binding.pendingNotes = [];
       const turn = await runBrowserTurnDeduped(messages, binding, providerId, {
         readyTimeoutMs: 30000, captureTimeoutMs: 870000, signal: abort.signal,
-        siteModel, notes, ephemeral: compaction, freshPrompt: (m) => buildFreshPrompt(m)
+        siteModel, notes, ephemeral: compaction, project: projectName(request.headers), freshPrompt: (m) => buildFreshPrompt(m)
       });
       if (turn.content === null) return respond('(Nothing new to send: this request repeats the conversation already in the AI tab.)');
       if (compaction) return respond(turn.content);

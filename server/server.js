@@ -818,6 +818,9 @@ require('./native-input').register(app, {
   }
 });
 
+// ---------- OCM-14: opencode engine status (read-only; same default-deny hook) ----------
+require('./opencode-engine').register(app);
+
 // ---------- OCM-02: OpenAI-compatible /v1 facade (additive; protected by the auth hook above) ----------
 const facade = require('./v1-facade');
 facade.register(app, { providers: require('./providers') });
